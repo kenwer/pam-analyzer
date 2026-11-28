@@ -223,44 +223,36 @@ def _strip_macos_bundle(app: Path) -> None:
     run(['codesign', '--force', '--deep', '--sign', '-', str(app)])
 
 
-def _create_dmg(app: Path, dmg: Path) -> None:
+DMG_DIR = ROOT_DIR / 'packaging' / 'macos'
+
+
+def _create_dmg(app: Path, dmg: Path, build_env: dict[str, str]) -> None:
     """Pack app into dmg next to an Applications link, for drag-to-install.
 
-    Plain hdiutil rather than create-dmg: no Finder AppleScript to hang on a
-    headless runner, at the cost of the styled window. The app is moved into
-    a staging folder and back, since copying it would cost 1.6 GB.
-
-    ULMO (LZMA) makes the DMG about 30% smaller than ULFO (LZFSE). It needs
-    macOS 10.15, below the macOS 11 the app itself requires.
+    dmgbuild rather than create-dmg: it writes the window layout itself, with
+    no Finder AppleScript to hang on a headless runner. The layout and the
+    image format live in packaging/macos/dmg_settings.py.
 
     GitHub's macOS runners intermittently fail hdiutil with "Resource busy"
-    (actions/runner-images#7522), hence the retries.
+    (actions/runner-images#7522), and dmgbuild only retries the detach.
     """
-    stage = app.parent / 'dmg-stage'
-    if stage.exists():
-        shutil.rmtree(stage)
-    stage.mkdir()
-    staged_app = stage / app.name
-    app.rename(staged_app)
-    try:
-        (stage / 'Applications').symlink_to('/Applications')
-        cmd = [
-            'hdiutil', 'create', '-volname', APP_NAME, '-srcfolder', str(stage),
-            '-fs', 'HFS+', '-format', 'ULMO', '-ov', str(dmg),
-        ]
-        max_attempts = 5
-        for attempt in range(1, max_attempts + 1):
-            try:
-                run(cmd)
-                break
-            except subprocess.CalledProcessError:
-                if attempt == max_attempts:
-                    raise
-                print(f'  hdiutil failed (attempt {attempt}/{max_attempts}), retrying...')
-                time.sleep(10)
-    finally:
-        staged_app.rename(app)
-        shutil.rmtree(stage)
+    cmd = [
+        'uv', 'run', '--no-project', 'dmgbuild',
+        '-s', str(DMG_DIR / 'dmg_settings.py'),
+        '-D', f'app={app}',
+        '-D', f'background={DMG_DIR / "dmg-background.png"}',
+        APP_NAME, str(dmg),
+    ]
+    max_attempts = 5
+    for attempt in range(1, max_attempts + 1):
+        try:
+            run(cmd, env=build_env)
+            break
+        except subprocess.CalledProcessError:
+            if attempt == max_attempts:
+                raise
+            print(f'  dmgbuild failed (attempt {attempt}/{max_attempts}), retrying...')
+            time.sleep(10)
 
 
 ISS_SCRIPT = ROOT_DIR / 'packaging' / 'windows' / 'pam-analyzer.iss'
@@ -336,7 +328,7 @@ def _prepare_venv(python: Path, build_env: dict[str, str]) -> str:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     run(['uv', 'venv', '--clear', VENV_DIR])
 
-    print('  Syncing build venv (runtime deps + nuitka)')
+    print('  Syncing build venv (runtime deps + build group)')
     # The app is installed editable, so Nuitka finds its metadata and compiles
     # the version into importlib.metadata.version("pam-analyzer"). Uninstalled,
     # the app would report "unknown". Nuitka still compiles straight from src/,
@@ -500,7 +492,9 @@ def _run_nuitka(icon: Path, app_version: str, installer: Path, build_env: dict[s
     run(cmd, env=build_env)
 
 
-def _finish_installer(app_tree: Path, installer: Path, icon: Path, app_version: str) -> None:
+def _finish_installer(
+    app_tree: Path, installer: Path, icon: Path, app_version: str, build_env: dict[str, str]
+) -> None:
     """Verify the app tree, then wrap it in the platform installer."""
     # On Linux this runs after Nuitka has already built the AppImage, which is
     # fine: a failure here stops the build before CI uploads anything.
@@ -508,7 +502,7 @@ def _finish_installer(app_tree: Path, installer: Path, icon: Path, app_version: 
     _verify_bundle(app_tree)
     if sys.platform == 'darwin':
         print('  Creating DMG')
-        _create_dmg(app_tree, installer)
+        _create_dmg(app_tree, installer, build_env)
     elif sys.platform == 'win32':
         print('  Creating installer')
         _create_windows_installer(app_tree, installer, icon, app_version)
@@ -534,7 +528,7 @@ def main() -> None:
     if sys.platform == 'darwin':
         print('  Stripping symbols')
         _strip_macos_bundle(app_tree)
-    _finish_installer(app_tree, installer, icon, app_version)
+    _finish_installer(app_tree, installer, icon, app_version, build_env)
     print(f'\nDone. Installer: {installer}\n      App:       {app_tree}')
 
 

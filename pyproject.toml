@@ -42,6 +42,8 @@ dev = [
 
 # Only scripts/build.py needs these, so they stay out of the default groups a plain `uv sync` installs.
 build = [
+    # Lays out the DMG window (background, icon positions) without scripting Finder
+    "dmgbuild>=2.0 ; sys_platform == 'darwin'",
     "nuitka>=4.3",
 ]
 

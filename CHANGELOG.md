@@ -4,6 +4,7 @@
 ### Changed
 - Analyses run faster with all three models.
 - The update dialog lists the changes of every release since the installed version.
+- The macOS DMG window shows where to drag the app to install it.
 - [Dev] pyright type-checks `src` and `tests` in standard mode.
 - [Dev] `poe lint` also runs ty through `uv check`.
 - [Dev] Upgrade dependencies.
