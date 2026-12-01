@@ -166,9 +166,7 @@ def _asset_name() -> str:
 def _fetch_appimagetool() -> Path:
     """Download the pinned appimagetool for this machine, verified by sha256.
 
-    Returns the folder that holds it. Despite its help text, Nuitka 4.3.5
-    treats --linux-installer-appimagetool-path as a PATH entry and looks for
-    a file named exactly appimagetool in it.
+    Nuitka only accepts a binary named exactly appimagetool.
     """
     arch = 'aarch64' if platform.machine().lower() in ('aarch64', 'arm64') else 'x86_64'
     tool = DIST_DIR / 'tools' / f'appimagetool-{APPIMAGETOOL_VERSION}-{arch}' / 'appimagetool'
@@ -187,40 +185,11 @@ def _fetch_appimagetool() -> Path:
             raise SystemExit(f'appimagetool sha256 is {actual}, expected {expected}')
         tool.write_bytes(data)
     tool.chmod(0o755)
-    return tool.parent
+    return tool
 
 
 def run(cmd: list, env: dict | None = None) -> None:
     subprocess.run(cmd, check=True, env=env)
-
-
-# Thin 64-bit and fat (universal) Mach-O headers, as the first four bytes on disk
-_MACHO_MAGICS = (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe')
-
-
-def _strip_macos_bundle(app: Path) -> None:
-    """Strip local symbols from every Mach-O file in app, then re-sign it.
-
-    The wheels ship their extensions unstripped, which adds about 88 MB,
-    39 MB of it in the polars runtime alone. strip -x keeps the global
-    symbols that dlopen and the Python C API resolve. Stripping invalidates
-    the signature Nuitka wrote, so the bundle is re-signed ad hoc with the
-    flags Nuitka uses.
-    """
-    machos = []
-    for path in app.rglob('*'):
-        if path.is_file() and not path.is_symlink():
-            with path.open('rb') as f:
-                if f.read(4) in _MACHO_MAGICS:
-                    machos.append(path)
-    before = sum(p.stat().st_size for p in machos)
-    # Captured, since strip warns once per file that the signature becomes invalid
-    result = subprocess.run(['strip', '-x', *machos], capture_output=True, text=True)
-    if result.returncode:
-        raise SystemExit(f'strip failed:\n{result.stderr}')
-    after = sum(p.stat().st_size for p in machos)
-    print(f'  Stripped {len(machos)} Mach-O files: {(before - after) // 2**20} MB saved')
-    run(['codesign', '--force', '--deep', '--sign', '-', str(app)])
 
 
 DMG_DIR = ROOT_DIR / 'packaging' / 'macos'
@@ -462,8 +431,8 @@ def _run_nuitka(icon: Path, app_version: str, installer: Path, build_env: dict[s
             f'--macos-app-name={APP_NAME}',
             f'--macos-app-version={app_version}',
             f'--macos-signed-app-name={BUNDLE_ID}',
-            # Not --macos-create-installer: Nuitka 4.3.5 hands create-dmg the
-            # empty .dist folder instead of the .app. _create_dmg builds it.
+            # Not --macos-create-installer: it scripts Finder through create-dmg
+            # and has no option for a background. See _create_dmg.
         ]
     else:
         cmd += [
@@ -525,9 +494,6 @@ def main() -> None:
     _run_nuitka(icon, app_version, installer, build_env)
     if not app_tree.is_dir():
         raise SystemExit(f'Expected {app_tree}, not found')
-    if sys.platform == 'darwin':
-        print('  Stripping symbols')
-        _strip_macos_bundle(app_tree)
     _finish_installer(app_tree, installer, icon, app_version, build_env)
     print(f'\nDone. Installer: {installer}\n      App:       {app_tree}')
 

@@ -44,7 +44,7 @@ dev = [
 build = [
     # Lays out the DMG window (background, icon positions) without scripting Finder
     "dmgbuild>=2.0 ; sys_platform == 'darwin'",
-    "nuitka>=4.3",
+    "nuitka>=4.4.1",
 ]
 
 [tool.uv]
