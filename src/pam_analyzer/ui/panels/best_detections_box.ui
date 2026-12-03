@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>BestDetectionsBox</class>
+ <widget class="QGroupBox" name="BestDetectionsBox">
+  <property name="title">
+   <string>Best detections</string>
+  </property>
+  <property name="toolTip">
+   <string>Show only the highest-confidence detections of each species, per ARU, time period and model as chosen. Ranks only the rows that pass the column filters.</string>
+  </property>
+  <property name="checkable">
+   <bool>true</bool>
+  </property>
+  <property name="checked">
+   <bool>false</bool>
+  </property>
+  <layout class="QHBoxLayout" name="box_layout">
+   <item>
+    <widget class="QLabel" name="max_per_label">
+     <property name="text">
+      <string>Keep top</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QSpinBox" name="max_per_spin">
+     <property name="minimum">
+      <number>1</number>
+     </property>
+     <property name="maximum">
+      <number>10000</number>
+     </property>
+     <property name="value">
+      <number>3</number>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="spread_where_label">
+     <property name="text">
+      <string>by confidence per species in</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QComboBox" name="spread_where_combo">
+     <property name="sizeAdjustPolicy">
+      <enum>QComboBox::AdjustToContents</enum>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="spread_when_label">
+     <property name="text">
+      <string>for</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QComboBox" name="spread_when_combo">
+     <property name="sizeAdjustPolicy">
+      <enum>QComboBox::AdjustToContents</enum>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="spread_model_label">
+     <property name="text">
+      <string>from</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QComboBox" name="spread_model_combo">
+     <property name="sizeAdjustPolicy">
+      <enum>QComboBox::AdjustToContents</enum>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

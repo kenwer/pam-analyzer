@@ -125,8 +125,8 @@ def _spread_to(combo: QComboBox, key: SpreadKey | None) -> None:
 def _cap(panel: ExaminePanel, n: int) -> None:
     """Set the Top N cap through the UI, 0 turning it off."""
     if n:
-        panel.ui.max_per_spin.setValue(n)
-    panel.ui.top_box.setChecked(bool(n))
+        panel.ui.best_box.ui.max_per_spin.setValue(n)
+    panel.ui.best_box.setChecked(bool(n))
 
 
 def test_panel_loads_detections_for_first_campaign(panel: ExaminePanel) -> None:
@@ -176,7 +176,7 @@ def test_info_label_breaks_down_counts_by_model(
 
     # Two models bring up the model choice, ranking each model on its own,
     # so a cap of 1 keeps each model's best row.
-    assert not panel.ui.spread_model_combo.isHidden()
+    assert not panel.ui.best_box.ui.spread_model_combo.isHidden()
     _cap(panel, 1)
     assert panel.ui.best_step_label.text() == ">  2 shown (best 1)"
     assert f"[{DEFAULT_MODEL_KEY}: 1 of 3]   [Perch-2.0: 1 of 2]" in panel.ui.breakdown_label.text()
@@ -184,7 +184,7 @@ def test_info_label_breaks_down_counts_by_model(
     # All models ranks them together. The best row is a current-model one
     # (conf 0.7 > any Perch row), so Perch drops to 0 of 2 but stays listed
     # (order and membership come from the totals).
-    _spread_to(panel.ui.spread_model_combo, None)
+    _spread_to(panel.ui.best_box.ui.spread_model_combo, None)
     assert panel.ui.best_step_label.text() == ">  1 shown (best 1)"
     assert f"[{DEFAULT_MODEL_KEY}: 1 of 3]   [Perch-2.0: 0 of 2]" in panel.ui.breakdown_label.text()
 
@@ -220,7 +220,7 @@ def test_clear_filters_button_drops_every_column_filter(panel: ExaminePanel) -> 
 
     assert not panel._model.has_filters()
     assert panel.ui.filters_step_label.isHidden()
-    assert panel.ui.top_box.isChecked()
+    assert panel.ui.best_box.isChecked()
 
 
 def test_clear_best_button_turns_off_best_detections_and_keeps_the_number(panel: ExaminePanel) -> None:
@@ -229,8 +229,8 @@ def test_clear_best_button_turns_off_best_detections_and_keeps_the_number(panel:
 
     panel.ui.clear_best_button.click()
 
-    assert not panel.ui.top_box.isChecked()
-    assert panel.ui.max_per_spin.value() == 1
+    assert not panel.ui.best_box.isChecked()
+    assert panel.ui.best_box.ui.max_per_spin.value() == 1
     assert panel.ui.best_step_label.isHidden()
     assert panel._model.has_filters()
 
@@ -272,13 +272,13 @@ def test_best_detections_box_gates_the_cap_and_keeps_the_number(panel: ExaminePa
     ui = panel.ui
     assert panel._model.rowCount() == 6
 
-    ui.top_box.setChecked(True)
-    ui.max_per_spin.setValue(1)
+    ui.best_box.setChecked(True)
+    ui.best_box.ui.max_per_spin.setValue(1)
     assert panel._model.rowCount() == 2
 
-    ui.top_box.setChecked(False)
+    ui.best_box.setChecked(False)
     assert panel._model.rowCount() == 6
-    assert ui.max_per_spin.value() == 1
+    assert ui.best_box.ui.max_per_spin.value() == 1
 
 
 def test_column_filter_survives_max_per_change(panel: ExaminePanel) -> None:
@@ -348,51 +348,51 @@ def test_max_per_caps_after_column_filter(panel: ExaminePanel) -> None:
 
 def test_best_detections_box_is_off_by_default_and_disables_its_controls(panel: ExaminePanel) -> None:
     ui = panel.ui
-    controls = (ui.max_per_spin, ui.spread_where_combo, ui.spread_when_combo)
-    assert not ui.top_box.isChecked()
+    controls = (ui.best_box.ui.max_per_spin, ui.best_box.ui.spread_where_combo, ui.best_box.ui.spread_when_combo)
+    assert not ui.best_box.isChecked()
     assert not any(w.isEnabled() for w in controls)
 
-    ui.top_box.setChecked(True)
+    ui.best_box.setChecked(True)
     assert all(w.isEnabled() for w in controls)
 
 
 def test_model_choice_hidden_for_a_single_model(panel: ExaminePanel) -> None:
     # The base fixture has one (unnamed) model, where a Model grouping is a no-op.
-    assert panel.ui.spread_model_combo.isHidden()
-    assert panel.ui.spread_model_label.isHidden()
-    assert SpreadKey.MODEL not in panel._spread()
+    assert panel.ui.best_box.ui.spread_model_combo.isHidden()
+    assert panel.ui.best_box.ui.spread_model_label.isHidden()
+    assert SpreadKey.MODEL not in panel.ui.best_box.spread()
 
 
 def test_spread_defaults_to_each_aru_for_all_time(panel: ExaminePanel) -> None:
-    assert panel.ui.spread_where_combo.currentData() == SpreadKey.ARU
-    assert panel.ui.spread_when_combo.currentData() is None
-    assert panel._spread() == {SpreadKey.ARU}
+    assert panel.ui.best_box.ui.spread_where_combo.currentData() == SpreadKey.ARU
+    assert panel.ui.best_box.ui.spread_when_combo.currentData() is None
+    assert panel.ui.best_box.spread() == {SpreadKey.ARU}
 
 
 def test_spread_when_choice_caps_per_period(panel: ExaminePanel) -> None:
     _cap(panel, 1)
     assert panel._model.rowCount() == 2
     # Each fixture row of a campaign sits on its own day.
-    _spread_to(panel.ui.spread_when_combo, SpreadKey.DAY)
+    _spread_to(panel.ui.best_box.ui.spread_when_combo, SpreadKey.DAY)
     assert panel._model.rowCount() == 6
     # All fixture rows share Week 24, so each week caps like all time.
-    _spread_to(panel.ui.spread_when_combo, SpreadKey.WEEK)
+    _spread_to(panel.ui.best_box.ui.spread_when_combo, SpreadKey.WEEK)
     assert panel._model.rowCount() == 2
-    _spread_to(panel.ui.spread_when_combo, None)
+    _spread_to(panel.ui.best_box.ui.spread_when_combo, None)
     assert panel._model.rowCount() == 2
 
 
 def test_spread_all_arus_caps_study_wide(panel: ExaminePanel) -> None:
     _cap(panel, 1)
-    _spread_to(panel.ui.spread_where_combo, None)
+    _spread_to(panel.ui.best_box.ui.spread_where_combo, None)
     # One Robin row across both ARUs.
     assert panel._model.rowCount() == 1
 
 
 def test_spread_choice_leaves_sort_alone(panel: ExaminePanel) -> None:
-    panel.ui.top_box.setChecked(True)
+    panel.ui.best_box.setChecked(True)
     before = panel.ui.detections_table.sortPriority()
-    _spread_to(panel.ui.spread_when_combo, SpreadKey.DAY)
+    _spread_to(panel.ui.best_box.ui.spread_when_combo, SpreadKey.DAY)
     assert panel.ui.detections_table.sortPriority() == before
 
 
