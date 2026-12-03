@@ -59,7 +59,7 @@ def test_slider_autosave_persists_to_project(
     assert state.project is not None
     assert abs(state.project.min_conf - 0.60) < 1e-9
     # Persisted to disk, not just held in memory.
-    state.flush_project()
+    state.flush()
     assert abs(Project.load(loaded_project.folder).min_conf - 0.60) < 1e-9
 
 
@@ -111,6 +111,6 @@ def test_unsupported_main_language_is_corrected_on_disk_not_just_on_screen(
     load_project(state, proj.folder)
 
     assert p.ui.species_lang_combo.currentText() == DEFAULT_SPECIES_LANG
-    state.flush_project()
+    state.flush()
     assert Project.load(proj.folder).preferred_species_lang == DEFAULT_SPECIES_LANG
 

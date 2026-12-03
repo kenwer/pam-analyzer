@@ -21,7 +21,8 @@ from ..domain import (
 )
 from ..infrastructure import discover_analysis_inventory
 from ..workers import AudioInventoryRefresher
-from .project_saver import ProjectSaver
+from .auto_saver import AutoSaver
+from .review_session import ReviewSession
 
 _log = logging.getLogger(__name__)
 
@@ -29,12 +30,14 @@ _log = logging.getLogger(__name__)
 class AppState(QObject):
     """The open project and the state derived from it, shared by every panel.
 
-    AppState owns the open Project. Panels change it only through
-    update_project or save_project_fields, never with Project.save(). Both
-    write the change once edits pause. AppState writes pending changes before
-    another project replaces the open one, and the window asks for a flush
-    before it loads a project, loses focus or quits. ProjectSaver carries out
-    the writes.
+    AppState owns everything the user edits and decides when it is saved: the
+    open Project and the ReviewSession of the detections under review. Panels
+    change the project only through update_project or save_project_fields,
+    never with Project.save(). Both write the change once edits pause.
+
+    AppState saves pending changes before another project replaces the open
+    one and before a campaign folder is renamed or deleted. The window calls
+    flush before it loads a project or loses focus, and flush_before_quitting.
     """
 
     projectChanged = Signal(object)  # Project | None
@@ -66,12 +69,20 @@ class AppState(QObject):
         self._audio_inventory: AudioInventory = AudioInventory()
         self._audio_refresher = audio_refresher or AudioInventoryRefresher(self)
         self._audio_refresher.inventoryReady.connect(self.apply_resolved_audio_sizes)
-        self._saver = ProjectSaver(self)
+        self._written_toml: bytes | None = None
+        self._saver = AutoSaver(self._write_project, self)
         self._saver.saveFailed.connect(self._on_save_failed)
+        self._review = ReviewSession(self)
+        self._review.statusMessage.connect(self.statusMessage)
+        self._review.errorOccurred.connect(self.errorOccurred)
 
     @property
     def project(self) -> Project | None:
         return self._project
+
+    @property
+    def review(self) -> ReviewSession:
+        return self._review
 
     @property
     def campaigns(self) -> list[Campaign]:
@@ -156,17 +167,18 @@ class AppState(QObject):
         if self._project is not None:
             self._edit_project(replace(self._project, **fields))
 
-    def flush_project(self, *, wait: bool = False) -> None:
-        """Write the pending project changes now. See ProjectSaver.flush."""
+    def flush(self, *, wait: bool = False) -> None:
+        """Write the pending project changes and detection edits now. See AutoSaver.flush."""
         self._saver.flush(wait=wait)
+        self._review.flush(wait=wait)
 
-    def flush_project_before_quitting(self) -> None:
-        """Write the pending project changes now, only logging a failure.
+    def flush_before_quitting(self) -> None:
+        """Write the pending project changes and detection edits now, only logging a failure.
 
         An error message shown while the app quits could no longer be read.
         """
-        with QSignalBlocker(self._saver):
-            self._saver.flush(wait=True)
+        with QSignalBlocker(self._saver), QSignalBlocker(self._review):
+            self.flush(wait=True)
 
     def set_analysis_inventory(self, results: AnalysisInventory | None) -> None:
         if results is self._analysis_inventory:
@@ -255,7 +267,8 @@ class AppState(QObject):
         """
         campaign = existing
         if new_name != existing.name:
-            campaign = existing.rename(new_name)
+            with self._review.moving_files():
+                campaign = existing.rename(new_name)
         updated = replace(campaign, species_filter_mode=mode, location=location)
         updated.save()
         updated.write_species_filter(species_text, must_have_text)
@@ -271,12 +284,14 @@ class AppState(QObject):
         under its old name (the same stale-count bug as a delete or create).
         Propagates OSError on a failed rename before anything is refreshed.
         """
-        campaign.rename(new_name)
+        with self._review.moving_files():
+            campaign.rename(new_name)
         self._reload_campaign_derived_state()
 
     def delete_campaign(self, campaign: Campaign) -> None:
         """Delete a campaign folder and rebuild derived state."""
-        campaign.delete()
+        with self._review.moving_files():
+            campaign.delete()
         self._reload_campaign_derived_state()
 
     def _reload_campaign_derived_state(self) -> None:
@@ -326,9 +341,11 @@ class AppState(QObject):
 
     def _apply_project(self, project: Project | None) -> None:
         # Before the replacement, else the old project's pending changes are lost.
-        self.flush_project(wait=True)
-        self._saver.reset(project)
+        self._saver.flush(wait=True)
+        self._saver.discard()
+        self._review.clear()
         self._project = project
+        self._written_toml = project.to_toml() if project is not None else None
         # Clear session-scoped derived state before emitting projectChanged so
         # any panel that re-reads these properties during its render sees the
         # new (empty) session, not the previous project's results.
@@ -353,8 +370,16 @@ class AppState(QObject):
         if self._project is None or project == self._project:
             return False
         self._project = project
-        self._saver.schedule(project)
+        self._saver.schedule()
         return True
+
+    def _write_project(self) -> None:
+        """Save the open project, unless that would leave the file's bytes as they are."""
+        assert self._project is not None
+        data = self._project.to_toml()
+        if data != self._written_toml:
+            self._project.save()
+            self._written_toml = data
 
     def _on_save_failed(self, error: str) -> None:
         self.errorOccurred.emit(f"Could not save the project settings: {error}")

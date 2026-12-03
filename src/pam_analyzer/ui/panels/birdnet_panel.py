@@ -288,6 +288,10 @@ class BirdNetPanel(QWidget):
         if not campaigns:
             show_warning_toast(self.window(), self._runner_key, "No campaigns to run.")
             return
+        # The run rewrites detection CSVs, and a later save of the edits would write the old rows back.
+        if not self._app_state.review.flush(wait=True):
+            show_warning_toast(self.window(), self._runner_key, "Run again once the detection edits are saved.")
+            return
         if not self._confirm_replacing_reviews(campaigns):
             return
 

@@ -9,7 +9,7 @@
 - Columns of the Examine table can no longer be reordered by dragging.
 - Extra species languages are removed from the project settings and the Examine table.
   - New detection CSVs always have the same columns in the same order.
-- Saving project settings in a OneDrive or Dropbox folder no longer fails while the sync client uploads the file.
+- [Dev] Rework the code that saves project settings and detection edits.
 - [Dev] pyright type-checks `src` and `tests` in standard mode.
 - [Dev] `poe lint` also runs ty through `uv check`.
 - [Dev] Upgrade dependencies.

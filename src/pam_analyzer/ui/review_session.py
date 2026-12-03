@@ -1,0 +1,83 @@
+"""The detections under review and the saving of their edits."""
+
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+
+from ..domain import DetectionStore
+from .auto_saver import AutoSaver
+
+
+class ReviewSession(QObject):
+    """The loaded DetectionStore and the single writer of its edits.
+
+    Owned by AppState. The Examine panel chooses what is loaded, shows the
+    store and calls mark_edited() after each edit. Nothing else writes the
+    store's CSVs. Every replacement of the store first saves the edits of the
+    one it replaces, and edits that still fail are lost, after being reported.
+    """
+
+    storeChanged = Signal()
+    statusMessage = Signal(str)
+    errorOccurred = Signal(str)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._store = DetectionStore.empty()
+        self._saver = AutoSaver(self._write, self)
+        self._saver.saveFailed.connect(self._on_save_failed)
+
+    @property
+    def store(self) -> DetectionStore:
+        return self._store
+
+    def load_campaign(self, campaign_folder: Path) -> None:
+        self._replace(lambda: DetectionStore.load_for_campaign(campaign_folder))
+
+    def load_all_campaigns(self, project_folder: Path) -> None:
+        self._replace(lambda: DetectionStore.load_combined(project_folder))
+
+    def clear(self) -> None:
+        self._replace(DetectionStore.empty)
+
+    def mark_edited(self) -> None:
+        """Save the store's edits once edits pause."""
+        self._saver.schedule()
+
+    def flush(self, *, wait: bool = False) -> bool:
+        """Write the pending edits now, and tell whether all are saved. See AutoSaver.flush."""
+        return self._saver.flush(wait=wait)
+
+    @contextmanager
+    def moving_files(self) -> Generator[None]:
+        """Save the edits before the block moves or deletes the store's files, then drop the store.
+
+        A block that raises moved nothing, so the store stays as it is.
+        """
+        self._saver.flush(wait=True)
+        yield
+        # Saving to the old paths would recreate the moved folders.
+        self._saver.discard()
+        self.clear()
+
+    def _replace(self, load: Callable[[], DetectionStore]) -> None:
+        self._saver.flush(wait=True)
+        self._saver.discard()
+        try:
+            store = load()
+        except Exception as exc:
+            self.errorOccurred.emit(f"Failed to load detections: {exc}")
+            store = DetectionStore.empty()
+        self._store = store
+        self.storeChanged.emit()
+
+    def _on_save_failed(self, error: str) -> None:
+        self.errorOccurred.emit(f"Could not save the detection edits: {error}")
+
+    def _write(self) -> None:
+        # Each owning file is rewritten with all of its rows, including the ones
+        # the table's filters hide.
+        if saved := self._store.save_dirty():
+            self.statusMessage.emit(f"Saved {saved} edited detection(s).")

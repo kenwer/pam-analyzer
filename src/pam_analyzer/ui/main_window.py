@@ -370,7 +370,7 @@ class MainWindow(QMainWindow):
         """
         # The worker reads the files, so pending changes must be on disk first.
         # Else reopening the open project would load it without them.
-        self._save_pending_changes(wait=True)
+        self._app_state.flush(wait=True)
         self._pending_project_folder = folder
         self._project_load_thread = ReadOnlyThread(self)
         self._project_load_worker = ProjectLoadWorker(folder)
@@ -625,22 +625,13 @@ class MainWindow(QMainWindow):
         if geom is not None:
             self.restoreGeometry(geom)
 
-    def _save_pending_changes(self, *, wait: bool) -> None:
-        """Write the pending detection edits and project changes now. See ProjectSaver.flush."""
-        self._examine_panel.flush_pending_edits()
-        self._app_state.flush_project(wait=wait)
-
-    def _save_before_quitting(self) -> None:
-        self._examine_panel.flush_pending_edits()
-        self._app_state.flush_project_before_quitting()
-
     def _on_commit_data_request(self, _manager: QSessionManager) -> None:
-        self._save_before_quitting()
+        self._app_state.flush_before_quitting()
 
     def _on_application_state_changed(self, state: Qt.ApplicationState) -> None:
         # The user may be about to copy or share the project folder.
         if state != Qt.ApplicationState.ApplicationActive:
-            self._save_pending_changes(wait=False)
+            self._app_state.flush()
 
     def running_threads(self) -> list[QThread]:
         """Worker threads still running. Deleting the window while any runs would abort."""
@@ -660,7 +651,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self._settings.window_geometry = self.saveGeometry()
-            self._save_before_quitting()
+            self._app_state.flush_before_quitting()
             self._close_deadline = time.monotonic() + _CLOSE_TIMEOUT_S
         self._import_orchestrator.stop_watching()  # else a finishing card starts the next one
         running = self.running_threads()

@@ -14,7 +14,7 @@ from PySide6.QtGui import QCloseEvent
 
 from pam_analyzer.domain import Project
 from pam_analyzer.infrastructure import AudioImporter, ProjectLoadResult
-from pam_analyzer.ui import project_saver
+from pam_analyzer.ui import auto_saver
 from pam_analyzer.ui import toasts as toasts_module
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.main_window import MainWindow
@@ -69,12 +69,12 @@ def flaky_save(monkeypatch) -> FlakySave:
 
 @pytest.fixture
 def short_save_delays(monkeypatch) -> None:
-    """Shrink ProjectSaver's debounce and retry delays so tests can wait them out."""
-    monkeypatch.setattr(project_saver, "DEBOUNCE_MS", 20)
-    monkeypatch.setattr(project_saver, "MAX_WAIT_MS", 200)
-    monkeypatch.setattr(project_saver, "RETRY_DELAYS_MS", (10, 10))
-    monkeypatch.setattr(project_saver, "FLUSH_RETRY_S", 0.2)
-    monkeypatch.setattr(project_saver, "FLUSH_RETRY_STEP_S", 0.01)
+    """Shrink AutoSaver's debounce and retry delays so tests can wait them out."""
+    monkeypatch.setattr(auto_saver, "DEBOUNCE_MS", 20)
+    monkeypatch.setattr(auto_saver, "MAX_WAIT_MS", 200)
+    monkeypatch.setattr(auto_saver, "RETRY_DELAYS_MS", (10, 10))
+    monkeypatch.setattr(auto_saver, "FLUSH_RETRY_S", 0.2)
+    monkeypatch.setattr(auto_saver, "FLUSH_RETRY_STEP_S", 0.01)
 
 
 @pytest.fixture(autouse=True)

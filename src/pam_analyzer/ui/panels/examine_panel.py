@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
 
 from ...domain import (
     Campaign,
-    DetectionStore,
     ExamineView,
     Project,
     SortColumn,
@@ -38,11 +37,6 @@ from .ui_examine_panel import Ui_ExaminePanel
 
 _ALL_CAMPAIGNS_LABEL = "All campaigns"
 _ALL_CAMPAIGNS_DATA = "__all__"
-
-# Debounce window for the auto-save triggered from model.dataChanged.
-# A short window groups bursts of edits (e.g. tab-through Verified cells)
-# into a single CSV write without making the user wait noticeably.
-_AUTOSAVE_DEBOUNCE_MS = 500
 
 # Groups rows by ARU and species and surfaces high-confidence hits first.
 _DEFAULT_SORT = (SortColumn("ARU"), SortColumn("Species"), SortColumn("Confidence", descending=True))
@@ -62,9 +56,7 @@ class ExaminePanel(QWidget):
         self._app_state = app_state
         self._settings = settings
         self._model = DetectionsTableModel(self)
-        # The loaded store for the current campaign selection. The table model
-        # reads and edits it, and autosave writes its dirty files back.
-        self._detections = DetectionStore.empty()
+        self._review = app_state.review
         # Full detection count per model for the loaded campaign, cached at
         # load time so the count line can show a per-model breakdown without
         # recounting the raw list on every filter keystroke. See
@@ -93,13 +85,6 @@ class ExaminePanel(QWidget):
         self._build_padding_menu()
         self._build_columns_menu()
         self._build_export_menu()
-
-        # Debounced auto-save. A single shot timer groups dataChanged bursts
-        # so e.g. tabbing across several Verified cells results in one save.
-        self._autosave_timer = QTimer(self)
-        self._autosave_timer.setSingleShot(True)
-        self._autosave_timer.setInterval(_AUTOSAVE_DEBOUNCE_MS)
-        self._autosave_timer.timeout.connect(self._flush_autosave)
 
         self._set_controls_enabled(False)
         self._wire_signals()
@@ -131,7 +116,8 @@ class ExaminePanel(QWidget):
         self.pad_after_spin.valueChanged.connect(self._on_padding_changed)
         self._table.viewStateChanged.connect(lambda: self._save_view(table=self._table.viewState()))
         self.ui.detections_table.statusChanged.connect(self._on_detection_count_changed)
-        self._model.dataChanged.connect(self._schedule_autosave)
+        self._model.dataChanged.connect(self._review.mark_edited)
+        self._review.storeChanged.connect(self._reload_detections)
 
     # popups
     def _build_padding_menu(self) -> None:
@@ -193,14 +179,12 @@ class ExaminePanel(QWidget):
     # state observers
 
     def _on_project_changed(self, project: Project | None) -> None:
-        self.flush_pending_edits()
         folder = project.folder if project is not None else None
         if folder != self._project_folder:
             # At once rather than with the deferred reload. Until then a pending
             # filter input would save the old project's view into the new one.
+            # AppState already cleared the review, so the table is empty.
             self._project_folder = folder
-            self._detections = DetectionStore.empty()
-            self._reload_detections()
             self._restore_view()
         self._set_controls_enabled(project is not None)
         self.ui.detections_table.setAudioRoot(project.folder if project is not None else None)
@@ -247,33 +231,27 @@ class ExaminePanel(QWidget):
     # handlers
 
     def _on_campaign_selected(self, index: int) -> None:
-        self.flush_pending_edits()  # before the store holding them is replaced
         # itemData is None at index -1, when the project has no campaigns.
-        self._detections = self._load_store(self.ui.campaign_combo.itemData(index))
-        self._reload_detections()
-
-    def _load_store(self, campaign: str | None) -> DetectionStore:
+        campaign = self.ui.campaign_combo.itemData(index)
         project = self._app_state.project
         if project is None or campaign is None:
-            return DetectionStore.empty()
-        try:
-            if campaign == _ALL_CAMPAIGNS_DATA:
-                return DetectionStore.load_combined(project.folder)
-            return DetectionStore.load_for_campaign(project.folder / campaign)
-        except Exception as exc:
-            self._app_state.errorOccurred.emit(f"Failed to load detections: {exc}")
-            return DetectionStore.empty()
+            self._review.clear()
+        elif campaign == _ALL_CAMPAIGNS_DATA:
+            self._review.load_all_campaigns(project.folder)
+        else:
+            self._review.load_campaign(project.folder / campaign)
 
     def _reload_detections(self) -> None:
         """Load the current store into the model. The table keeps its view state."""
         # Recount per model before set_store, since that call synchronously
         # emits statusChanged into _on_detection_count_changed, which reads this.
-        self._model_totals = Counter(dict(self._detections.frame["Model"].value_counts().iter_rows()))
-        self._model.set_store(self._detections)
+        store = self._review.store
+        self._model_totals = Counter(dict(store.frame["Model"].value_counts().iter_rows()))
+        self._model.set_store(store)
         self.ui.best_box.setModelChoiceVisible(len(self._model_totals) > 1)
         self._push_best_detections()
         # Refresh the Corrected_Species combo choices from the loaded data.
-        species = self._detections.frame["Species"].unique().to_list()
+        species = store.frame["Species"].unique().to_list()
         self.ui.detections_table.setSpeciesChoices(sorted(s for s in species if s))
         self._table.resizeColumnsToContents()
 
@@ -314,7 +292,7 @@ class ExaminePanel(QWidget):
         off drop out, so an untouched table shows just the total.
         """
         ui = self.ui
-        ui.info_label.setText(f"{self._detections.row_count:,} detections")
+        ui.info_label.setText(f"{self._review.store.row_count:,} detections")
         filtered = self._model.has_filters()
         ui.filters_step_label.setText(f">  {self._model.filtered_row_count():,} match filters")
         ui.filters_step_label.setVisible(filtered)
@@ -352,37 +330,6 @@ class ExaminePanel(QWidget):
         self._app_state.save_project_fields(
             snippet_padding_before=before, snippet_padding_after=after
         )
-
-    def _schedule_autosave(self, *_: object) -> None:
-        """Restart the debounce window. dataChanged emits a top-left/bottom-right
-        pair plus an optional roles list. We don't care about the args here."""
-        self._autosave_timer.start()
-
-    def flush_pending_edits(self) -> None:
-        """Save the edits still inside the debounce window.
-
-        Call before the store is replaced (campaign or project change) or the
-        app quits, else the timer later saves the new store and the edits are lost.
-        """
-        if self._autosave_timer.isActive():
-            self._autosave_timer.stop()
-            self._flush_autosave()
-
-    def _flush_autosave(self) -> None:
-        """Persist any dirty rows into the files they came from.
-
-        The store knows its own file paths, so this also works after the
-        project was closed, which happens before projectChanged reaches here.
-        """
-        # Each owning file is rewritten with all of its rows, including the ones
-        # the table's filters hide. A failed write keeps the edits for a retry.
-        try:
-            saved = self._detections.save_dirty()
-        except Exception as exc:
-            self._app_state.errorOccurred.emit(f"Auto-save failed: {exc}")
-            return
-        if saved:
-            self._app_state.statusMessage.emit(f"Saved {saved} edited detection(s).")
 
     # export
 

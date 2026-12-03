@@ -363,7 +363,7 @@ def test_the_view_is_restored_when_the_project_is_opened_again(
     qtbot, panel: ExaminePanel, project: Project, load_project
 ) -> None:
     _change_view(panel)
-    panel._app_state.flush_project()
+    panel._app_state.flush()
 
     reopened = _new_panel(qtbot, load_project, project.folder)
 
@@ -381,7 +381,7 @@ def test_the_view_does_not_carry_over_to_another_project(
 ) -> None:
     default_sort = panel.ui.detections_table.table().sortPriority()
     _change_view(panel)
-    panel._app_state.flush_project()
+    panel._app_state.flush()
     saved = paths.project_toml(project.folder).read_text()
     other = Project.create(tmp_path / "other")
     other_toml = paths.project_toml(other.folder).read_text()
@@ -431,26 +431,26 @@ def test_removing_the_last_campaign_shows_no_detections(panel: ExaminePanel) -> 
 
 
 def test_editing_a_project_setting_keeps_the_loaded_detections(panel: ExaminePanel) -> None:
-    store = panel._detections
+    store = panel._app_state.review.store
     assert panel._app_state.project is not None
     panel._app_state.update_project(replace(panel._app_state.project, preferred_species_lang="de"))
-    assert panel._detections is store
+    assert panel._app_state.review.store is store
     assert panel._model.rowCount() == 6
 
 
 def test_clearing_the_filters_is_saved(panel: ExaminePanel, project: Project) -> None:
     _change_view(panel)
-    panel._app_state.flush_project()
+    panel._app_state.flush()
     assert Project.load(project.folder).examine_view.table.filters
     panel.ui.clear_filters_button.click()
-    panel._app_state.flush_project()
+    panel._app_state.flush()
     assert Project.load(project.folder).examine_view.table.filters == ()
 
 
 def test_hiding_a_filtered_column_saves_both_changes(panel: ExaminePanel, project: Project) -> None:
     _change_view(panel)
     panel.ui.detections_table.table().setColumnVisible(panel._model.index_of("ARU"), False)
-    panel._app_state.flush_project()
+    panel._app_state.flush()
     view = Project.load(project.folder).examine_view
     assert view.table.filters == ()
     assert view.table.hidden_columns is not None and "ARU" in view.table.hidden_columns
@@ -469,17 +469,17 @@ def test_entries_for_absent_columns_outlive_changes_to_present_ones(
     table.table().setColumnFilter(panel._model.index_of("ARU"), "MSD-1", FilterOp.EQUALS)
     table.table().setColumnVisible(panel._model.index_of("Rank"), False)
 
-    panel._app_state.flush_project()
+    panel._app_state.flush()
     saved = Project.load(project.folder).examine_view
     assert saved.table.filters == (absent, ColumnFilter("ARU", FilterOp.EQUALS, "MSD-1"))
     assert saved.table.hidden_columns == {"Rank", "Species_fr"}
 
     # Clearing one filter leaves the absent one alone. Clear all drops it too.
     table.table().setColumnFilter(panel._model.index_of("ARU"), "", FilterOp.EQUALS)
-    panel._app_state.flush_project()
+    panel._app_state.flush()
     assert Project.load(project.folder).examine_view.table.filters == (absent,)
     table.table().clearFilters()
-    panel._app_state.flush_project()
+    panel._app_state.flush()
     assert Project.load(project.folder).examine_view.table.filters == ()
 
 
@@ -604,10 +604,11 @@ def test_edit_verified_marks_row_dirty(panel: ExaminePanel) -> None:
     col = COLUMNS_BY_NAME["Verified"]
     idx = panel._model.index(0, col)
     assert panel._model.setData(idx, "true")
-    assert len(panel._detections._dirty) == 1
+    assert len(panel._app_state.review.store._dirty) == 1
     assert _detection(panel, 0).verified.value == "true"
 
 
+@pytest.mark.usefixtures("short_save_delays")
 def test_autosave_debounces_and_persists(qtbot, panel: ExaminePanel, project) -> None:
     """Editing a Verified cell should auto-save to disk after the debounce."""
     col = COLUMNS_BY_NAME["Verified"]
@@ -620,13 +621,13 @@ def test_autosave_debounces_and_persists(qtbot, panel: ExaminePanel, project) ->
     panel._model.setData(idx, "true")
     # Auto-save runs after the debounce window. Wait for the timer to fire and
     # the CSV write to land.
-    qtbot.waitUntil(lambda: not panel._autosave_timer.isActive(), timeout=2000)
     qtbot.waitUntil(lambda: "true" in csv_path.read_text(encoding="utf-8"), timeout=2000)
 
     # The autosave consumed the pending edits.
-    assert len(panel._detections._dirty) == 0
+    assert len(panel._app_state.review.store._dirty) == 0
 
 
+@pytest.mark.usefixtures("short_save_delays")
 def test_autosave_preserves_unedited_rows(qtbot, panel: ExaminePanel, project) -> None:
     """Auto-save must rewrite the campaign CSV with the FULL row set, not just
     the dirty rows. Regression test: an earlier version passed only the dirty rows
@@ -642,7 +643,6 @@ def test_autosave_preserves_unedited_rows(qtbot, panel: ExaminePanel, project) -
     assert len(rows_before) == 4  # header + 3 fixture rows
 
     panel._model.setData(idx, "true")
-    qtbot.waitUntil(lambda: not panel._autosave_timer.isActive(), timeout=2000)
     qtbot.waitUntil(lambda: "true" in csv_path.read_text(encoding="utf-8"), timeout=2000)
 
     rows_after = csv_path.read_text(encoding="utf-8").splitlines()
@@ -654,7 +654,7 @@ def _mark_first_row_true(panel: ExaminePanel, project: Project) -> Path:
     detection = panel._model.detection_at(0)
     assert detection is not None
     assert panel._model.setData(panel._model.index(0, COLUMNS_BY_NAME["Verified"]), "true")
-    assert panel._autosave_timer.isActive()
+    assert panel._app_state.review.store._dirty
     return project.folder / detection.campaign / f"detections-{DEFAULT_MODEL_KEY}.csv"
 
 
@@ -711,6 +711,7 @@ def test_quitting_saves_a_pending_edit(qtbot, project, load_project) -> None:
     assert "true" in csv_path.read_text(encoding="utf-8")
 
 
+@pytest.mark.usefixtures("short_save_delays")
 def test_autosave_rewrites_only_the_edited_campaign(qtbot, panel: ExaminePanel, project) -> None:
     """With All campaigns loaded, an edit must leave the other campaigns' CSVs alone.
 
@@ -800,7 +801,7 @@ def test_changing_padding_persists_to_project_toml(panel: ExaminePanel, project:
     """Editing a padding spinbox writes the new value back to pam-analyzer.toml."""
     panel.pad_before_spin.setValue(3.5)
     panel.pad_after_spin.setValue(0.5)
-    panel._app_state.flush_project()
+    panel._app_state.flush()
 
     reloaded = Project.load(project.folder)
     assert reloaded.snippet_padding_before == pytest.approx(3.5)
@@ -830,7 +831,7 @@ def test_hidden_columns_are_saved_per_project(
 ) -> None:
     rank_col = COLUMNS_BY_NAME["Rank"]
     panel.ui.detections_table.table().setColumnVisible(rank_col, False)
-    panel._app_state.flush_project()
+    panel._app_state.flush()
 
     reopened = _new_panel(qtbot, load_project, project.folder)
     assert reopened.ui.detections_table._table.isColumnHidden(rank_col)
@@ -973,7 +974,7 @@ def _prepare_snippet_export(panel: ExaminePanel, project: Project, tmp_path: Pat
         "pam_analyzer.ui.panels.examine_panel.QFileDialog.getExistingDirectory",
         lambda *_a, **_k: str(folder),
     )
-    for rel in panel._detections.frame["File"].unique().to_list():
+    for rel in panel._app_state.review.store.frame["File"].unique().to_list():
         f = project.folder / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(b"")  # presence check only, the extractor is stubbed
@@ -1680,7 +1681,7 @@ def test_marking_several_rows_emits_one_data_change(panel: ExaminePanel, monkeyp
 
     assert changes == [(0, verified, 3, verified)]
     assert [d.verified.value for d in _visible(panel)][:4] == ["true", "", "true", "true"]
-    assert len(panel._detections._dirty) == 3
+    assert len(panel._app_state.review.store._dirty) == 3
 
 
 def test_model_set_annotation_rejects_bad_input(panel: ExaminePanel) -> None:
@@ -1688,7 +1689,7 @@ def test_model_set_annotation_rejects_bad_input(panel: ExaminePanel) -> None:
     assert not panel._model.set_annotation([0, 1], "Species", "Crow")
     assert not panel._model.set_annotation([], "Verified", "true")
     assert not panel._model.set_annotation([0, 99], "Verified", "true")
-    assert len(panel._detections._dirty) == 0
+    assert len(panel._app_state.review.store._dirty) == 0
 
 
 def test_selected_rows_after_select_all_does_not_query_every_cell(qtbot, panel: ExaminePanel, monkeypatch) -> None:

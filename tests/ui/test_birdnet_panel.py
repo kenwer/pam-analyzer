@@ -13,6 +13,7 @@ from pam_analyzer.domain import (
     AnalysisRunResult,
     Campaign,
     CampaignRunResult,
+    DetectionStore,
     FilterMode,
     LatLon,
     Project,
@@ -354,6 +355,49 @@ def test_run_does_not_ask_without_reviews_of_the_selected_model(
     qtbot.waitUntil(lambda: not panel.is_busy(), timeout=5000)
 
 
+def test_run_saves_pending_detection_edits_before_asking_about_reviews(
+    panel: BirdNetPanel, state: AppState, project_and_campaigns, questions
+):
+    _, campaigns = project_and_campaigns
+    _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, ["", ""])
+    state.review.load_campaign(campaigns[0].folder)
+    state.review.store.set_annotation(0, "Verified", "true")
+    state.review.mark_edited()
+    asked, _ = questions
+    _select_campaign(panel, "alpha")
+
+    panel.ui.run_button.click()
+
+    assert len(asked) == 1  # the pending edit counts as a review
+    assert not panel.is_busy()
+
+
+@pytest.mark.usefixtures("short_save_delays")
+def test_run_is_refused_while_detection_edits_cannot_be_saved(
+    panel: BirdNetPanel, state: AppState, project_and_campaigns, questions, toasts, monkeypatch
+):
+    def fail(_store: DetectionStore) -> int:
+        raise PermissionError("read-only")
+
+    _, campaigns = project_and_campaigns
+    _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, [""])
+    state.review.load_campaign(campaigns[0].folder)
+    monkeypatch.setattr(DetectionStore, "save_dirty", fail)
+    state.review.store.set_annotation(0, "Verified", "true")
+    state.review.mark_edited()
+    errors: list[str] = []
+    state.errorOccurred.connect(errors.append)
+    asked, _ = questions
+    _select_campaign(panel, "alpha")
+
+    panel.ui.run_button.click()
+
+    assert asked == []
+    assert not panel.is_busy()
+    assert errors == ["Could not save the detection edits: read-only"]
+    assert [kind for kind, *_ in toasts] == ["warning"]
+
+
 def test_cancelled_run_still_shows_completed_campaigns(panel: BirdNetPanel, state: AppState):
     """A cancelled run must surface the campaigns that finished before the
     cancel. Their CSVs are already on disk, so the panel shows the results
@@ -535,7 +579,7 @@ def test_selecting_a_model_switches_runner_and_persists(panel: BirdNetPanel, pro
 
     assert panel._runner.model_key == ALT_MODEL_KEY
     assert panel.ui.run_button.text() == f"Run {ALT_MODEL_KEY}"
-    panel._app_state.flush_project()
+    panel._app_state.flush()
     assert Project.load(proj.folder).analysis_model == ALT_MODEL_KEY
 
 

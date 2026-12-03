@@ -58,6 +58,15 @@ def test_a_failed_save_before_quitting_is_only_logged(
     state.errorOccurred.connect(errors.append)
     state.save_project_fields(min_conf=0.42)
     flaky_save.failures = 999
-    state.flush_project_before_quitting()
+    state.flush_before_quitting()
     assert errors == []
     assert "locked by the sync client" in caplog.text
+
+
+def test_a_change_undone_before_the_write_leaves_the_file_alone(
+    state: AppState, project: Project, flaky_save: FlakySave
+) -> None:
+    state.save_project_fields(min_conf=0.9)
+    state.save_project_fields(min_conf=project.min_conf)
+    state.flush()
+    assert flaky_save.attempts == 0
