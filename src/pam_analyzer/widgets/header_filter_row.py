@@ -21,6 +21,7 @@ from ..domain.filter_ops import (
     ColumnKind,
     FilterOp,
     default_op,
+    is_active,
     label_for,
     needs_value,
     operators_for,
@@ -282,6 +283,11 @@ class HeaderFilterRow(QObject):
         """Set the source of distinct column values for the set popup."""
         self._values_provider = provider
 
+    def clear(self) -> None:
+        """Reset every column without applying it."""
+        for col in range(len(self._slots)):
+            self.clear_column(col)
+
     def clear_column(self, col: int) -> None:
         if not (0 <= col < len(self._slots)):
             return
@@ -292,14 +298,21 @@ class HeaderFilterRow(QObject):
         slot.set_op(default_op(slot.kind))
         slot.set_active(False)
 
-    def set_filter(self, col: int, text: str, op: FilterOp) -> None:
-        """Set and apply the filter of *col*, as if the user had picked *op* and typed *text*."""
+    def show_filter(self, col: int, text: str, op: FilterOp) -> None:
+        """Show the filter of *col* without applying it."""
         if not (0 <= col < len(self._slots)):
             return
         slot = self._slots[col]
         slot.set_op(op)
         if needs_value(op):
             slot.set_text(text)
+        self._refresh_active(slot)
+
+    def set_filter(self, col: int, text: str, op: FilterOp) -> None:
+        """Set and apply the filter of *col*, as if the user had picked *op* and typed *text*."""
+        if not (0 <= col < len(self._slots)):
+            return
+        self.show_filter(col, text, op)
         self._emit(col)
 
     def set_column_visible(self, col: int, visible: bool) -> None:
@@ -403,8 +416,12 @@ class HeaderFilterRow(QObject):
     def _emit(self, col: int) -> None:
         slot = self._slots[col]
         text = slot.pending_text if needs_value(slot.op) else ""
-        slot.set_active(not needs_value(slot.op) or bool(text.strip()))
+        self._refresh_active(slot)
         self.filterChanged.emit(col, text, slot.op)
+
+    @staticmethod
+    def _refresh_active(slot: _FilterCell) -> None:
+        slot.set_active(is_active(slot.op, slot.pending_text))
 
     def _clear_and_emit(self, col: int) -> None:
         """Reset the column's filter and apply that without the debounce."""

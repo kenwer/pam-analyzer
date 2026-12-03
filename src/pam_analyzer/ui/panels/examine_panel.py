@@ -18,7 +18,15 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from ...domain import Campaign, DetectionStore, Project, snippet_filename, unique_snippet_filename
+from ...domain import (
+    Campaign,
+    DetectionStore,
+    Project,
+    SortColumn,
+    TableViewState,
+    snippet_filename,
+    unique_snippet_filename,
+)
 from ...infrastructure import extract_snippet
 from ..app_state import AppState
 from ..models.detections_table_model import DetectionsTableModel
@@ -34,16 +42,8 @@ _ALL_CAMPAIGNS_DATA = "__all__"
 # into a single CSV write without making the user wait noticeably.
 _AUTOSAVE_DEBOUNCE_MS = 500
 
-# Default sort applied when there's no active user-chosen sort to restore
-# (fresh app start, or first campaign load). Groups rows by ARU/Species and
-# surfaces high-confidence hits first. Names are looked up against the
-# current model at apply time, so an entry referring to a column the model
-# doesn't expose is silently dropped.
-_DEFAULT_SORT_PRIORITY: list[tuple[str, Qt.SortOrder]] = [
-    ("ARU", Qt.SortOrder.AscendingOrder),
-    ("Species", Qt.SortOrder.AscendingOrder),
-    ("Confidence", Qt.SortOrder.DescendingOrder),
-]
+# Groups rows by ARU and species and surfaces high-confidence hits first.
+_DEFAULT_SORT = (SortColumn("ARU"), SortColumn("Species"), SortColumn("Confidence", descending=True))
 
 
 class ExaminePanel(QWidget):
@@ -70,15 +70,12 @@ class ExaminePanel(QWidget):
         self._model_totals: Counter[str] = Counter()
         # Guards a pending debounced reload of the current campaign (see _schedule_reload).
         self._reload_pending = False
+        self._table = self.ui.detections_table.table()
 
         self.ui.detections_table.setModel(self._model)
-        # Initial default sort. Re-resolved by name on every _reload_detections
-        # because dynamic Species_<locale> extras shift the index of Confidence
-        # after set_store.
-
-        # Restore hidden-column state from QSettings before any data loads, so
-        # the first fitColumnsToContents skips hidden columns.
-        self.ui.detections_table.setHiddenColumnNames(self._settings.examine_hidden_columns)
+        self._table.setDefaultViewState(
+            TableViewState(_DEFAULT_SORT, hidden_columns=frozenset(settings.examine_hidden_columns))
+        )
 
         # Wider glyphs need a bit more breathing room than the default tool
         # button width. Apply once for all three icon buttons.
@@ -126,11 +123,11 @@ class ExaminePanel(QWidget):
 
         self.ui.campaign_combo.currentIndexChanged.connect(self._on_campaign_selected)
         self.ui.best_box.changed.connect(self._apply_best_detections)
-        self.ui.clear_filters_button.clicked.connect(self.ui.detections_table.clearFilters)
+        self.ui.clear_filters_button.clicked.connect(self._table.clearFilters)
         self.ui.clear_best_button.clicked.connect(lambda: self.ui.best_box.setChecked(False))
         self.pad_before_spin.valueChanged.connect(self._on_padding_changed)
         self.pad_after_spin.valueChanged.connect(self._on_padding_changed)
-        self.ui.detections_table.columnVisibilityChanged.connect(self._on_column_visibility_changed)
+        self._table.viewStateChanged.connect(self._on_view_state_changed)
         self.ui.detections_table.statusChanged.connect(self._on_detection_count_changed)
         self._model.dataChanged.connect(self._schedule_autosave)
 
@@ -174,7 +171,7 @@ class ExaminePanel(QWidget):
         return spin
 
     def _build_columns_menu(self) -> None:
-        self.ui.columns_button.setMenu(self.ui.detections_table.makeColumnsMenu(self.ui.columns_button))
+        self.ui.columns_button.setMenu(self._table.makeColumnsMenu(self.ui.columns_button))
 
     def _build_export_menu(self) -> None:
         menu = QMenu(self.ui.export_button)
@@ -258,37 +255,23 @@ class ExaminePanel(QWidget):
             return DetectionStore.empty()
 
     def _reload_detections(self) -> None:
-        """Load the current store into the model (a fresh dataset).
-
-        Hands the full detection list to the model and lets it own both the
-        max-per cap and the per-column filters. A fresh dataset clears any
-        prior column filters, while the cap and spread keys persist.
-        """
-        # Snapshot the current sort by column NAME so it survives the model
-        # reset shifting indices below. Falls back to the panel default when
-        # there's no active user sort yet.
-        prior = self.ui.detections_table.sortPriority() or _DEFAULT_SORT_PRIORITY
+        """Load the current store into the model. The table keeps its view state."""
         # Recount per model before set_store, since that call synchronously
         # emits statusChanged into _on_detection_count_changed, which reads this.
         self._model_totals = Counter(dict(self._detections.frame["Model"].value_counts().iter_rows()))
         self._model.set_store(self._detections)
         self.ui.best_box.setModelChoiceVisible(len(self._model_totals) > 1)
         self._model.set_spread(self.ui.best_box.spread())
-        # New columns from set_store (Species_<locale> extras) default
-        # to visible in Qt. Re-apply the persisted hidden set so anything
-        # the user previously hid stays hidden even after the model rebuild.
-        self.ui.detections_table.setHiddenColumnNames(self._settings.examine_hidden_columns)
-        self.ui.detections_table.setSortPriority(prior)
         # Refresh the Corrected_Species combo choices from the loaded data.
         species = self._detections.frame["Species"].unique().to_list()
         self.ui.detections_table.setSpeciesChoices(sorted(s for s in species if s))
-        self.ui.detections_table.fitColumnsToContents()
+        self._table.resizeColumnsToContents()
 
     def _apply_best_detections(self) -> None:
         """Push the Best detections box to the model. Filters and sort stay as they are."""
         self._model.set_max_per(self.ui.best_box.maxPer())
         self._model.set_spread(self.ui.best_box.spread())
-        self.ui.detections_table.fitColumnsToContents()
+        self._table.resizeColumnsToContents()
 
     def _on_detection_count_changed(self, shown: int) -> None:
         for action in self._export_actions:
@@ -341,8 +324,8 @@ class ExaminePanel(QWidget):
             snippet_padding_before=before, snippet_padding_after=after
         )
 
-    def _on_column_visibility_changed(self, _col: int, _visible: bool) -> None:
-        self._settings.examine_hidden_columns = self.ui.detections_table.hiddenColumnNames()
+    def _on_view_state_changed(self) -> None:
+        self._settings.examine_hidden_columns = self._table.hiddenColumnNames()
 
     def _schedule_autosave(self, *_: object) -> None:
         """Restart the debounce window. dataChanged emits a top-left/bottom-right
@@ -512,7 +495,7 @@ class ExaminePanel(QWidget):
                 spin.blockSignals(False)
 
     def _visible_column_names(self) -> list[str]:
-        hidden = set(self.ui.detections_table.hiddenColumnNames())
+        hidden = set(self._table.hiddenColumnNames())
         # Pull from the model (not the static COLUMNS_BY_NAME) so dynamic
         # Species_<locale> extras participate in CSV export when visible.
         return [name for name in self._model.column_names() if name not in hidden]

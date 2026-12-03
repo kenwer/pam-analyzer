@@ -190,7 +190,7 @@ def test_info_label_breaks_down_counts_by_model(
 
 
 def test_count_line_shows_each_narrowing_step_in_order(panel: ExaminePanel) -> None:
-    panel._model.set_column_filter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.EQUALS)
+    panel.ui.detections_table.table().setColumnFilter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.EQUALS)
     _cap(panel, 1)
     ui = panel.ui
     assert ui.info_label.text() == "6 detections"
@@ -207,13 +207,13 @@ def test_count_line_skips_the_filter_step_without_filters(panel: ExaminePanel) -
 
 
 def test_count_line_skips_the_best_step_while_best_detections_is_off(panel: ExaminePanel) -> None:
-    panel._model.set_column_filter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.EQUALS)
+    panel.ui.detections_table.table().setColumnFilter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.EQUALS)
     assert panel.ui.filters_step_label.text() == ">  3 match filters"
     assert panel.ui.best_step_label.isHidden()
 
 
 def test_clear_filters_button_drops_every_column_filter(panel: ExaminePanel) -> None:
-    panel._model.set_column_filter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.EQUALS)
+    panel.ui.detections_table.table().setColumnFilter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.EQUALS)
     _cap(panel, 1)
 
     panel.ui.clear_filters_button.click()
@@ -224,7 +224,7 @@ def test_clear_filters_button_drops_every_column_filter(panel: ExaminePanel) -> 
 
 
 def test_clear_best_button_turns_off_best_detections_and_keeps_the_number(panel: ExaminePanel) -> None:
-    panel._model.set_column_filter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.EQUALS)
+    panel.ui.detections_table.table().setColumnFilter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.EQUALS)
     _cap(panel, 1)
 
     panel.ui.clear_best_button.click()
@@ -284,7 +284,7 @@ def test_best_detections_box_gates_the_cap_and_keeps_the_number(panel: ExaminePa
 def test_column_filter_survives_max_per_change(panel: ExaminePanel) -> None:
     """Regression: adjusting Max per ARU/Species must not drop an active column filter."""
     aru_col = COLUMNS_BY_NAME["ARU"]
-    panel._model.set_column_filter(aru_col, "MSD-1", FilterOp.EQUALS)
+    panel.ui.detections_table.table().setColumnFilter(aru_col, "MSD-1", FilterOp.EQUALS)
     assert panel._model.rowCount() == 3  # only the alpha/MSD-1 rows
 
     _cap(panel, 1)
@@ -300,29 +300,29 @@ def test_column_filter_survives_max_per_change(panel: ExaminePanel) -> None:
 
 
 def _filter_input(panel: ExaminePanel, name: str):
-    return panel.ui.detections_table._filter_row._slots[panel._model.index_of(name)]
+    return panel.ui.detections_table.table()._filter_row._slots[panel._model.index_of(name)]
 
 
 @pytest.mark.parametrize("reload", ["campaign switch", "inventory refresh"])
-def test_loading_detections_clears_the_filter_inputs_with_the_filters(panel: ExaminePanel, reload: str) -> None:
-    """A fresh load drops the model's filters, so no input may still show one."""
+def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePanel, reload: str) -> None:
     table = panel.ui.detections_table
-    table._filter_row.set_filter(panel._model.index_of("ARU"), "MSD-1", FilterOp.EQUALS)
-    table._filter_row.set_filter(panel._model.index_of("Verified"), "", FilterOp.BLANK)
+    table.table().setColumnFilter(panel._model.index_of("ARU"), "MSD-1", FilterOp.EQUALS)
+    table.table().setColumnFilter(panel._model.index_of("Verified"), "", FilterOp.BLANK)
     assert panel._model.rowCount() == 3
 
     if reload == "campaign switch":
-        panel.ui.campaign_combo.setCurrentIndex(panel.ui.campaign_combo.findData("alpha"))
+        panel.ui.campaign_combo.setCurrentIndex(panel.ui.campaign_combo.findData("beta"))
+        assert panel._model.rowCount() == 0
     else:
         panel._schedule_reload()  # what a finished analysis triggers
         QCoreApplication.processEvents()
+        assert panel._model.rowCount() == 3
 
-    assert not panel._model.has_filters()
     aru, verified = _filter_input(panel, "ARU"), _filter_input(panel, "Verified")
-    assert aru.edit.text() == ""
-    assert not aru.active
-    assert verified.op is default_op(verified.kind)
-    assert not verified.active
+    assert (aru.edit.text(), aru.op, aru.active) == ("MSD-1", FilterOp.EQUALS, True)
+    assert verified.op is FilterOp.BLANK
+    assert verified.active
+    assert not verified.edit.isEnabled()
 
 
 def test_opening_a_project_without_campaigns_shows_no_detections(
@@ -354,9 +354,9 @@ def test_max_per_caps_after_column_filter(panel: ExaminePanel) -> None:
     """The cap ranks only rows that survive the column filters (filter first, then cap)."""
     aru_col = COLUMNS_BY_NAME["ARU"]
     conf_col = COLUMNS_BY_NAME["Confidence"]
-    panel._model.set_column_filter(aru_col, "MSD-1", FilterOp.EQUALS)
+    panel.ui.detections_table.table().setColumnFilter(aru_col, "MSD-1", FilterOp.EQUALS)
     # Exclude the overall-best 0.7 row, leaving 0.5 and 0.6.
-    panel._model.set_column_filter(conf_col, "0.7", FilterOp.LESS_THAN)
+    panel.ui.detections_table.table().setColumnFilter(conf_col, "0.7", FilterOp.LESS_THAN)
     _cap(panel, 1)
     # Cap-first would rank 0.7 top then drop it (0 rows). Filter-first keeps 0.6.
     assert panel._model.rowCount() == 1
@@ -408,9 +408,9 @@ def test_spread_all_arus_caps_study_wide(panel: ExaminePanel) -> None:
 
 def test_spread_choice_leaves_sort_alone(panel: ExaminePanel) -> None:
     panel.ui.best_box.setChecked(True)
-    before = panel.ui.detections_table.sortPriority()
+    before = panel.ui.detections_table.table().sortPriority()
     _spread_to(panel.ui.best_box.ui.spread_when_combo, SpreadKey.DAY)
-    assert panel.ui.detections_table.sortPriority() == before
+    assert panel.ui.detections_table.table().sortPriority() == before
 
 
 def test_edit_verified_marks_row_dirty(panel: ExaminePanel) -> None:
@@ -619,7 +619,7 @@ def test_hidden_columns_persist_across_panel_instances(
     load_project(state, project.folder)
 
     rank_col = COLUMNS_BY_NAME["Rank"]
-    panel.ui.detections_table._toggle_column(rank_col, False)
+    panel.ui.detections_table.table().setColumnVisible(rank_col, False)
     assert "Rank" in settings.examine_hidden_columns
 
     # Build a fresh panel against the same QSettings store.
@@ -679,10 +679,10 @@ def test_export_actions_disabled_when_no_rows_are_shown(panel: ExaminePanel) -> 
     actions = panel.ui.export_button.menu().actions()
     assert all(a.isEnabled() for a in actions)
 
-    panel._model.set_column_filter(COLUMNS_BY_NAME["ARU"], "no-such-aru", FilterOp.EQUALS)
+    panel.ui.detections_table.table().setColumnFilter(COLUMNS_BY_NAME["ARU"], "no-such-aru", FilterOp.EQUALS)
     assert not any(a.isEnabled() for a in actions)
 
-    panel._model.set_column_filter(COLUMNS_BY_NAME["ARU"], "", FilterOp.EQUALS)
+    panel.ui.detections_table.table().setColumnFilter(COLUMNS_BY_NAME["ARU"], "", FilterOp.EQUALS)
     assert all(a.isEnabled() for a in actions)
 
 
@@ -702,7 +702,7 @@ def test_export_csv_toasts_error_on_write_failure(
 def test_export_csv_skips_hidden_columns(panel: ExaminePanel, tmp_path: Path, monkeypatch) -> None:
     """Hidden columns must not appear in the exported CSV header."""
     rank_col = COLUMNS_BY_NAME["Rank"]
-    panel.ui.detections_table._toggle_column(rank_col, False)
+    panel.ui.detections_table.table().setColumnVisible(rank_col, False)
 
     out = tmp_path / "exported.csv"
     monkeypatch.setattr(
@@ -862,7 +862,7 @@ def test_filter_inputs_visible_when_mounted_in_hidden_tab(
     QCoreApplication.processEvents()
 
     detection_table = panel.ui.detections_table
-    filter_row = detection_table._filter_row
+    filter_row = detection_table.table()._filter_row
     col_count = panel._model.columnCount()
     # Find the rightmost non-suppressed, non-hidden column and assert its filter is visible.
     rightmost = None
@@ -878,16 +878,16 @@ def test_filter_inputs_visible_when_mounted_in_hidden_tab(
 
 def test_numeric_filter_greater_than(panel: ExaminePanel) -> None:
     # Fixture confidences are 0.5, 0.6, 0.7 per campaign. > 0.55 keeps 4 rows.
-    panel._model.set_column_filter(COLUMNS_BY_NAME["Confidence"], "0.55", FilterOp.GREATER_THAN)
+    panel.ui.detections_table.table().setColumnFilter(COLUMNS_BY_NAME["Confidence"], "0.55", FilterOp.GREATER_THAN)
     rows = _visible(panel)
     assert len(rows) == 4
     assert all(r.confidence > 0.55 for r in rows)
 
 
 def test_clear_filter_via_empty_text_with_default_op(panel: ExaminePanel) -> None:
-    panel._model.set_column_filter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.CONTAINS)
+    panel.ui.detections_table.table().setColumnFilter(COLUMNS_BY_NAME["ARU"], "MSD-1", FilterOp.CONTAINS)
     assert panel._model.rowCount() == 3
-    panel._model.set_column_filter(COLUMNS_BY_NAME["ARU"], "", FilterOp.CONTAINS)
+    panel.ui.detections_table.table().setColumnFilter(COLUMNS_BY_NAME["ARU"], "", FilterOp.CONTAINS)
     assert panel._model.rowCount() == 6
 
 
@@ -896,7 +896,7 @@ def test_not_blank_filter_can_be_switched_back_from_the_funnel(qtbot, panel: Exa
 
     with qtbot.waitExposed(panel):
         panel.show()
-    filter_row = panel.ui.detections_table._filter_row
+    filter_row = panel.ui.detections_table.table()._filter_row
     col = panel._model.index_of("Comment")
     slot = filter_row._slots[col]
     original_op = default_op(slot.kind)
@@ -925,7 +925,7 @@ def test_not_blank_filter_can_be_switched_back_from_the_funnel(qtbot, panel: Exa
 
 def test_hiding_a_column_resets_its_blank_filter(panel: ExaminePanel) -> None:
     detection_table = panel.ui.detections_table
-    filter_row = detection_table._filter_row
+    filter_row = detection_table.table()._filter_row
     col = panel._model.index_of("Comment")
     slot = filter_row._slots[col]
     original_op = filter_row._slots[col].op
@@ -933,8 +933,8 @@ def test_hiding_a_column_resets_its_blank_filter(panel: ExaminePanel) -> None:
     filter_row.set_filter(col, "", FilterOp.NOT_BLANK)
     assert panel._model.rowCount() == 0
 
-    detection_table._toggle_column(col, False)
-    detection_table._toggle_column(col, True)
+    detection_table.table().setColumnVisible(col, False)
+    detection_table.table().setColumnVisible(col, True)
 
     assert panel._model.rowCount() == 6
     assert filter_row._slots[col].op is original_op
@@ -943,7 +943,7 @@ def test_hiding_a_column_resets_its_blank_filter(panel: ExaminePanel) -> None:
 
 
 def test_picking_the_checked_not_blank_again_lifts_the_filter(panel: ExaminePanel) -> None:
-    filter_row = panel.ui.detections_table._filter_row
+    filter_row = panel.ui.detections_table.table()._filter_row
     col = panel._model.index_of("Comment")
     slot = filter_row._slots[col]
     original_op = filter_row._slots[col].op
@@ -971,7 +971,7 @@ def test_picking_the_checked_not_blank_again_lifts_the_filter(panel: ExaminePane
 
 def test_time_of_day_filter_wraps_midnight(panel: ExaminePanel) -> None:
     col = panel._model.index_of("Recording_Time")
-    panel._model.set_column_filter(col, "22:00 - 04:30", FilterOp.TIME_OF_DAY_RANGE)
+    panel.ui.detections_table.table().setColumnFilter(col, "22:00 - 04:30", FilterOp.TIME_OF_DAY_RANGE)
     rows = _visible(panel)
     assert len(rows) == 2
     assert all("T04:00" in r.recording_time for r in rows)
@@ -994,7 +994,7 @@ def test_funnel_menu_is_one_of_flow(panel: ExaminePanel) -> None:
     """
 
     detection_table = panel.ui.detections_table
-    filter_row = detection_table._filter_row
+    filter_row = detection_table.table()._filter_row
     col = panel._model.index_of("ARU")
 
     def _handle_set_popup(attempts: int = 0) -> None:
@@ -1033,7 +1033,7 @@ def test_typing_a_filter_keeps_focus_in_the_filter_input(qtbot, panel: ExaminePa
     where the armed shortcuts would swallow the rest of the typing."""
     with qtbot.waitExposed(panel):
         panel.show()
-    filter_row = panel.ui.detections_table._filter_row
+    filter_row = panel.ui.detections_table.table()._filter_row
     edit = filter_row._slots[panel._model.index_of("ARU")].edit
     edit.setFocus()
     qtbot.waitUntil(lambda: QApplication.focusWidget() is edit)
@@ -1051,7 +1051,7 @@ def test_enter_in_filter_input_applies_and_focuses_table(qtbot, panel: ExaminePa
     with qtbot.waitExposed(panel):
         panel.show()
     detection_table = panel.ui.detections_table
-    edit = detection_table._filter_row._slots[panel._model.index_of("ARU")].edit
+    edit = detection_table.table()._filter_row._slots[panel._model.index_of("ARU")].edit
     edit.setFocus()
     qtbot.waitUntil(lambda: QApplication.focusWidget() is edit)
 
@@ -1072,7 +1072,7 @@ def test_column_menu_no_qaction_error(panel: ExaminePanel) -> None:
     detection_table = panel.ui.detections_table
     # Close the popup in the next event-loop tick so exec() unblocks.
     QTimer.singleShot(0, lambda: (w := QApplication.activePopupWidget()) and w.close())
-    detection_table._show_column_menu(QPoint(100, 10))
+    detection_table.table()._show_column_menu(QPoint(100, 10))
     assert detection_table._model is not None
     assert detection_table._model.columnCount() > 1
 
@@ -1116,7 +1116,7 @@ def test_reload_does_not_steal_focus_from_a_filter_input(qtbot, panel: ExaminePa
     monkeypatch.setattr(panel.ui.detections_table, "_present", lambda *a, **k: None)
     with qtbot.waitExposed(panel):
         panel.show()
-    edit = panel.ui.detections_table._filter_row._slots[panel._model.index_of("ARU")].edit
+    edit = panel.ui.detections_table.table()._filter_row._slots[panel._model.index_of("ARU")].edit
     edit.setFocus()
     qtbot.waitUntil(lambda: QApplication.focusWidget() is edit)
 
@@ -1130,7 +1130,7 @@ def test_reload_does_not_steal_focus_from_a_filter_input(qtbot, panel: ExaminePa
 def test_edit_then_filter_sees_new_value(panel: ExaminePanel) -> None:
     col = panel._model.index_of("Verified")
     assert panel._model.setData(panel._model.index(0, col), "true")
-    panel._model.set_column_filter(col, "true", FilterOp.EQUALS)
+    panel.ui.detections_table.table().setColumnFilter(col, "true", FilterOp.EQUALS)
     assert panel._model.rowCount() == 1
 
 
@@ -1258,7 +1258,7 @@ def test_copied_rows_follow_the_on_screen_column_order_and_visibility(panel: Exa
     _quiet(panel, monkeypatch)
     table = panel.ui.detections_table
     header = table.table().horizontalHeader()
-    table._toggle_column(panel._model.index_of("ARU"), False)
+    table.table().setColumnVisible(panel._model.index_of("ARU"), False)
     header.moveSection(header.visualIndex(panel._model.index_of("Species")), 1)
 
     _select_rows(panel, [0])
@@ -1329,7 +1329,7 @@ def test_context_menu_filters_by_the_clicked_value(panel: ExaminePanel, monkeypa
     _menu_action(_row_menu(panel, 4, "ARU"), "Filter by This Value").trigger()
 
     assert {d.aru for d in _visible(panel)} == {"MSD-2"}
-    filter_row = panel.ui.detections_table._filter_row
+    filter_row = panel.ui.detections_table.table()._filter_row
     # The filter row shows the filter, so the user can see and edit it.
     assert filter_row._slots[col].edit.text() == "MSD-2"
     assert filter_row._slots[col].op is FilterOp.EQUALS
@@ -1343,7 +1343,7 @@ def test_context_menu_filters_a_blank_cell_with_the_blank_operator(panel: Examin
     _menu_action(_row_menu(panel, 1, "Comment"), "Filter by This Value").trigger()
 
     assert panel._model.rowCount() == 5
-    assert panel.ui.detections_table._filter_row._slots[comment].op is FilterOp.BLANK
+    assert panel.ui.detections_table.table()._filter_row._slots[comment].op is FilterOp.BLANK
     QCoreApplication.processEvents()
 
 
@@ -1357,7 +1357,7 @@ def test_context_menu_clears_all_filters(panel: ExaminePanel, monkeypatch) -> No
     _menu_action(_row_menu(panel, 0, "ARU"), "Clear All Filters").trigger()
 
     assert panel._model.rowCount() == 6
-    filter_row = panel.ui.detections_table._filter_row
+    filter_row = panel.ui.detections_table.table()._filter_row
     assert filter_row._slots[panel._model.index_of("ARU")].edit.text() == ""
     assert filter_row._slots[panel._model.index_of("Species")].op is FilterOp.CONTAINS
     QCoreApplication.processEvents()
@@ -1366,7 +1366,7 @@ def test_context_menu_clears_all_filters(panel: ExaminePanel, monkeypatch) -> No
 def test_filter_row_clear_button_shows_every_row_again(panel: ExaminePanel, monkeypatch) -> None:
     _quiet(panel, monkeypatch)
     aru_col = panel._model.index_of("ARU")
-    filter_row = panel.ui.detections_table._filter_row
+    filter_row = panel.ui.detections_table.table()._filter_row
     filter_row.set_filter(aru_col, "MSD-1", FilterOp.EQUALS)
     assert panel._model.rowCount() == 3
 

@@ -1,5 +1,5 @@
-"""Compound widget combining a multi-column sort table, per-column filter row,
-play-button column, and persistent audio player panel.
+"""Compound widget combining a filterable table, play-button column, and
+persistent audio player panel.
 
 This is the detection-specific compound widget with a virtual play column at index 0, audio-bearing
 rows with File/Start_Time/End_Time/Species/ARU/Confidence headers.
@@ -38,7 +38,7 @@ from ..domain import VerifiedState
 from ..domain.filter_ops import FilterOp
 from ..widgets.audio_player import AudioPlayerPanel
 from ..widgets.combo_delegate import ComboDelegate, fixed
-from ..widgets.header_filter_row import HeaderFilterRow
+from ..widgets.filter_table_view import FilterTableView
 from ..widgets.multi_column_sort_table import MultiColumnSortTable
 from ..widgets.no_hover_style import disable_item_hover
 from .models.detections_table_model import PLAY_COLUMN_INDEX
@@ -117,53 +117,24 @@ class _PlayDelegate(QStyledItemDelegate):
         return hint
 
 
-class _PersistentCheckMenu(QMenu):
-    """QMenu that stays open after toggling a checkable action.
-
-    Clicking a checkable item triggers it (toggling the check state) without
-    dismissing the menu, so users can toggle multiple columns in one sitting.
-    Clicking outside or pressing Escape still closes it normally.
-    """
-
-    def mouseReleaseEvent(self, event) -> None:
-        action = self.activeAction()
-        if action and action.isCheckable():
-            action.trigger()
-            return  # skip super(); the menu stays open
-        super().mouseReleaseEvent(event)
-
-
 class DetectionTable(QWidget):
-    """Compound widget: multi-column sort table + per-column filter row
-    + play-button column + persistent audio player panel.
+    """Compound widget: filterable detections table + play-button column
+    + persistent audio player panel.
 
-    Signals
-    -------
-    columnVisibilityChanged(col, visible)
-        Emitted whenever a user-driven action toggles a column's visibility,
-        so hosts can persist the state.
+    The sort, filters and hidden columns belong to the inner table, see table().
     """
 
-    columnVisibilityChanged = Signal(int, bool)
     statusChanged = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._audio_root: Path | None = None
         self._model: DetectionsTableModel | None = None
-        # Snapshot of the column signature last seen by _refresh_layout_for_model,
-        # used to skip the filter-row rebuild when a model reset (e.g. from
-        # set_column_filter) didn't actually change the column layout. Without
-        # this, every keystroke in a filter input would tear down and recreate
-        # all the input widgets, wiping the text the user just typed.
-        self._layout_signature: tuple | None = None
         self._playing_file: str = ""
         self._current_detection: Detection | None = None
         # Store and row id of _current_detection. Row ids restart in every
         # store, so the store identity keeps a reload from matching a stranger.
         self._current_row: tuple[DetectionStore, int] | None = None
-        # The store the filter row last reflected. See _on_model_reset.
-        self._filtered_store: DetectionStore | None = None
         self._suppressing_row_change = False
         self._pending_prepare: tuple[int, Detection] | None = None
         self._prepare_timer = QTimer(self)
@@ -171,8 +142,7 @@ class DetectionTable(QWidget):
         self._prepare_timer.setInterval(0)
         self._prepare_timer.timeout.connect(self._do_prepare)
 
-        # sort table
-        self._table = MultiColumnSortTable()
+        self._table = FilterTableView()
         # Force C locale so floats render with "." regardless of system locale,
         # matching the header filter row's float() parser.
         self._table.setLocale(QLocale.c())
@@ -186,8 +156,6 @@ class DetectionTable(QWidget):
         # Cap the number of rows scanned for ResizeToContents / resizeColumnsToContents.
         # Keeps the auto-fit fast on very large datasets (500k+ rows).
         self._table.horizontalHeader().setResizeContentsPrecision(100)
-        self._table.horizontalHeader().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self._table.horizontalHeader().customContextMenuRequested.connect(self._show_column_menu)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._show_row_menu)
         self._row_menu_actions: list[QAction] = []
@@ -205,17 +173,12 @@ class DetectionTable(QWidget):
         # but not yet attached to a column, because the column indices for
         # Verified / Corrected_Species depend on whether the loaded data
         # has Species_<locale> extras (which insert before them). The actual
-        # setItemDelegateForColumn happens in _refresh_layout_for_model,
-        # which runs on every model reset.
+        # setItemDelegateForColumn happens in _attach_delegates.
         self._species_choices: tuple[str, ...] = ("",)
         self._verified_delegate = ComboDelegate(fixed(_VERIFIED_CHOICES), self._table)
         self._species_delegate = ComboDelegate(lambda: self._species_choices, self._table)
 
-        # filter row (embedded in the header)
-        self._filter_row = HeaderFilterRow(self._table)
-        self._filter_row.filterChanged.connect(self._on_filter_changed)
-        # Lazy so the "is one of" popup always sees the latest detections.
-        self._filter_row.set_values_provider(self._distinct_values)
+        self._table.columnsChanged.connect(self._attach_delegates)
 
         # (status is emitted via statusChanged signal to the host panel)
 
@@ -227,7 +190,6 @@ class DetectionTable(QWidget):
         # Intercept clicks for the play column
         self._table.clicked.connect(self._on_cell_clicked)
 
-        # Layout (filter row lives inside the header, not in the layout)
         self._splitter = QSplitter(Qt.Orientation.Vertical)
         self._splitter.addWidget(self._table)
         self._splitter.addWidget(self._player)
@@ -251,36 +213,15 @@ class DetectionTable(QWidget):
         self._table.setSourceModel(model)
         self._table.selectionModel().currentRowChanged.connect(self._on_row_changed)
 
-        self._refresh_layout_for_model()
-
         # When the model resets (filter, set_store), refresh status and sync player.
         model.modelReset.connect(self._on_model_reset)
         model.rowsInserted.connect(self._refresh_status)
         model.rowsRemoved.connect(self._refresh_status)
         self._refresh_status()
 
-    def _refresh_layout_for_model(self) -> None:
-        """Re-anchor column-position-sensitive UI to the model's current layout.
-
-        Called on initial setModel and after each modelReset. Skips the
-        actual rebuild when the column signature is unchanged so a reset
-        triggered by set_column_filter or sort_by_priority does not wipe
-        the filter row's input widgets. Only set_store with a new
-        set of locale extras should trigger the rebuild work.
-        """
+    def _attach_delegates(self) -> None:
         if self._model is None:
             return
-        kinds = self._model.column_kinds()
-        signature = (
-            self._model.columnCount(),
-            tuple(self._model.column_names(include_play=True)),
-            tuple(kinds[i].value for i in range(self._model.columnCount())),
-        )
-        if signature == self._layout_signature:
-            return
-        self._layout_signature = signature
-        self._filter_row.rebuild(self._model.columnCount(), kinds=kinds)
-        self._filter_row.set_column_visible(PLAY_COLUMN_INDEX, False)
         for name, delegate in (
             ("Verified", self._verified_delegate),
             ("Corrected_Species", self._species_delegate),
@@ -288,40 +229,6 @@ class DetectionTable(QWidget):
             idx = self._model.index_of(name)
             if idx >= 0:
                 self._table.setItemDelegateForColumn(idx, delegate)
-
-    def setSortPriority(
-        self, priority: list[tuple[str, Qt.SortOrder]]
-    ) -> None:
-        """Apply a sort priority by column name.
-
-        Names that don't exist in the current model are skipped, so a
-        restored sort survives a column being renamed or a Species_<locale>
-        extra that wasn't present in the previous data load.
-        """
-        if self._model is None:
-            return
-        idx_priority: list[tuple[int, Qt.SortOrder]] = []
-        for name, order in priority:
-            idx = self._model.index_of(name)
-            if idx >= 0:
-                idx_priority.append((idx, order))
-        self._table.setSortPriority(idx_priority)
-
-    def sortPriority(self) -> list[tuple[str, Qt.SortOrder]]:
-        """Return the current sort priority as (column_name, order) pairs.
-
-        Names survive set_store inserting Species_<locale> extras
-        (which shift the column indices the inner table uses internally);
-        restoring via setSortPriority round-trips correctly.
-        """
-        if self._model is None:
-            return []
-        names = self._model.column_names(include_play=True)
-        out: list[tuple[str, Qt.SortOrder]] = []
-        for col, order in self._table.sortPriority():
-            if 0 <= col < len(names):
-                out.append((names[col], order))
-        return out
 
     def setAudioRoot(self, path: Path | None) -> None:
         self._audio_root = path
@@ -334,12 +241,8 @@ class DetectionTable(QWidget):
         deduped = sorted({c for c in choices if c})
         self._species_choices = ("", *deduped)
 
-    def fitColumnsToContents(self) -> None:
-        """Resize all columns to fit visible-data widths (sampled per resizeContentsPrecision)."""
-        self._table.resizeColumnsToContents()
-
-    def table(self) -> MultiColumnSortTable:
-        """Expose the inner table for callers that need to set delegates, edit triggers, etc."""
+    def table(self) -> FilterTableView:
+        """The inner table, which owns the sort, filters and hidden columns."""
         return self._table
 
     def focusTable(self) -> bool:
@@ -483,14 +386,6 @@ class DetectionTable(QWidget):
         ]
 
     def _on_model_reset(self) -> None:
-        self._refresh_layout_for_model()
-        if self._model is not None and self._model.store is not self._filtered_store:
-            # A new store comes without column filters, and an unchanged column
-            # layout skips the rebuild above, so the inputs are cleared here.
-            # Only on a new store, so a sort or cap change keeps typed text.
-            self._filtered_store = self._model.store
-            for col in range(self._model.columnCount()):
-                self._filter_row.clear_column(col)
         self._refresh_status()
         self._sync_player()
 
@@ -535,15 +430,6 @@ class DetectionTable(QWidget):
         self._table.selectionModel().setCurrentIndex(index, select_flags)
         self._table.scrollTo(index)
 
-    def _on_filter_changed(self, col: int, text: str, op: FilterOp) -> None:
-        if self._model is None:
-            return
-        self._model.set_column_filter(col, text, op)
-        self._refresh_status()
-
-    def _distinct_values(self, col: int) -> list[str]:
-        return self._model.distinct_values(col) if self._model is not None else []
-
     def _on_playback_started(self, file_path: str) -> None:
         self._playing_file = file_path
         self._play_delegate.set_playing_file(file_path)
@@ -583,14 +469,6 @@ class DetectionTable(QWidget):
             selected = selection.at(i)
             rows.update(range(selected.top(), selected.bottom() + 1))
         return sorted(rows)
-
-    def clearFilters(self) -> None:
-        """Drop every column filter, in the filter row and in the model."""
-        if self._model is None:
-            return
-        for col in range(self._model.columnCount()):
-            self._filter_row.clear_column(col)
-        self._model.clear_filters()
 
     def _show_row_menu(self, pos: QPoint) -> None:
         menu = self._build_row_menu(self._table.indexAt(pos))
@@ -633,7 +511,7 @@ class DetectionTable(QWidget):
 
         clear_filters = menu.addAction("Clear All Filters")
         clear_filters.setEnabled(self._model is not None and self._model.has_filters())
-        clear_filters.triggered.connect(self.clearFilters)
+        clear_filters.triggered.connect(self._table.clearFilters)
 
         if index.isValid() and self._model is not None:
             menu.addSeparator()
@@ -681,88 +559,10 @@ class DetectionTable(QWidget):
 
     def _filter_by_cell(self, index: QModelIndex) -> None:
         text = _cell_text(index)
-        self._filter_row.set_filter(index.column(), text, FilterOp.EQUALS if text else FilterOp.BLANK)
-
-    def makeColumnsMenu(
-        self, parent: QWidget | None = None
-    ) -> QMenu:
-        """Create a persistent checkable menu pre-wired to this table's columns.
-
-        The menu repopulates itself on ``aboutToShow`` so checkmarks always
-        reflect current visibility. Pass the owning widget as *parent* so Qt
-        manages lifetime correctly.
-        """
-        menu = _PersistentCheckMenu(parent)
-        menu.aboutToShow.connect(lambda: self.populateColumnsMenu(menu))
-        return menu
-
-    def _show_column_menu(self, pos: QPoint) -> None:
-        if self._model is None:
-            return
-        header = self._table.horizontalHeader()
-        menu = _PersistentCheckMenu(self)
-        self.populateColumnsMenu(menu)
-        menu.exec(header.viewport().mapToGlobal(pos))
-
-    def populateColumnsMenu(self, menu: QMenu) -> None:
-        """Fill *menu* with one checkable action per data column.
-
-        Reused by the toolbar columns button and the header's right-click
-        context menu so both UIs stay in sync.
-        """
-        if self._model is None:
-            return
-        menu.clear()
-        for logical in range(PLAY_COLUMN_INDEX + 1, self._model.columnCount()):
-            name = self._model.headerData(logical, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
-            action = QAction(str(name), menu)
-            action.setCheckable(True)
-            action.setChecked(not self._table.isColumnHidden(logical))
-            action.toggled.connect(lambda checked, col=logical: self._toggle_column(col, checked))
-            menu.addAction(action)
-
-    def setHiddenColumnNames(
-        self, hidden_names: list[str] | set[str]
-    ) -> None:
-        """Programmatically apply a saved hidden-column set without emitting
-        :pyattr:`columnVisibilityChanged` (callers usually drive the persistence
-        themselves and don't want an echo)."""
-        if self._model is None:
-            return
-        hidden = set(hidden_names)
-        for logical in range(PLAY_COLUMN_INDEX + 1, self._model.columnCount()):
-            name = str(self._model.headerData(logical, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole))
-            visible = name not in hidden
-            self._table.setColumnHidden(logical, not visible)
-            if not visible:
-                # Hidden columns must not retain an active filter the user
-                # can't see or clear.
-                self._model.set_column_filter(logical, "")
-                self._filter_row.clear_column(logical)
-            self._filter_row.set_column_visible(logical, visible)
-
-    def hiddenColumnNames(self) -> list[str]:
-        """Return the header names of currently hidden columns."""
-        if self._model is None:
-            return []
-        names: list[str] = []
-        for logical in range(PLAY_COLUMN_INDEX + 1, self._model.columnCount()):
-            if self._table.isColumnHidden(logical):
-                name = self._model.headerData(logical, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
-                names.append(str(name))
-        return names
+        self._table.setColumnFilter(index.column(), text, FilterOp.EQUALS if text else FilterOp.BLANK)
 
     def setPlaybackPadding(
         self, before: float, after: float
     ) -> None:
         """Forward to the embedded audio player so playback honors the new padding."""
         self._player.setPadding(before, after)
-
-    def _toggle_column(self, col: int, visible: bool) -> None:
-        self._table.setColumnHidden(col, not visible)
-        if not visible and self._model is not None:
-            # Clear the filter for hidden columns (invisible active filter = UX footgun)
-            self._model.set_column_filter(col, "")
-            self._filter_row.clear_column(col)
-        self._filter_row.set_column_visible(col, visible)
-        self.columnVisibilityChanged.emit(col, visible)

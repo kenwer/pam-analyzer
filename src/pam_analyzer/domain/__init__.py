@@ -26,6 +26,7 @@ from .detection import Detection
 from .detection_store import DetectionStore
 from .detections import SpreadKey
 from .enums import FilterMode, VerifiedState
+from .filter_ops import ColumnFilter
 from .inventory import (
     AnalysisInventory,
     AnalysisInventoryEntry,
@@ -37,6 +38,7 @@ from .inventory import (
 from .project import Project
 from .snippet_names import snippet_filename, unique_snippet_filename
 from .species_filter import ResolvedSpeciesFilter, SpeciesFilter
+from .table_view_state import SortColumn, TableViewState
 from .values import (
     DEFAULT_ANALYSIS_MODEL,
     DEFAULT_MIN_CONF,
@@ -61,6 +63,7 @@ __all__ = [
     "CardImportResult",
     "CardInventory",
     "CardQueue",
+    "ColumnFilter",
     "campaign_name_error",
     "ConflictChoice",
     "ConflictReport",
@@ -81,9 +84,11 @@ __all__ = [
     "ResolvedSpeciesFilter",
     "AnalysisRunResult",
     "RunStatus",
+    "SortColumn",
     "shared_locales",
     "snippet_filename",
     "SpeciesFilter",
+    "TableViewState",
     "VerifiedState",
     "WeekInventory",
     "birdnet_week",

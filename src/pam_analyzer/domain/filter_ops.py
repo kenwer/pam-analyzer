@@ -637,22 +637,22 @@ class ColumnFilter:
 
     A value object over the operator registry. It names its column (rather than
     keying by position) so it survives the Species_<locale> extras that shift
-    column indices, and it carries the column kind so numeric-vs-text operator
-    behavior is decided the same way for both the polars and scalar forms.
+    column indices. The column kind is not part of it, because that comes from
+    the loaded data.
     """
 
     column: str
     op: FilterOp
-    text: str
-    kind: ColumnKind
+    text: str = ""
 
-    def to_polars(self) -> pl.Expr:
+    def to_polars(self, kind: ColumnKind) -> pl.Expr:
         """Boolean expression selecting the rows this filter keeps."""
-        return OPERATORS[self.op].to_polars(self.column, self.text, self.kind)
+        return OPERATORS[self.op].to_polars(self.column, self.text, kind)
 
-    def matches(self, value: object) -> bool:
+    def matches(self, value: object, kind: ColumnKind) -> bool:
         """Whether a single cell value passes this filter."""
-        return OPERATORS[self.op].matches(value, self.text, self.kind)
+        return OPERATORS[self.op].matches(value, self.text, kind)
+
 
 # Menu order per column kind. This is the one thing that stays a table, because
 # it is presentation (which operators a column offers, and in what order), not
@@ -715,6 +715,11 @@ def label_for(op: FilterOp) -> str:
 
 def needs_value(op: FilterOp) -> bool:
     return OPERATORS[op].needs_value
+
+
+def is_active(op: FilterOp, text: str) -> bool:
+    """Whether a filter narrows anything: it has a value, or its operator takes none."""
+    return not needs_value(op) or bool(text.strip())
 
 
 def matches(value: object, text: str, op: FilterOp, kind: ColumnKind) -> bool:

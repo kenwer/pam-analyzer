@@ -2,9 +2,7 @@
 
 Implements ``sort_by_priority(priority)`` so the MultiColumnSortTable's
 fast-path bypasses the Qt proxy comparator on large datasets, plus
-``set_column_filter`` so the
-:class:`pam_analyzer.ui.detection_table.DetectionTable` can drive its
-filter row, play-button delegate, and audio player.
+``set_column_filters`` so the FilterTableView can drive its filter row.
 
 Cells are read straight from the store's polars frame and edits go back
 through DetectionStore.set_annotations, so the table, its filters and the
@@ -14,22 +12,20 @@ Column 0 is a virtual play-button column (no payload, never sortable).
 The real detection fields start at column 1.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import polars as pl
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, Qt
 
-from ...domain import Detection, DetectionStore, SpreadKey
+from ...domain import ColumnFilter, Detection, DetectionStore, SpreadKey
 from ...domain.detection_schema import COLUMNS as _SCHEMA_COLUMNS
 from ...domain.detection_schema import ColumnSpec, is_locale_column
 from ...domain.detections import detected_day_expr, group_rank_expr
 from ...domain.filter_ops import (
-    ColumnFilter,
     ColumnKind,
-    FilterOp,
     datetime_helper_exprs,
-    default_op,
+    operators_for,
 )
 
 PLAY_COLUMN_INDEX = 0
@@ -69,9 +65,6 @@ def _extra_column_getter(key: str) -> Callable[[Detection], Any]:
 
     return get
 
-# Ops that ignore the typed value and stay active even when the input is empty.
-_BLANK_OPS: frozenset[FilterOp] = frozenset({FilterOp.BLANK, FilterOp.NOT_BLANK})
-
 DEFAULT_HIDDEN_COLUMNS: frozenset[str] = frozenset(
     {"Start_Time", "End_Time", "Lat", "Lon", "Species_List", "Min_Conf"}
 )
@@ -97,19 +90,17 @@ class DetectionsTableModel(QAbstractTableModel):
         self._visible: list[int] = []
         # True at every row id in _visible, for vectorized visibility tests.
         self._visible_mask: pl.Series = pl.Series(dtype=pl.Boolean)
-        # Per-column active filter, keyed by column index. Col 0 is reserved
-        # for the play column and is never filtered. An entry is only present
-        # when the column has an active filter (text ops with non-empty input,
-        # or BLANK and NOT_BLANK regardless).
-        self._col_filters: dict[int, ColumnFilter] = {}
+        # Requested filters by column name. See _applied_filters.
+        self._col_filters: dict[str, ColumnFilter] = {}
         # Rows kept per Species plus spread keys, highest confidence first. 0
         # disables the cap. Ranking runs after the column filters, so it only
         # ranks the rows that survive them.
         self._max_per: int = 0
         self._spread: frozenset[SpreadKey] = frozenset({SpreadKey.ARU})
         self._filtered_count: int = 0
-        # Active sort priority. Re-applied after filter changes.
-        self._sort_priority: list[tuple[int, Qt.SortOrder]] = []
+        # Active sort as (column name, descending), re-applied after filter changes.
+        # By name, so it stays right when set_store shifts the columns.
+        self._sort_keys: list[tuple[str, bool]] = []
 
     @property
     def store(self) -> DetectionStore:
@@ -118,7 +109,6 @@ class DetectionsTableModel(QAbstractTableModel):
     def set_store(self, store: DetectionStore) -> None:
         self.beginResetModel()
         self._store = store
-        self._col_filters.clear()
         # Locale extras live next to Species rather than at the end of the
         # row, because users group them mentally with the base species name.
         # The shift makes COLUMNS_BY_NAME stale for any static column past
@@ -145,8 +135,6 @@ class DetectionsTableModel(QAbstractTableModel):
             ]
             + [detected_day_expr()]
         )
-        # Filters were just cleared, so this only applies any active max-per cap
-        # (a persistent user preference) to the fresh rows.
         self._rebuild_visible()
         self._apply_sort()
         self.endResetModel()
@@ -244,40 +232,31 @@ class DetectionsTableModel(QAbstractTableModel):
             & (pl.col("__row") != exclude_row_id)
         )
 
-    def set_column_filter(self, col: int, text: str, op: FilterOp | None = None) -> None:
-        """Apply a per-column filter using the given :class:`FilterOp`.
+    def set_column_filters(self, filters: Iterable[ColumnFilter]) -> None:
+        """Replace every column filter.
 
-        When *op* is omitted, the column's natural default is used (Contains
-        for text columns, Equals for numeric columns). An empty *text* with
-        a value-taking op clears the filter. BLANK and NOT_BLANK stay
-        active regardless of *text*.
+        Filters stay across set_store. Those on absent columns, or with an
+        operator their column does not offer, are ignored.
         """
-        if not (0 <= col < len(self._columns)) or col == PLAY_COLUMN_INDEX:
-            return
-        spec = self._columns[col]
-        if op is None:
-            op = default_op(spec.kind)
-
-        text = text.strip()
-        active = (op in _BLANK_OPS) or bool(text)
-        if active:
-            self._col_filters[col] = ColumnFilter(spec.name, op, text, spec.kind)
-        else:
-            self._col_filters.pop(col, None)
-        self._refresh()
+        by_column = {f.column: f for f in filters}
+        if by_column != self._col_filters:
+            self._col_filters = by_column
+            self._refresh()
 
     def has_filters(self) -> bool:
-        return bool(self._col_filters)
+        """Whether a filter applies to the current columns."""
+        return bool(self._applied_filters())
+
+    def _applied_filters(self) -> list[tuple[ColumnFilter, ColumnKind]]:
+        return [
+            (f, spec.kind)
+            for spec in self._columns
+            if (f := self._col_filters.get(spec.name)) is not None and f.op in operators_for(spec.kind)
+        ]
 
     def filtered_row_count(self) -> int:
         """Rows that pass the column filters, before the max-per cap."""
         return self._filtered_count
-
-    def clear_filters(self) -> None:
-        if not self._col_filters:
-            return
-        self._col_filters.clear()
-        self._refresh()
 
     def set_spread(self, keys: set[SpreadKey] | frozenset[SpreadKey]) -> None:
         """Set the keys that the max-per cap ranks within, on top of Species."""
@@ -293,9 +272,7 @@ class DetectionsTableModel(QAbstractTableModel):
 
         A value of 0 (or less) disables the cap. The cap composes with the
         per-column filters: filters run first, then the cap keeps the highest
-        confidence rows among the survivors. Unlike a fresh set_store, this
-        leaves the column filters in place, so adjusting the cap never silently
-        drops an active filter.
+        confidence rows among the survivors.
         """
         n = max(n, 0)
         if n == self._max_per:
@@ -375,7 +352,14 @@ class DetectionsTableModel(QAbstractTableModel):
 
     def sort_by_priority(self, priority: list[tuple[int, Qt.SortOrder]]) -> None:
         """Sort visible rows by the proxy's (column, order) key list, oldest key last."""
-        self._sort_priority = list(priority)
+        keys = [
+            (self._columns[col].name, order == Qt.SortOrder.DescendingOrder)
+            for col, order in priority
+            if col != PLAY_COLUMN_INDEX
+        ]
+        if keys == self._sort_keys:
+            return
+        self._sort_keys = keys
         self.beginResetModel()
         self._apply_sort()
         self.endResetModel()
@@ -402,11 +386,8 @@ class DetectionsTableModel(QAbstractTableModel):
         """
         frame = self._filter_frame().with_row_index("__row")
         mask = pl.lit(True)
-        for col_idx, cf in self._col_filters.items():
-            if col_idx == PLAY_COLUMN_INDEX or col_idx >= len(self._columns):
-                continue
-            if cf.column in frame.columns:
-                mask = mask & cf.to_polars()
+        for cf, kind in self._applied_filters():
+            mask = mask & cf.to_polars(kind)
         frame = frame.filter(mask)
         self._filtered_count = frame.height
         if self._max_per:
@@ -415,21 +396,12 @@ class DetectionsTableModel(QAbstractTableModel):
         self._visible_mask = pl.repeat(False, self._store.row_count, eager=True).scatter(self._visible, True)
 
     def _apply_sort(self) -> None:
-        """Reorder _visible according to _sort_priority. Called inside a model reset."""
-        if not self._sort_priority or not self._visible:
+        """Reorder _visible according to _sort_keys. Called inside a model reset."""
+        sort_keys = [(name, desc) for name, desc in self._sort_keys if name in self._store.frame.columns]
+        if not sort_keys or not self._visible:
             return
-
-        col_names: list[str] = []
-        descending: list[bool] = []
-        for c, order in self._sort_priority:
-            if c == PLAY_COLUMN_INDEX or c >= len(self._columns):
-                continue
-            col_names.append(self._columns[c].name)
-            descending.append(order == Qt.SortOrder.DescendingOrder)
-
-        if not col_names:
-            return
-
+        col_names = [name for name, _ in sort_keys]
+        descending = [desc for _, desc in sort_keys]
         columns = [self._store.frame.get_column(n).gather(self._visible) for n in col_names]
         keys = pl.DataFrame(columns).with_columns(pl.Series("__idx", self._visible))
         self._visible = keys.sort(col_names, descending=descending, nulls_last=True)["__idx"].to_list()

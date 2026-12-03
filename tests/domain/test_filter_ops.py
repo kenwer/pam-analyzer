@@ -265,8 +265,8 @@ def test_is_any_of(value, text, expected):
 def test_column_filter_to_polars_selects_matching_rows():
     df = pl.DataFrame({"Confidence": [0.3, 0.5, 0.7], "ARU": ["MSD-1", "MSD-2", "MSD-1"]})
 
-    numeric = ColumnFilter("Confidence", FilterOp.GREATER_THAN, "0.5", ColumnKind.NUMERIC)
-    assert df.filter(numeric.to_polars())["Confidence"].to_list() == [0.7]
+    numeric = ColumnFilter("Confidence", FilterOp.GREATER_THAN, "0.5")
+    assert df.filter(numeric.to_polars(ColumnKind.NUMERIC))["Confidence"].to_list() == [0.7]
 
-    text = ColumnFilter("ARU", FilterOp.EQUALS, "MSD-1", ColumnKind.TEXT)
-    assert df.filter(text.to_polars())["ARU"].to_list() == ["MSD-1", "MSD-1"]
+    text = ColumnFilter("ARU", FilterOp.EQUALS, "MSD-1")
+    assert df.filter(text.to_polars(ColumnKind.TEXT))["ARU"].to_list() == ["MSD-1", "MSD-1"]
