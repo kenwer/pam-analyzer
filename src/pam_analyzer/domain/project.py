@@ -1,11 +1,12 @@
 import os
 import tomllib
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 import tomli_w
 
 from . import paths
+from .examine_view import ExamineView
 from .values import (
     DEFAULT_ANALYSIS_MODEL,
     DEFAULT_MIN_CONF,
@@ -54,6 +55,7 @@ class Project:
     preferred_species_lang: str = DEFAULT_SPECIES_LANG
     snippet_padding_before: float = 0.0
     snippet_padding_after: float = 0.0
+    examine_view: ExamineView = field(default_factory=ExamineView)
 
     @property
     def name(self) -> str:
@@ -98,7 +100,8 @@ class Project:
     def load(cls, folder: Path) -> Project:
         with open(paths.project_toml(folder), "rb") as f:
             data = tomllib.load(f)
-        return cls.from_table(folder, data.get("project", {}))
+        project = cls.from_table(folder, data.get("project", {}))
+        return replace(project, examine_view=ExamineView.from_table(data.get("examine")))
 
     def save(self) -> None:
         raw = _ProjectToml(
@@ -111,12 +114,15 @@ class Project:
             snippet_padding_before=self.snippet_padding_before,
             snippet_padding_after=self.snippet_padding_after,
         )
+        data = {"project": asdict(raw)}
+        if self.examine_view != ExamineView():
+            data["examine"] = self.examine_view.to_table()
         self.folder.mkdir(parents=True, exist_ok=True)
         path = paths.project_toml(self.folder)
         tmp = path.with_name(path.name + ".part")
         try:
             with open(tmp, "wb") as f:
-                tomli_w.dump({"project": asdict(raw)}, f)
+                tomli_w.dump(data, f)
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)

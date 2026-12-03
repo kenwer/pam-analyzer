@@ -26,6 +26,7 @@ from .detection import Detection
 from .detection_store import DetectionStore
 from .detections import SpreadKey
 from .enums import FilterMode, VerifiedState
+from .examine_view import BestDetections, ExamineView
 from .filter_ops import ColumnFilter
 from .inventory import (
     AnalysisInventory,
@@ -56,6 +57,7 @@ __all__ = [
     "AnalysisRunner",
     "AnalysisSettings",
     "AudioInventory",
+    "BestDetections",
     "CancelledError",
     "Campaign",
     "CampaignInventory",
@@ -70,6 +72,7 @@ __all__ = [
     "DetectedCard",
     "Detection",
     "DetectionStore",
+    "ExamineView",
     "FileConflict",
     "FilterMode",
     "ImportProgress",

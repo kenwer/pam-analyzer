@@ -20,7 +20,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pam_analyzer.domain import Campaign, Detection, FilterMode, LatLon, Project, SpreadKey, VerifiedState, paths
+from pam_analyzer.domain import (
+    BestDetections,
+    Campaign,
+    ColumnFilter,
+    Detection,
+    ExamineView,
+    FilterMode,
+    LatLon,
+    Project,
+    SortColumn,
+    SpreadKey,
+    TableViewState,
+    VerifiedState,
+    paths,
+)
 from pam_analyzer.domain.filter_ops import FilterOp, default_op, label_for
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.detection_table import DetectionTable
@@ -325,6 +339,77 @@ def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePan
     assert not verified.edit.isEnabled()
 
 
+def _new_panel(qtbot, load_project, folder: Path, settings: AppSettings | None = None) -> ExaminePanel:
+    """A second panel on the project, as after an app restart."""
+    state = AppState()
+    panel = ExaminePanel(state, settings or AppSettings())
+    qtbot.addWidget(panel)
+    load_project(state, folder)
+    QCoreApplication.processEvents()
+    return panel
+
+
+def _change_view(panel: ExaminePanel) -> None:
+    table = panel.ui.detections_table
+    table.table().setColumnFilter(panel._model.index_of("ARU"), "MSD-1", FilterOp.EQUALS)
+    table.table().setSortPriority([(panel._model.index_of("Confidence"), Qt.SortOrder.DescendingOrder)])
+    _cap(panel, 2)
+    _spread_to(panel.ui.best_box.ui.spread_when_combo, SpreadKey.WEEK)
+    _spread_to(panel.ui.best_box.ui.spread_model_combo, None)
+
+
+def test_the_view_is_restored_when_the_project_is_opened_again(
+    qtbot, panel: ExaminePanel, project: Project, load_project
+) -> None:
+    _change_view(panel)
+
+    reopened = _new_panel(qtbot, load_project, project.folder)
+
+    assert _filter_input(reopened, "ARU").edit.text() == "MSD-1"
+    assert reopened.ui.detections_table.table().viewState().sort == (SortColumn("Confidence", descending=True),)
+    assert reopened.ui.best_box.isChecked()
+    assert reopened.ui.best_box.ui.max_per_spin.value() == 2
+    assert reopened.ui.best_box.ui.spread_when_combo.currentData() is SpreadKey.WEEK
+    assert reopened.ui.best_box.ui.spread_model_combo.currentData() is None
+    assert [d.confidence for d in _visible(reopened)] == pytest.approx([0.7, 0.6])
+
+
+def test_the_view_does_not_carry_over_to_another_project(
+    panel: ExaminePanel, project: Project, tmp_path: Path, load_project
+) -> None:
+    default_sort = panel.ui.detections_table.table().sortPriority()
+    _change_view(panel)
+    saved = paths.project_toml(project.folder).read_text()
+    other = Project.create(tmp_path / "other")
+    other_toml = paths.project_toml(other.folder).read_text()
+
+    load_project(panel._app_state, other.folder)
+    QCoreApplication.processEvents()
+
+    assert not panel._model.has_filters()
+    assert _filter_input(panel, "ARU").edit.text() == ""
+    assert panel.ui.detections_table.table().sortPriority() == default_sort
+    assert not panel.ui.best_box.isChecked()
+    assert panel.ui.best_box.ui.max_per_spin.value() == 3
+    # Opening a project writes neither file.
+    assert paths.project_toml(project.folder).read_text() == saved
+    assert paths.project_toml(other.folder).read_text() == other_toml
+
+
+def test_a_filter_being_typed_is_not_saved_into_the_next_project(
+    qtbot, panel: ExaminePanel, tmp_path: Path, load_project
+) -> None:
+    other = Project.create(tmp_path / "other")
+    cell = _filter_input(panel, "ARU")
+    qtbot.keyClicks(cell.edit, "MSD")
+    assert cell.timer.isActive()
+
+    load_project(panel._app_state, other.folder)
+
+    assert not cell.timer.isActive()
+    assert Project.load(other.folder).examine_view.table.filters == ()
+
+
 def test_opening_a_project_without_campaigns_shows_no_detections(
     panel: ExaminePanel, tmp_path: Path, load_project
 ) -> None:
@@ -340,6 +425,121 @@ def test_removing_the_last_campaign_shows_no_detections(panel: ExaminePanel) -> 
     panel._app_state.campaignsChanged.emit([])
     QCoreApplication.processEvents()
     assert panel._model.rowCount() == 0
+
+
+def test_editing_a_project_setting_keeps_the_loaded_detections(panel: ExaminePanel) -> None:
+    store = panel._detections
+    assert panel._app_state.project is not None
+    panel._app_state.update_project(replace(panel._app_state.project, preferred_species_lang="de"))
+    assert panel._detections is store
+    assert panel._model.rowCount() == 6
+
+
+def test_clearing_the_filters_is_saved(panel: ExaminePanel, project: Project) -> None:
+    _change_view(panel)
+    assert Project.load(project.folder).examine_view.table.filters
+    panel.ui.clear_filters_button.click()
+    assert Project.load(project.folder).examine_view.table.filters == ()
+
+
+def test_hiding_a_filtered_column_saves_both_changes(panel: ExaminePanel, project: Project) -> None:
+    _change_view(panel)
+    panel.ui.detections_table.table().setColumnVisible(panel._model.index_of("ARU"), False)
+    view = Project.load(project.folder).examine_view
+    assert view.table.filters == ()
+    assert view.table.hidden_columns is not None and "ARU" in view.table.hidden_columns
+
+
+def test_entries_for_absent_columns_outlive_changes_to_present_ones(
+    qtbot, project: Project, load_project
+) -> None:
+    absent = ColumnFilter("Species_de", FilterOp.CONTAINS, "Rot")
+    view = ExamineView(TableViewState(filters=(absent,), hidden_columns=frozenset({"Species_fr"})))
+    replace(project, examine_view=view).save()
+    panel = _new_panel(qtbot, load_project, project.folder)
+    assert panel._model.rowCount() == 6
+
+    table = panel.ui.detections_table
+    table.table().setColumnFilter(panel._model.index_of("ARU"), "MSD-1", FilterOp.EQUALS)
+    table.table().setColumnVisible(panel._model.index_of("Rank"), False)
+
+    saved = Project.load(project.folder).examine_view
+    assert saved.table.filters == (absent, ColumnFilter("ARU", FilterOp.EQUALS, "MSD-1"))
+    assert saved.table.hidden_columns == {"Rank", "Species_fr"}
+
+    # Clearing one filter leaves the absent one alone. Clear all drops it too.
+    table.table().setColumnFilter(panel._model.index_of("ARU"), "", FilterOp.EQUALS)
+    assert Project.load(project.folder).examine_view.table.filters == (absent,)
+    table.table().clearFilters()
+    assert Project.load(project.folder).examine_view.table.filters == ()
+
+
+def test_the_view_follows_a_locale_column_between_campaigns(panel: ExaminePanel, project: Project) -> None:
+    path = project.folder / "alpha" / f"detections-{DEFAULT_MODEL_KEY}.csv"
+    header, *rows = path.read_text().splitlines()
+    lines = [f"{header},Species_de", *(f"{row},Rotkehlchen {i}" for i, row in enumerate(rows))]
+    path.write_text("\n".join(lines) + "\n")
+    combo = panel.ui.campaign_combo
+    combo.setCurrentIndex(combo.findData("alpha"))
+    table = panel.ui.detections_table.table()
+    species_de = panel._model.index_of("Species_de")
+    table.setColumnFilter(species_de, "2", FilterOp.NOT_CONTAINS)
+    table.setSortPriority([(species_de, Qt.SortOrder.DescendingOrder)])
+    saved = Project.load(project.folder).examine_view
+
+    for _ in range(20):
+        combo.setCurrentIndex(combo.findData("beta"))
+        QCoreApplication.processEvents()
+        assert panel._model.rowCount() == 3
+        assert not panel._model.has_filters()
+        assert [d.confidence for d in _visible(panel)] == pytest.approx([0.7, 0.6, 0.5])  # the default sort
+        combo.setCurrentIndex(combo.findData("alpha"))
+        QCoreApplication.processEvents()
+        assert [d.extra["Species_de"] for d in _visible(panel)] == ["Rotkehlchen 1", "Rotkehlchen 0"]
+        assert _filter_input(panel, "Species_de").edit.text() == "2"
+    assert Project.load(project.folder).examine_view == saved
+
+
+def test_a_saved_operator_the_column_does_not_offer_is_skipped(qtbot, project: Project, load_project) -> None:
+    view = ExamineView(TableViewState(filters=(ColumnFilter("ARU", FilterOp.DATE_RANGE, "x"),)))
+    replace(project, examine_view=view).save()
+    panel = _new_panel(qtbot, load_project, project.folder)
+    assert not panel._model.has_filters()
+    assert panel._model.rowCount() == 6
+
+
+def test_a_saved_count_beyond_the_spin_box_is_clamped(qtbot, project: Project, load_project) -> None:
+    replace(project, examine_view=ExamineView(best=BestDetections(count=10**12))).save()
+    panel = _new_panel(qtbot, load_project, project.folder)
+    spin = panel.ui.best_box.ui.max_per_spin
+    assert spin.value() == spin.maximum()
+    assert panel._model.rowCount() == 6
+
+
+def test_restoring_best_detections_announces_no_change(panel: ExaminePanel) -> None:
+    box = panel.ui.best_box
+    best = BestDetections(True, 2, frozenset({SpreadKey.DAY}))
+    changes: list[BestDetections] = []
+    box.changed.connect(lambda: changes.append(box.value()))
+    box.setValue(best)
+    assert changes == []
+    assert box.value() == best
+    combo = box.ui.spread_when_combo
+    assert combo.toolTip() == combo.currentData(Qt.ItemDataRole.ToolTipRole)
+
+
+def test_a_view_that_cannot_be_saved_still_applies_without_an_error(panel: ExaminePanel, monkeypatch) -> None:
+    def fail(_project: Project) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(Project, "save", fail)
+    errors: list[str] = []
+    panel._app_state.errorOccurred.connect(errors.append)
+    _change_view(panel)
+    assert errors == []
+    assert panel._model.rowCount() == 2
+    assert panel._app_state.project is not None
+    assert panel._app_state.project.examine_view.table.filters
 
 
 def test_filter_input_text_survives_a_reset_that_keeps_the_store(qtbot, panel: ExaminePanel) -> None:
@@ -608,26 +808,28 @@ def test_project_toml_without_padding_loads_with_zero(
     assert panel.pad_after_spin.value() == 0.0
 
 
-def test_hidden_columns_persist_across_panel_instances(
-    qtbot, project: Project, load_project
+def test_hidden_columns_are_saved_per_project(
+    qtbot, panel: ExaminePanel, project: Project, tmp_path: Path, load_project
 ) -> None:
-    """Toggling a column off and rebuilding the panel restores the hidden state."""
-    state = AppState()
-    settings = AppSettings()
-    panel = ExaminePanel(state, settings)
-    qtbot.addWidget(panel)
-    load_project(state, project.folder)
-
     rank_col = COLUMNS_BY_NAME["Rank"]
     panel.ui.detections_table.table().setColumnVisible(rank_col, False)
-    assert "Rank" in settings.examine_hidden_columns
 
-    # Build a fresh panel against the same QSettings store.
-    state2 = AppState()
-    panel2 = ExaminePanel(state2, AppSettings())
-    qtbot.addWidget(panel2)
-    load_project(state2, project.folder)
-    assert panel2.ui.detections_table._table.isColumnHidden(rank_col)
+    reopened = _new_panel(qtbot, load_project, project.folder)
+    assert reopened.ui.detections_table._table.isColumnHidden(rank_col)
+
+    other = Project.create(tmp_path / "other")
+    load_project(reopened._app_state, other.folder)
+    QCoreApplication.processEvents()
+    assert not reopened.ui.detections_table._table.isColumnHidden(rank_col)
+
+
+def test_a_project_without_hidden_columns_uses_those_an_older_version_saved(
+    qtbot, project: Project, load_project
+) -> None:
+    settings = AppSettings()
+    settings._settings.setValue("examine/hidden_columns", ["Rank"])
+    panel = _new_panel(qtbot, load_project, project.folder, settings)
+    assert panel.ui.detections_table.table().hiddenColumnNames() == ["Rank"]
 
 
 def _trigger_export_action(panel: ExaminePanel, label: str) -> None:

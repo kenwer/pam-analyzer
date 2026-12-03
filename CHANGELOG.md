@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- The sorting, filters, best detections and hidden columns of the Examine panel are saved per project.
 - Analyses run faster with all three models.
 - The update dialog lists the changes of every release since the installed version.
 - The macOS DMG window shows where to drag the app to install it.

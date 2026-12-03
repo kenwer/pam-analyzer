@@ -140,6 +140,7 @@ Review and annotate results. The detections are shown on the Examine panel. The 
 - **Column filters**: Click a column header to open the filter menu. Text columns support `contains`, `starts with`, and `ends with` operators. The `Campaign`, `ARU`, `Species`, `Model`, `Verified`, and `Corrected_Species` columns also support an "Is one of" operator for multi-value selection. Date and time columns have dedicated date range and time range filters. Pressing `Enter` in a filter input applies the filter immediately and moves focus to the table.
 - **Max per ARU/Species**: This control caps how many detections to keep for each ARU and species pair, keeping the highest-confidence ones (set it to `All` to disable). The cap is applied *after* the per-column filters, so it thins only the rows that already passed those filters. For example, setting the cap to 1 shows the single best detection per ARU and species.
 - **Playback padding**: The `⚙` button lets you configure how many seconds of audio to play before and after each detection, helpful for hearing context around the vocalization. These values are saved per-project.
+- **Saved view**: The sorting, column filters, best detections and hidden columns are saved per-project.
 - **Annotations**: Verified, Corrected_Species, and Comment edits are written back to the source CSV automatically.
 - **Export**: The `⬇` button offers CSV export of the currently filtered rows and audio snippet extraction with configurable padding.
 

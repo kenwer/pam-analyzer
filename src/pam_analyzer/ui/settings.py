@@ -151,17 +151,11 @@ class AppSettings:
 
     @property
     def examine_hidden_columns(self) -> list[str]:
-        """Names of columns the user has hidden in the Examine panel."""
+        """Hidden columns for projects without their own, as older versions saved them."""
         self._settings.beginGroup(self.GROUP_EXAMINE)
         value = self._settings.value(self.KEY_HIDDEN_COLUMNS, sorted(DEFAULT_HIDDEN_COLUMNS), type=list)
         self._settings.endGroup()
         return cast(list[str], value)
-
-    @examine_hidden_columns.setter
-    def examine_hidden_columns(self, value: list[str]) -> None:
-        self._settings.beginGroup(self.GROUP_EXAMINE)
-        self._settings.setValue(self.KEY_HIDDEN_COLUMNS, list(value))
-        self._settings.endGroup()
 
     @property
     def csv_export_directory(self) -> str:

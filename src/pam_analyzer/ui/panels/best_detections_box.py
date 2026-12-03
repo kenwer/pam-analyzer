@@ -1,9 +1,9 @@
 """Best detections box: caps the detections shown per species."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QComboBox, QGroupBox, QWidget
 
-from ...domain import SpreadKey
+from ...domain import BestDetections, SpreadKey
 from .ui_best_detections_box import Ui_BestDetectionsBox
 
 # Spread choices as (label, key, tooltip). The None key ranks the whole group together.
@@ -66,7 +66,7 @@ class BestDetectionsBox(QGroupBox):
     Signals
     -------
     changed()
-        Emitted when the user changes a setting.
+        Emitted when the user changes a setting. Not emitted by setValue.
     """
 
     changed = Signal()
@@ -81,13 +81,26 @@ class BestDetectionsBox(QGroupBox):
         self._combos = (self.ui.spread_where_combo, self.ui.spread_when_combo, self.ui.spread_model_combo)
         # The model choice only appears once the loaded data holds two or more models.
         self.setModelChoiceVisible(False)
-        for combo in self._combos:
-            _select_key(combo, frozenset({SpreadKey.ARU, SpreadKey.MODEL}))
+        self.setValue(BestDetections())
 
         self.toggled.connect(self.changed)
         self.ui.max_per_spin.valueChanged.connect(self.changed)
         for combo in self._combos:
             combo.currentIndexChanged.connect(self.changed)
+
+    def value(self) -> BestDetections:
+        """The chosen settings, including a hidden model choice."""
+        return BestDetections(self.isChecked(), self.ui.max_per_spin.value(), _selected_keys(*self._combos))
+
+    def setValue(self, value: BestDetections) -> None:
+        # Only the box is blocked. The combos still emit, which keeps their tooltips in sync.
+        with QSignalBlocker(self):
+            self.setChecked(value.enabled)
+            spin = self.ui.max_per_spin
+            # setValue raises OverflowError beyond a C int rather than clamping.
+            spin.setValue(min(value.count, spin.maximum()))
+            for combo in self._combos:
+                _select_key(combo, value.spread)
 
     def maxPer(self) -> int:
         """The cap to apply, 0 while the box is off."""

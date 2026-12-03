@@ -15,6 +15,7 @@ from ..domain import (
     AudioInventory,
     Campaign,
     CardImportResult,
+    ExamineView,
     FilterMode,
     LatLon,
     Project,
@@ -145,16 +146,20 @@ class AppState(QObject):
         panel needs to react. Broadcasting on every slider tick would make
         every panel re-render mid-drag.
         """
-        if self._project is None:
-            return
-        updated = replace(self._project, **fields)
-        if updated == self._project:
-            return
-        self._set_project_silent(updated)
         try:
-            updated.save()
+            self._save_silent(**fields)
         except Exception as exc:
             self.errorOccurred.emit(f"Failed to save settings: {exc}")
+
+    def save_examine_view(self, view: ExamineView) -> None:
+        """Persist the Examine view like save_project_fields, but only log a failure.
+
+        Sorting and filtering a read-only project must not raise an error each time.
+        """
+        try:
+            self._save_silent(examine_view=view)
+        except Exception as exc:
+            _log.warning("Failed to save the Examine view: %s", exc)
 
     def set_analysis_inventory(self, results: AnalysisInventory | None) -> None:
         if results is self._analysis_inventory:
@@ -333,7 +338,13 @@ class AppState(QObject):
         self.campaignsChanged.emit(list(campaigns))
         self.set_current_campaign(None)
 
-    def _set_project_silent(self, project: Project) -> None:
-        """Replace the in-memory project without broadcasting signals.
+    def _save_silent(self, **fields: object) -> None:
+        """Replace and save the in-memory project without broadcasting signals.
         Used for auto-save operations that must not trigger a full UI refresh."""
-        self._project = project
+        if self._project is None:
+            return
+        updated = replace(self._project, **fields)
+        if updated == self._project:
+            return
+        self._project = updated
+        updated.save()

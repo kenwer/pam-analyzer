@@ -1,6 +1,7 @@
 """Examine panel: review detections in a multi-column-sort table."""
 
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import polars as pl
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
 from ...domain import (
     Campaign,
     DetectionStore,
+    ExamineView,
     Project,
     SortColumn,
     TableViewState,
@@ -70,9 +72,11 @@ class ExaminePanel(QWidget):
         self._model_totals: Counter[str] = Counter()
         # Guards a pending debounced reload of the current campaign (see _schedule_reload).
         self._reload_pending = False
+        self._project_folder: Path | None = None
         self._table = self.ui.detections_table.table()
 
         self.ui.detections_table.setModel(self._model)
+        # Projects without hidden columns of their own use those an older version saved.
         self._table.setDefaultViewState(
             TableViewState(_DEFAULT_SORT, hidden_columns=frozenset(settings.examine_hidden_columns))
         )
@@ -99,9 +103,7 @@ class ExaminePanel(QWidget):
 
         self._set_controls_enabled(False)
         self._wire_signals()
-        # The signals keep the model in step from here on. The settings persist
-        # across set_store, so loads only re-apply the spread (see _reload_detections).
-        self._apply_best_detections()
+        self._reload_detections()
 
     def showEvent(self, event: QShowEvent) -> None:
         """Arm the table shortcuts when the user navigates to this panel.
@@ -122,12 +124,12 @@ class ExaminePanel(QWidget):
         self._app_state.analysisInventoryChanged.connect(self._schedule_reload)
 
         self.ui.campaign_combo.currentIndexChanged.connect(self._on_campaign_selected)
-        self.ui.best_box.changed.connect(self._apply_best_detections)
+        self.ui.best_box.changed.connect(self._on_best_detections_changed)
         self.ui.clear_filters_button.clicked.connect(self._table.clearFilters)
         self.ui.clear_best_button.clicked.connect(lambda: self.ui.best_box.setChecked(False))
         self.pad_before_spin.valueChanged.connect(self._on_padding_changed)
         self.pad_after_spin.valueChanged.connect(self._on_padding_changed)
-        self._table.viewStateChanged.connect(self._on_view_state_changed)
+        self._table.viewStateChanged.connect(lambda: self._save_view(table=self._table.viewState()))
         self.ui.detections_table.statusChanged.connect(self._on_detection_count_changed)
         self._model.dataChanged.connect(self._schedule_autosave)
 
@@ -192,6 +194,14 @@ class ExaminePanel(QWidget):
 
     def _on_project_changed(self, project: Project | None) -> None:
         self.flush_pending_edits()
+        folder = project.folder if project is not None else None
+        if folder != self._project_folder:
+            # At once rather than with the deferred reload. Until then a pending
+            # filter input would save the old project's view into the new one.
+            self._project_folder = folder
+            self._detections = DetectionStore.empty()
+            self._reload_detections()
+            self._restore_view()
         self._set_controls_enabled(project is not None)
         self.ui.detections_table.setAudioRoot(project.folder if project is not None else None)
         # Sync padding spinboxes + audio player from the new project.
@@ -261,17 +271,36 @@ class ExaminePanel(QWidget):
         self._model_totals = Counter(dict(self._detections.frame["Model"].value_counts().iter_rows()))
         self._model.set_store(self._detections)
         self.ui.best_box.setModelChoiceVisible(len(self._model_totals) > 1)
-        self._model.set_spread(self.ui.best_box.spread())
+        self._push_best_detections()
         # Refresh the Corrected_Species combo choices from the loaded data.
         species = self._detections.frame["Species"].unique().to_list()
         self.ui.detections_table.setSpeciesChoices(sorted(s for s in species if s))
         self._table.resizeColumnsToContents()
 
-    def _apply_best_detections(self) -> None:
+    # saved view
+
+    def _view(self) -> ExamineView:
+        project = self._app_state.project
+        return project.examine_view if project is not None else ExamineView()
+
+    def _restore_view(self) -> None:
+        view = self._view()
+        self._table.setViewState(view.table)
+        self.ui.best_box.setValue(view.best)
+        self._push_best_detections()
+
+    def _save_view(self, **changes: object) -> None:
+        self._app_state.save_examine_view(replace(self._view(), **changes))
+
+    def _on_best_detections_changed(self) -> None:
+        self._push_best_detections()
+        self._table.resizeColumnsToContents()
+        self._save_view(best=self.ui.best_box.value())
+
+    def _push_best_detections(self) -> None:
         """Push the Best detections box to the model. Filters and sort stay as they are."""
         self._model.set_max_per(self.ui.best_box.maxPer())
         self._model.set_spread(self.ui.best_box.spread())
-        self._table.resizeColumnsToContents()
 
     def _on_detection_count_changed(self, shown: int) -> None:
         for action in self._export_actions:
@@ -323,9 +352,6 @@ class ExaminePanel(QWidget):
         self._app_state.save_project_fields(
             snippet_padding_before=before, snippet_padding_after=after
         )
-
-    def _on_view_state_changed(self) -> None:
-        self._settings.examine_hidden_columns = self._table.hiddenColumnNames()
 
     def _schedule_autosave(self, *_: object) -> None:
         """Restart the debounce window. dataChanged emits a top-left/bottom-right
