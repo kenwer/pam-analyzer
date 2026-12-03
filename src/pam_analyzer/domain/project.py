@@ -99,7 +99,8 @@ class Project:
         project = cls.from_table(folder, data.get("project", {}))
         return replace(project, examine_view=ExamineView.from_table(data.get("examine")))
 
-    def save(self) -> None:
+    def to_toml(self) -> bytes:
+        """The pam-analyzer.toml contents that save writes."""
         raw = _ProjectToml(
             sdcard_name_pattern=self.sdcard_name_pattern,
             analysis_model=self.analysis_model,
@@ -112,12 +113,14 @@ class Project:
         data = {"project": asdict(raw)}
         if self.examine_view != ExamineView():
             data["examine"] = self.examine_view.to_table()
+        return tomli_w.dumps(data).encode()
+
+    def save(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         path = paths.project_toml(self.folder)
         tmp = path.with_name(path.name + ".part")
         try:
-            with open(tmp, "wb") as f:
-                tomli_w.dump(data, f)
+            tmp.write_bytes(self.to_toml())
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)

@@ -535,6 +535,7 @@ def test_selecting_a_model_switches_runner_and_persists(panel: BirdNetPanel, pro
 
     assert panel._runner.model_key == ALT_MODEL_KEY
     assert panel.ui.run_button.text() == f"Run {ALT_MODEL_KEY}"
+    panel._app_state.flush_project()
     assert Project.load(proj.folder).analysis_model == ALT_MODEL_KEY
 
 

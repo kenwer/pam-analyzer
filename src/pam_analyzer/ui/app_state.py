@@ -8,25 +8,35 @@ import logging
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, Signal
 
 from ..domain import (
     AnalysisInventory,
     AudioInventory,
     Campaign,
     CardImportResult,
-    ExamineView,
     FilterMode,
     LatLon,
     Project,
 )
 from ..infrastructure import discover_analysis_inventory
 from ..workers import AudioInventoryRefresher
+from .project_saver import ProjectSaver
 
 _log = logging.getLogger(__name__)
 
 
 class AppState(QObject):
+    """The open project and the state derived from it, shared by every panel.
+
+    AppState owns the open Project. Panels change it only through
+    update_project or save_project_fields, never with Project.save(). Both
+    write the change once edits pause. AppState writes pending changes before
+    another project replaces the open one, and the window asks for a flush
+    before it loads a project, loses focus or quits. ProjectSaver carries out
+    the writes.
+    """
+
     projectChanged = Signal(object)  # Project | None
     campaignsChanged = Signal(list)  # list[Campaign]
     currentCampaignChanged = Signal(object)  # Campaign | None
@@ -56,6 +66,8 @@ class AppState(QObject):
         self._audio_inventory: AudioInventory = AudioInventory()
         self._audio_refresher = audio_refresher or AudioInventoryRefresher(self)
         self._audio_refresher.inventoryReady.connect(self.apply_resolved_audio_sizes)
+        self._saver = ProjectSaver(self)
+        self._saver.saveFailed.connect(self._on_save_failed)
 
     @property
     def project(self) -> Project | None:
@@ -115,51 +127,46 @@ class AppState(QObject):
         self.statusMessage.emit(f"Created {project.name}")
 
     def update_project(self, project: Project) -> None:
-        """Replace the in-memory project after a user edit and persist it immediately.
+        """Apply a user edit of the open project and broadcast projectChanged.
 
         Deliberately does not go through _apply_project: that clears
         session-derived state (analysis results, inventory), which is only
         correct when switching projects. A settings edit cannot change the
         project folder, so nothing derived needs to be rebuilt.
         """
-        if project == self._project:
-            return
-        self._project = project
-        try:
-            project.save()
-        except Exception as exc:
-            self.errorOccurred.emit(f"Save failed: {exc}")
-        self.projectChanged.emit(project)
+        if self._edit_project(project):
+            self.projectChanged.emit(project)
 
     def close_project(self) -> None:
-        """Drop the in-memory project. Settings are already persisted on every edit."""
+        """Write any pending project changes, then drop the in-memory project."""
         if self._project is None:
             return
         self._apply_project(None)
         self.refresh_campaigns()
 
     def save_project_fields(self, **fields: object) -> None:
-        """Persist partial Project edits immediately, without a projectChanged broadcast.
+        """Apply partial Project edits and schedule a write, without a projectChanged broadcast.
 
         Used by settings editors (analysis model, min confidence, overlap,
-        playback padding) that update their own widgets, so no other
-        panel needs to react. Broadcasting on every slider tick would make
-        every panel re-render mid-drag.
+        playback padding, the Examine view) that update their own widgets, so
+        no other panel needs to react. Broadcasting on every slider tick would
+        make every panel re-render mid-drag. The write is debounced, so a burst
+        of edits becomes one write.
         """
-        try:
-            self._save_silent(**fields)
-        except Exception as exc:
-            self.errorOccurred.emit(f"Failed to save settings: {exc}")
+        if self._project is not None:
+            self._edit_project(replace(self._project, **fields))
 
-    def save_examine_view(self, view: ExamineView) -> None:
-        """Persist the Examine view like save_project_fields, but only log a failure.
+    def flush_project(self, *, wait: bool = False) -> None:
+        """Write the pending project changes now. See ProjectSaver.flush."""
+        self._saver.flush(wait=wait)
 
-        Sorting and filtering a read-only project must not raise an error each time.
+    def flush_project_before_quitting(self) -> None:
+        """Write the pending project changes now, only logging a failure.
+
+        An error message shown while the app quits could no longer be read.
         """
-        try:
-            self._save_silent(examine_view=view)
-        except Exception as exc:
-            _log.warning("Failed to save the Examine view: %s", exc)
+        with QSignalBlocker(self._saver):
+            self._saver.flush(wait=True)
 
     def set_analysis_inventory(self, results: AnalysisInventory | None) -> None:
         if results is self._analysis_inventory:
@@ -318,6 +325,9 @@ class AppState(QObject):
         self._apply_campaigns(campaigns)
 
     def _apply_project(self, project: Project | None) -> None:
+        # Before the replacement, else the old project's pending changes are lost.
+        self.flush_project(wait=True)
+        self._saver.reset(project)
         self._project = project
         # Clear session-scoped derived state before emitting projectChanged so
         # any panel that re-reads these properties during its render sees the
@@ -338,13 +348,13 @@ class AppState(QObject):
         self.campaignsChanged.emit(list(campaigns))
         self.set_current_campaign(None)
 
-    def _save_silent(self, **fields: object) -> None:
-        """Replace and save the in-memory project without broadcasting signals.
-        Used for auto-save operations that must not trigger a full UI refresh."""
-        if self._project is None:
-            return
-        updated = replace(self._project, **fields)
-        if updated == self._project:
-            return
-        self._project = updated
-        updated.save()
+    def _edit_project(self, project: Project) -> bool:
+        """Take project as the open project and schedule its write. False if nothing changed."""
+        if self._project is None or project == self._project:
+            return False
+        self._project = project
+        self._saver.schedule(project)
+        return True
+
+    def _on_save_failed(self, error: str) -> None:
+        self.errorOccurred.emit(f"Could not save the project settings: {error}")

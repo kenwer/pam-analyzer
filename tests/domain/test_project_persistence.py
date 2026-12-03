@@ -1,6 +1,5 @@
 import tomllib
 from pathlib import Path
-from typing import BinaryIO
 
 import pytest
 
@@ -129,11 +128,12 @@ def test_a_failed_save_keeps_the_previous_file(tmp_path: Path, monkeypatch) -> N
     project = Project.create(tmp_path / "p")
     before = paths.project_toml(project.folder).read_bytes()
 
-    def fail(_data: object, f: BinaryIO) -> None:
-        f.write(b"[proj")
+    def fail(path: Path, _data: bytes) -> int:
+        with open(path, "wb") as f:
+            f.write(b"[proj")
         raise OSError("disk full")
 
-    monkeypatch.setattr("pam_analyzer.domain.project.tomli_w.dump", fail)
+    monkeypatch.setattr(Path, "write_bytes", fail)
     with pytest.raises(OSError, match="disk full"):
         project.save()
     assert [p.read_bytes() for p in project.folder.iterdir()] == [before]

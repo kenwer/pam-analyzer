@@ -45,7 +45,7 @@ from pam_analyzer.ui.settings import AppSettings
 from pam_analyzer.widgets.combo_delegate import ComboDelegate
 from pam_analyzer.widgets.filter_popups import SetPopup
 from tests.conftest import DEFAULT_MODEL_KEY
-from tests.ui.conftest import make_main_window
+from tests.ui.conftest import FlakySave, make_main_window
 
 
 def _detection(panel: ExaminePanel, row: int) -> Detection:
@@ -363,6 +363,7 @@ def test_the_view_is_restored_when_the_project_is_opened_again(
     qtbot, panel: ExaminePanel, project: Project, load_project
 ) -> None:
     _change_view(panel)
+    panel._app_state.flush_project()
 
     reopened = _new_panel(qtbot, load_project, project.folder)
 
@@ -380,6 +381,7 @@ def test_the_view_does_not_carry_over_to_another_project(
 ) -> None:
     default_sort = panel.ui.detections_table.table().sortPriority()
     _change_view(panel)
+    panel._app_state.flush_project()
     saved = paths.project_toml(project.folder).read_text()
     other = Project.create(tmp_path / "other")
     other_toml = paths.project_toml(other.folder).read_text()
@@ -438,14 +440,17 @@ def test_editing_a_project_setting_keeps_the_loaded_detections(panel: ExaminePan
 
 def test_clearing_the_filters_is_saved(panel: ExaminePanel, project: Project) -> None:
     _change_view(panel)
+    panel._app_state.flush_project()
     assert Project.load(project.folder).examine_view.table.filters
     panel.ui.clear_filters_button.click()
+    panel._app_state.flush_project()
     assert Project.load(project.folder).examine_view.table.filters == ()
 
 
 def test_hiding_a_filtered_column_saves_both_changes(panel: ExaminePanel, project: Project) -> None:
     _change_view(panel)
     panel.ui.detections_table.table().setColumnVisible(panel._model.index_of("ARU"), False)
+    panel._app_state.flush_project()
     view = Project.load(project.folder).examine_view
     assert view.table.filters == ()
     assert view.table.hidden_columns is not None and "ARU" in view.table.hidden_columns
@@ -464,14 +469,17 @@ def test_entries_for_absent_columns_outlive_changes_to_present_ones(
     table.table().setColumnFilter(panel._model.index_of("ARU"), "MSD-1", FilterOp.EQUALS)
     table.table().setColumnVisible(panel._model.index_of("Rank"), False)
 
+    panel._app_state.flush_project()
     saved = Project.load(project.folder).examine_view
     assert saved.table.filters == (absent, ColumnFilter("ARU", FilterOp.EQUALS, "MSD-1"))
     assert saved.table.hidden_columns == {"Rank", "Species_fr"}
 
     # Clearing one filter leaves the absent one alone. Clear all drops it too.
     table.table().setColumnFilter(panel._model.index_of("ARU"), "", FilterOp.EQUALS)
+    panel._app_state.flush_project()
     assert Project.load(project.folder).examine_view.table.filters == (absent,)
     table.table().clearFilters()
+    panel._app_state.flush_project()
     assert Project.load(project.folder).examine_view.table.filters == ()
 
 
@@ -503,11 +511,11 @@ def test_restoring_best_detections_announces_no_change(panel: ExaminePanel) -> N
     assert combo.toolTip() == combo.currentData(Qt.ItemDataRole.ToolTipRole)
 
 
-def test_a_view_that_cannot_be_saved_still_applies_without_an_error(panel: ExaminePanel, monkeypatch) -> None:
-    def fail(_project: Project) -> None:
-        raise PermissionError("read-only")
-
-    monkeypatch.setattr(Project, "save", fail)
+@pytest.mark.usefixtures("short_save_delays")
+def test_a_view_that_cannot_be_saved_still_applies_and_reports_one_error(
+    qtbot, panel: ExaminePanel, flaky_save: FlakySave
+) -> None:
+    flaky_save.failures = 999
     errors: list[str] = []
     panel._app_state.errorOccurred.connect(errors.append)
     _change_view(panel)
@@ -515,6 +523,10 @@ def test_a_view_that_cannot_be_saved_still_applies_without_an_error(panel: Exami
     assert panel._model.rowCount() == 2
     assert panel._app_state.project is not None
     assert panel._app_state.project.examine_view.table.filters
+    qtbot.waitUntil(lambda: errors != [])
+    panel.ui.clear_filters_button.click()
+    qtbot.wait(100)
+    assert len(errors) == 1
 
 
 def test_filter_input_text_survives_a_reset_that_keeps_the_store(qtbot, panel: ExaminePanel) -> None:
@@ -788,7 +800,7 @@ def test_changing_padding_persists_to_project_toml(panel: ExaminePanel, project:
     """Editing a padding spinbox writes the new value back to pam-analyzer.toml."""
     panel.pad_before_spin.setValue(3.5)
     panel.pad_after_spin.setValue(0.5)
-
+    panel._app_state.flush_project()
 
     reloaded = Project.load(project.folder)
     assert reloaded.snippet_padding_before == pytest.approx(3.5)
@@ -818,6 +830,7 @@ def test_hidden_columns_are_saved_per_project(
 ) -> None:
     rank_col = COLUMNS_BY_NAME["Rank"]
     panel.ui.detections_table.table().setColumnVisible(rank_col, False)
+    panel._app_state.flush_project()
 
     reopened = _new_panel(qtbot, load_project, project.folder)
     assert reopened.ui.detections_table._table.isColumnHidden(rank_col)

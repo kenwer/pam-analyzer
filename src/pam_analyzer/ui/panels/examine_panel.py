@@ -290,7 +290,7 @@ class ExaminePanel(QWidget):
         self._push_best_detections()
 
     def _save_view(self, **changes: object) -> None:
-        self._app_state.save_examine_view(replace(self._view(), **changes))
+        self._app_state.save_project_fields(examine_view=replace(self._view(), **changes))
 
     def _on_best_detections_changed(self) -> None:
         self._push_best_detections()

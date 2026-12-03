@@ -12,7 +12,9 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QSettings, Qt, QThread
 from PySide6.QtGui import QCloseEvent
 
+from pam_analyzer.domain import Project
 from pam_analyzer.infrastructure import AudioImporter, ProjectLoadResult
+from pam_analyzer.ui import project_saver
 from pam_analyzer.ui import toasts as toasts_module
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.main_window import MainWindow
@@ -38,6 +40,41 @@ def make_main_window(runner: FakeRunner | None = None, importer: AudioImporter |
         ImportOrchestrator(importer or AudioImporter(), FakeScanner()),
         AppSettings(),
     )
+
+
+class FlakySave:
+    """Wraps Project.save, failing the next `failures` calls like a file a sync client has locked."""
+
+    def __init__(self) -> None:
+        self.written: list[float] = []  # min_conf of each project written
+        self.failures = 0
+        self.attempts = 0
+        self._save = Project.save
+
+    def __call__(self, project: Project) -> None:
+        self.attempts += 1
+        if self.failures:
+            self.failures -= 1
+            raise PermissionError("locked by the sync client")
+        self._save(project)
+        self.written.append(project.min_conf)
+
+
+@pytest.fixture
+def flaky_save(monkeypatch) -> FlakySave:
+    flaky = FlakySave()
+    monkeypatch.setattr(Project, "save", lambda project: flaky(project))
+    return flaky
+
+
+@pytest.fixture
+def short_save_delays(monkeypatch) -> None:
+    """Shrink ProjectSaver's debounce and retry delays so tests can wait them out."""
+    monkeypatch.setattr(project_saver, "DEBOUNCE_MS", 20)
+    monkeypatch.setattr(project_saver, "MAX_WAIT_MS", 200)
+    monkeypatch.setattr(project_saver, "RETRY_DELAYS_MS", (10, 10))
+    monkeypatch.setattr(project_saver, "FLUSH_RETRY_S", 0.2)
+    monkeypatch.setattr(project_saver, "FLUSH_RETRY_STEP_S", 0.01)
 
 
 @pytest.fixture(autouse=True)

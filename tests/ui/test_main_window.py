@@ -2,11 +2,12 @@
 
 import threading
 from pathlib import Path
+from typing import cast
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QCoreApplication, Qt
-from PySide6.QtGui import QKeySequence
+from PySide6.QtCore import SIGNAL, QCoreApplication, Qt
+from PySide6.QtGui import QGuiApplication, QKeySequence, QSessionManager
 
 from pam_analyzer.domain import AnalysisRunResult, Campaign, FilterMode, Project, RunStatus, paths
 from pam_analyzer.infrastructure.http_download import DownloadCancelled
@@ -22,7 +23,7 @@ from tests.conftest import (
     folder_card,
     wait_until_cancelled,
 )
-from tests.ui.conftest import RecordingWindow, make_main_window
+from tests.ui.conftest import FlakySave, RecordingWindow, make_main_window
 
 
 @pytest.fixture
@@ -419,3 +420,68 @@ def test_actions_use_the_platform_shortcuts(window: MainWindow) -> None:
 
 def test_quit_is_the_last_action_of_the_file_menu(window: MainWindow) -> None:
     assert [action for action in window.ui.menu_file.actions() if action.text()][-1] is window.ui.action_quit
+
+
+@pytest.fixture
+def saved_project(tmp_path: Path) -> Project:
+    return Project.create(tmp_path / "saved")
+
+
+@pytest.fixture
+def edited_window(window: RecordingWindow, saved_project: Project, load_project) -> RecordingWindow:
+    """A window whose open project has a change that is not yet written."""
+    load_project(window._app_state, saved_project.folder)
+    window._app_state.save_project_fields(min_conf=0.42)
+    assert Project.load(saved_project.folder).min_conf != 0.42
+    return window
+
+
+def test_reopening_the_open_project_keeps_its_pending_changes(
+    qtbot, edited_window: RecordingWindow, saved_project: Project
+) -> None:
+    edited_window._open_folder(saved_project.folder, confirm_create=False)
+    qtbot.waitUntil(lambda: edited_window._project_load_thread is None)
+    assert edited_window._app_state.project is not None
+    assert edited_window._app_state.project.min_conf == 0.42
+
+
+def test_quitting_writes_the_pending_project_changes(edited_window: RecordingWindow, saved_project: Project) -> None:
+    edited_window.close()
+    assert Project.load(saved_project.folder).min_conf == 0.42
+
+
+@pytest.mark.usefixtures("short_save_delays")
+def test_a_failed_save_when_quitting_shows_no_error(
+    edited_window: RecordingWindow, flaky_save: FlakySave, toasts, caplog
+) -> None:
+    flaky_save.failures = 999
+    edited_window.close()
+    assert toasts == []
+    assert "locked by the sync client" in caplog.text
+
+
+def test_the_end_of_the_os_session_writes_the_pending_project_changes(
+    qtbot, saved_project: Project, load_project
+) -> None:
+    app = QCoreApplication.instance()
+    assert isinstance(app, QGuiApplication)
+    # The signal carries a QSessionManager reference that Python cannot create, so
+    # the test counts the connection and calls the handler it leads to.
+    commit_data = SIGNAL("commitDataRequest(QSessionManager&)")
+    before = app.receivers(commit_data)
+    window = make_main_window()
+    qtbot.addWidget(window)
+    assert app.receivers(commit_data) == before + 1
+    load_project(window._app_state, saved_project.folder)
+    window._app_state.save_project_fields(min_conf=0.42)
+    window._on_commit_data_request(cast(QSessionManager, None))
+    assert Project.load(saved_project.folder).min_conf == 0.42
+
+
+def test_leaving_the_app_writes_the_pending_project_changes(
+    edited_window: RecordingWindow, saved_project: Project
+) -> None:
+    app = QCoreApplication.instance()
+    assert isinstance(app, QGuiApplication)
+    app.applicationStateChanged.emit(Qt.ApplicationState.ApplicationInactive)
+    assert Project.load(saved_project.folder).min_conf == 0.42

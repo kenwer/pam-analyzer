@@ -5,7 +5,17 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QDesktopServices, QKeySequence, QPalette
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QCloseEvent,
+    QColor,
+    QDesktopServices,
+    QGuiApplication,
+    QKeySequence,
+    QPalette,
+    QSessionManager,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -196,6 +206,10 @@ class MainWindow(QMainWindow):
         self._app_state.analysisFinished.connect(self._on_analysis_finished)
         self._app_state.importStarted.connect(self._on_import_started)
         self._app_state.importFinished.connect(self._on_import_finished)
+        if isinstance(app := QApplication.instance(), QGuiApplication):
+            # Qt 6 sends no closeEvent when the OS session ends, only commitDataRequest.
+            app.commitDataRequest.connect(self._on_commit_data_request)
+            app.applicationStateChanged.connect(self._on_application_state_changed)
 
     def _on_analysis_started(self, model_key: str) -> None:
         self._analysis_running = True
@@ -354,6 +368,9 @@ class MainWindow(QMainWindow):
         currently open (i.e. this isn't the page the user was just looking
         at); _on_project_load_succeeded/_failed return to the right page.
         """
+        # The worker reads the files, so pending changes must be on disk first.
+        # Else reopening the open project would load it without them.
+        self._save_pending_changes(wait=True)
         self._pending_project_folder = folder
         self._project_load_thread = ReadOnlyThread(self)
         self._project_load_worker = ProjectLoadWorker(folder)
@@ -608,6 +625,23 @@ class MainWindow(QMainWindow):
         if geom is not None:
             self.restoreGeometry(geom)
 
+    def _save_pending_changes(self, *, wait: bool) -> None:
+        """Write the pending detection edits and project changes now. See ProjectSaver.flush."""
+        self._examine_panel.flush_pending_edits()
+        self._app_state.flush_project(wait=wait)
+
+    def _save_before_quitting(self) -> None:
+        self._examine_panel.flush_pending_edits()
+        self._app_state.flush_project_before_quitting()
+
+    def _on_commit_data_request(self, _manager: QSessionManager) -> None:
+        self._save_before_quitting()
+
+    def _on_application_state_changed(self, state: Qt.ApplicationState) -> None:
+        # The user may be about to copy or share the project folder.
+        if state != Qt.ApplicationState.ApplicationActive:
+            self._save_pending_changes(wait=False)
+
     def running_threads(self) -> list[QThread]:
         """Worker threads still running. Deleting the window while any runs would abort."""
         return [t for t in self.findChildren(QThread) if t.isRunning()]
@@ -626,7 +660,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self._settings.window_geometry = self.saveGeometry()
-            self._examine_panel.flush_pending_edits()
+            self._save_before_quitting()
             self._close_deadline = time.monotonic() + _CLOSE_TIMEOUT_S
         self._import_orchestrator.stop_watching()  # else a finishing card starts the next one
         running = self.running_threads()
