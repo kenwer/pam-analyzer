@@ -35,6 +35,7 @@ from pam_analyzer.domain import (
     VerifiedState,
     paths,
 )
+from pam_analyzer.domain.detection_schema import COLUMN_NAMES
 from pam_analyzer.domain.filter_ops import FilterOp, default_op, label_for
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.detection_table import DetectionTable
@@ -474,32 +475,6 @@ def test_entries_for_absent_columns_outlive_changes_to_present_ones(
     assert Project.load(project.folder).examine_view.table.filters == ()
 
 
-def test_the_view_follows_a_locale_column_between_campaigns(panel: ExaminePanel, project: Project) -> None:
-    path = project.folder / "alpha" / f"detections-{DEFAULT_MODEL_KEY}.csv"
-    header, *rows = path.read_text().splitlines()
-    lines = [f"{header},Species_de", *(f"{row},Rotkehlchen {i}" for i, row in enumerate(rows))]
-    path.write_text("\n".join(lines) + "\n")
-    combo = panel.ui.campaign_combo
-    combo.setCurrentIndex(combo.findData("alpha"))
-    table = panel.ui.detections_table.table()
-    species_de = panel._model.index_of("Species_de")
-    table.setColumnFilter(species_de, "2", FilterOp.NOT_CONTAINS)
-    table.setSortPriority([(species_de, Qt.SortOrder.DescendingOrder)])
-    saved = Project.load(project.folder).examine_view
-
-    for _ in range(20):
-        combo.setCurrentIndex(combo.findData("beta"))
-        QCoreApplication.processEvents()
-        assert panel._model.rowCount() == 3
-        assert not panel._model.has_filters()
-        assert [d.confidence for d in _visible(panel)] == pytest.approx([0.7, 0.6, 0.5])  # the default sort
-        combo.setCurrentIndex(combo.findData("alpha"))
-        QCoreApplication.processEvents()
-        assert [d.extra["Species_de"] for d in _visible(panel)] == ["Rotkehlchen 1", "Rotkehlchen 0"]
-        assert _filter_input(panel, "Species_de").edit.text() == "2"
-    assert Project.load(project.folder).examine_view == saved
-
-
 def test_a_saved_operator_the_column_does_not_offer_is_skipped(qtbot, project: Project, load_project) -> None:
     view = ExamineView(TableViewState(filters=(ColumnFilter("ARU", FilterOp.DATE_RANGE, "x"),)))
     replace(project, examine_view=view).save()
@@ -669,6 +644,36 @@ def _mark_first_row_true(panel: ExaminePanel, project: Project) -> Path:
     assert panel._model.setData(panel._model.index(0, COLUMNS_BY_NAME["Verified"]), "true")
     assert panel._autosave_timer.isActive()
     return project.folder / detection.campaign / f"detections-{DEFAULT_MODEL_KEY}.csv"
+
+
+def test_editing_a_file_with_locale_columns_keeps_them_and_its_annotations(panel: ExaminePanel, project) -> None:
+    path = project.folder / "alpha" / f"detections-{DEFAULT_MODEL_KEY}.csv"
+    rows = list(csv.reader(path.read_text(encoding="utf-8").splitlines()))
+    at = rows[0].index("Species") + 1
+    for i, row in enumerate(rows):
+        row[at:at] = ["Species_de", "Species_fr"] if i == 0 else [f"Rotkehlchen {i}", f"Rougegorge {i}"]
+    header = rows[0]
+    rows[1][header.index("Corrected_Species")] = "Wren"
+    rows[2][header.index("Comment")] = "far away"
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(rows)
+    combo = panel.ui.campaign_combo
+    combo.setCurrentIndex(combo.findData("alpha"))
+    QCoreApplication.processEvents()
+    assert panel._model.column_names() == list(COLUMN_NAMES)
+
+    row = next(r for r in range(panel._model.rowCount()) if _detection(panel, r).start_time == 6.0)
+    assert panel._model.setData(panel._model.index(row, panel._model.index_of("Verified")), "true")
+    combo.setCurrentIndex(combo.findData("beta"))
+
+    saved = list(csv.reader(path.read_text(encoding="utf-8").splitlines()))
+    assert saved[0] == header
+    by_column = [dict(zip(header, r, strict=True)) for r in saved[1:]]
+    assert [r["Species_de"] for r in by_column] == ["Rotkehlchen 1", "Rotkehlchen 2", "Rotkehlchen 3"]
+    assert [r["Species_fr"] for r in by_column] == ["Rougegorge 1", "Rougegorge 2", "Rougegorge 3"]
+    assert [r["Corrected_Species"] for r in by_column] == ["Wren", "", ""]
+    assert [r["Comment"] for r in by_column] == ["", "far away", ""]
+    assert [r["Verified"] for r in by_column] == ["", "", "true"]
 
 
 def test_switching_campaigns_saves_a_pending_edit(panel: ExaminePanel, project) -> None:

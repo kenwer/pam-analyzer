@@ -91,10 +91,8 @@ class ParsedRow:
     emitted_en: str = ""  # English name the model printed with its label, if any
 
 
-def _common_names(
-    name: str, emitted_en: str, preferred_lang_map: dict[str, str], locale_maps: dict[str, dict[str, str]]
-) -> tuple[str, dict[str, str]]:
-    """The preferred common name and the per-locale common names of one row.
+def _common_name(name: str, emitted_en: str, preferred_lang_map: dict[str, str]) -> str:
+    """The common name of one row in the preferred language.
 
     emitted_en is only a fallback: for a class the model lumped under a
     superseded name, it names the species as the model drew it, not the
@@ -102,11 +100,7 @@ def _common_names(
     keeps entries whose common name is blank, and a blank translation has to
     degrade the same way a missing key does.
     """
-    preferred = preferred_lang_map.get(name) or emitted_en or name
-    commons = {loc: names.get(name, "") for loc, names in locale_maps.items()}
-    if "en_us" in commons:
-        commons["en_us"] = commons["en_us"] or emitted_en
-    return preferred, commons
+    return preferred_lang_map.get(name) or emitted_en or name
 
 
 class _SegmentRanker:
@@ -314,7 +308,7 @@ class BaseAnalysisRunner(ABC):
             output_dir, resolved.per_week_allowed, resolved.must_haves
         )
 
-        fieldnames = schema.write_fieldnames(settings.locales)
+        fieldnames = list(schema.COLUMN_NAMES)
 
         if wav_count == 0:
             write_detections_csv(detections_csv, [], fieldnames)
@@ -402,7 +396,6 @@ class BaseAnalysisRunner(ABC):
         report(files_done=wav_count, files_total=wav_count, phase="parsing", phase_detail="Collecting results")
 
         preferred_lang_map = self.taxonomy.locale_label_map(preferred_lang)
-        locale_maps = {loc: self.taxonomy.locale_label_map(loc) for loc in settings.locales}
 
         detection_count = 0
         # Two reasons a row can be dropped by the per-week allow-list, tracked
@@ -485,7 +478,7 @@ class BaseAnalysisRunner(ABC):
                 merged_duplicate_count += 1
                 continue
 
-            preferred, locale_commons = _common_names(name, parsed.emitted_en, preferred_lang_map, locale_maps)
+            preferred = _common_name(name, parsed.emitted_en, preferred_lang_map)
 
             # Serialize through the schema's Detection path so this
             # writer cannot drift from what the repo and table read.
@@ -508,7 +501,6 @@ class BaseAnalysisRunner(ABC):
                 lon=lon,
                 min_conf=settings.min_conf,
                 model=self.model_key,
-                extra={schema.locale_column(loc): common for loc, common in locale_commons.items()},
             )
             detections.append(detection)
             detection_count += 1

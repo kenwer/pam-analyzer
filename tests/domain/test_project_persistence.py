@@ -25,7 +25,6 @@ def test_round_trip_preserves_all_fields(tmp_path: Path) -> None:
         sdcard_name_pattern="^FIELD-",
         min_conf=0.42,
         overlap=0.5,
-        locales=("de", "en"),
         preferred_species_lang="de",
         snippet_padding_before=1.5,
         snippet_padding_after=2.5,
@@ -50,7 +49,6 @@ def test_load_falls_back_to_defaults_for_missing_keys(tmp_path: Path) -> None:
     assert project.sdcard_name_pattern == "^X-"
     assert project.min_conf == DEFAULT_MIN_CONF
     assert project.analysis_model == DEFAULT_ANALYSIS_MODEL
-    assert project.locales == ()
 
 
 def test_load_ignores_legacy_path_keys(tmp_path: Path) -> None:
@@ -68,14 +66,22 @@ def test_load_ignores_legacy_path_keys(tmp_path: Path) -> None:
 def test_save_writes_birdnet_prefixed_keys(tmp_path: Path) -> None:
     """Lock the on-disk format: the file uses birdnet_ keys, not the plain
     domain field names, so existing project files stay readable."""
-    project = Project(folder=tmp_path / "p", min_conf=0.3, overlap=0.7, locales=("de",))
+    project = Project(folder=tmp_path / "p", min_conf=0.3, overlap=0.7)
     project.save()
     with open(paths.project_toml(project.folder), "rb") as f:
         table = tomllib.load(f)["project"]
     assert table["birdnet_min_conf"] == 0.3
     assert table["birdnet_overlap"] == 0.7
-    assert table["birdnet_locales"] == ["de"]
     assert "min_conf" not in table
+
+
+def test_a_project_file_with_extra_languages_still_loads_and_drops_them_on_save(tmp_path: Path) -> None:
+    paths.project_toml(tmp_path).write_text('[project]\nbirdnet_locales = ["de"]\npreferred_species_lang = "fr"\n')
+    project = Project.load(tmp_path)
+    assert project.preferred_species_lang == "fr"
+    project.save()
+    with open(paths.project_toml(tmp_path), "rb") as f:
+        assert "birdnet_locales" not in tomllib.load(f)["project"]
 
 
 def test_a_project_file_naming_the_old_axis_setting_still_loads(tmp_path):

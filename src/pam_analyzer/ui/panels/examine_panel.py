@@ -522,8 +522,6 @@ class ExaminePanel(QWidget):
 
     def _visible_column_names(self) -> list[str]:
         hidden = set(self._table.hiddenColumnNames())
-        # Pull from the model (not the static COLUMNS_BY_NAME) so dynamic
-        # Species_<locale> extras participate in CSV export when visible.
         return [name for name in self._model.column_names() if name not in hidden]
 
 

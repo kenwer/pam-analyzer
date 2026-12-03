@@ -6,17 +6,13 @@ from dataclasses import replace
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QCheckBox, QWidget
+from PySide6.QtWidgets import QWidget
 
 from ...domain import DEFAULT_MIN_CONF, DEFAULT_SPECIES_LANG, MAX_OVERLAP_S, Project, paths
 from ...infrastructure.birdnet_taxonomy import normalize_lang_code
 from ..app_state import AppState
 from ..links import link
 from .ui_project_panel import Ui_ProjectPanel
-
-# Columns in the extra-languages checkbox grid. The codes are short, so a few
-# columns fit the panel width while keeping the grid only a handful of rows tall.
-_LOCALE_GRID_COLUMNS = 6
 
 _VALID_STYLE = "color: #2e7d32;"
 _INVALID_STYLE = "color: #c62828;"
@@ -35,14 +31,12 @@ class ProjectPanel(QWidget):
 
         self._app_state = app_state
         self._available_locales = available_locales
-        self._locale_checks: dict[str, QCheckBox] = {}
         # Suppress edit handlers while we populate fields from a loaded project.
         self._loading = False
 
         # Single source of truth for the overlap cap: size the slider from it.
         self.ui.overlap_slider.setMaximum(int(round(MAX_OVERLAP_S * 10)))
         self._populate_locale_combo()
-        self._build_locales_grid()
         self._wire_signals()
         self._render(app_state.project)
 
@@ -67,26 +61,8 @@ class ProjectPanel(QWidget):
         self.ui.overlap_slider.valueChanged.connect(self._on_overlap_changed)
 
     def _populate_locale_combo(self) -> None:
-        # Same source as the extra-languages grid, so both controls offer the
-        # locale codes every model ships (see domain.shared_locales).
+        # Only the locale codes every model ships (see domain.shared_locales).
         self.ui.species_lang_combo.addItems(sorted(self._available_locales))
-
-    def _build_locales_grid(self) -> None:
-        """Lay the model's locale codes out as a checkbox grid.
-
-        Built once: the available set is fixed for the app's lifetime (both
-        runners expose the same list), so unlike a per-run control it never
-        needs rebuilding.
-        """
-        self._locale_checks = {}
-        grid = self.ui.locales_grid
-        for i, loc in enumerate(sorted(self._available_locales)):
-            chk = QCheckBox(loc, self)
-            chk.toggled.connect(self._on_locales_changed)
-            self._locale_checks[loc] = chk
-            grid.addWidget(chk, i // _LOCALE_GRID_COLUMNS, i % _LOCALE_GRID_COLUMNS)
-        # A stretch column past the last code packs the checkboxes to the left.
-        grid.setColumnStretch(_LOCALE_GRID_COLUMNS, 1)
 
     # rendering
 
@@ -101,8 +77,6 @@ class ProjectPanel(QWidget):
                 self.ui.overlap_slider,
             ):
                 w.setEnabled(enabled)
-            for chk in self._locale_checks.values():
-                chk.setEnabled(enabled)
 
             if project is None:
                 self.ui.folder_label.clear()
@@ -110,7 +84,6 @@ class ProjectPanel(QWidget):
                 self.ui.species_lang_combo.setCurrentText("")
                 self._refresh_regex_indicator("")
                 self._set_slider_values(min_conf=DEFAULT_MIN_CONF, overlap=0.0)
-                self._set_locale_checks(())
                 return
 
             folder_text = paths.contract_user_path(str(project.folder))
@@ -118,7 +91,6 @@ class ProjectPanel(QWidget):
             self.ui.sdcard_pattern_edit.setText(project.sdcard_name_pattern)
             self._set_combo_value(project.preferred_species_lang)
             self._set_slider_values(min_conf=project.min_conf, overlap=project.overlap)
-            self._set_locale_checks(project.locales)
 
             self._refresh_regex_indicator(project.sdcard_name_pattern)
         finally:
@@ -139,24 +111,6 @@ class ProjectPanel(QWidget):
     def _refresh_slider_labels(self) -> None:
         self.ui.min_conf_value.setText(f"{self.ui.min_conf_slider.value() / 100:.2f}")
         self.ui.overlap_value.setText(f"{self.ui.overlap_slider.value() / 10:.1f}")
-
-    def _set_locale_checks(self, selected: tuple[str, ...]) -> None:
-        """Check the project's extra locales, dropping any this build cannot offer.
-
-        A locale only some models ship would leave its column empty on the
-        others, so it is removed from the project rather than silently
-        ignored.
-        """
-        offered = tuple(loc for loc in selected if loc in self._locale_checks)
-        chosen = set(offered)
-        for loc, chk in self._locale_checks.items():
-            chk.blockSignals(True)
-            try:
-                chk.setChecked(loc in chosen)
-            finally:
-                chk.blockSignals(False)
-        if offered != tuple(selected):
-            self._app_state.save_project_fields(locales=offered)
 
     def _set_combo_value(self, lang: str) -> None:
         """Select the project's language, correcting one this build cannot offer.
@@ -199,12 +153,6 @@ class ProjectPanel(QWidget):
         if self._loading:
             return
         self._app_state.save_project_fields(overlap=value / 10.0)
-
-    def _on_locales_changed(self, _checked: bool) -> None:
-        if self._loading:
-            return
-        locales = tuple(loc for loc, chk in self._locale_checks.items() if chk.isChecked())
-        self._app_state.save_project_fields(locales=locales)
 
     def _open_folder(self, _link: str) -> None:
         project = self._app_state.project

@@ -12,7 +12,7 @@ Column 0 is a virtual play-button column (no payload, never sortable).
 The real detection fields start at column 1.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Any
 
 import polars as pl
@@ -20,7 +20,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersisten
 
 from ...domain import ColumnFilter, Detection, DetectionStore, SpreadKey
 from ...domain.detection_schema import COLUMNS as _SCHEMA_COLUMNS
-from ...domain.detection_schema import ColumnSpec, is_locale_column
+from ...domain.detection_schema import ColumnSpec
 from ...domain.detections import detected_day_expr, group_rank_expr
 from ...domain.filter_ops import (
     ColumnKind,
@@ -33,37 +33,16 @@ PLAY_COLUMN_INDEX = 0
 
 _PLAY_COLUMN = ColumnSpec("_play", lambda _d: "")
 
-# The play column plus the schema's canonical column list. The schema order
-# matches the column order Birdnet30Runner emits when
-# writing their per-model CSV, so the on-screen table is a direct
-# visual analog of the file on disk. The model may extend this list at
-# runtime with extras discovered in Detection.extra (e.g. Species_de /
-# Species_fr from a multi-locale Perch run); those land right after the
-# Species column, which is also where the runners place them in the CSV.
-_STATIC_COLUMNS: tuple[ColumnSpec, ...] = (_PLAY_COLUMN, *_SCHEMA_COLUMNS)
+# The same for every store. Columns a file has beyond the schema, such as the
+# Species_<locale> columns of older analyses, stay in the store and its saves
+# but are not shown.
+_COLUMNS: tuple[ColumnSpec, ...] = (_PLAY_COLUMN, *_SCHEMA_COLUMNS)
 
-# Header to index for the static set. Panels use this to wire delegates and
-# default sort priority to known columns; dynamic extras get looked up via
-# DetectionsTableModel.index_of_column instead.
-COLUMNS_BY_NAME = {c.name: i for i, c in enumerate(_STATIC_COLUMNS)}
+COLUMNS_BY_NAME = {c.name: i for i, c in enumerate(_COLUMNS)}
 
-NUMERIC_COLUMNS: frozenset[int] = frozenset(i for i, c in enumerate(_STATIC_COLUMNS) if c.numeric)
+NUMERIC_COLUMNS: frozenset[int] = frozenset(i for i, c in enumerate(_COLUMNS) if c.numeric)
 """Indices of numeric columns. Consumed by the header filter row to pick the
-operator menu (number ops vs text ops). Dynamic Species_<locale> extras are
-text-only, so they don't appear here."""
-
-
-def _extra_column_getter(key: str) -> Callable[[Detection], Any]:
-    """Build a getter that pulls *key* out of Detection.extra.
-
-    Free function rather than a lambda so the resulting Column survives
-    repr() / pickling cleanly and so each capture binds *key* explicitly
-    rather than via late-binding closure quirks.
-    """
-    def get(d: Detection) -> Any:
-        return d.extra.get(key, "")
-
-    return get
+operator menu (number ops vs text ops)."""
 
 DEFAULT_HIDDEN_COLUMNS: frozenset[str] = frozenset(
     {"Start_Time", "End_Time", "Lat", "Lon", "Species_List", "Min_Conf"}
@@ -78,10 +57,6 @@ class DetectionsTableModel(QAbstractTableModel):
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        # Active column list. Starts as the static set. set_store() may extend
-        # it with one column per Species_<locale> column in the store frame, so
-        # users can show or hide localized names without touching the CSV.
-        self._columns: list[ColumnSpec] = list(_STATIC_COLUMNS)
         self._store = DetectionStore.empty()
         # Parsed date/time helper columns, row-aligned with the store frame, so
         # filtering never re-parses the ISO strings. Recording_Time is read-only.
@@ -99,7 +74,6 @@ class DetectionsTableModel(QAbstractTableModel):
         self._spread: frozenset[SpreadKey] = frozenset({SpreadKey.ARU})
         self._filtered_count: int = 0
         # Active sort as (column name, descending), re-applied after filter changes.
-        # By name, so it stays right when set_store shifts the columns.
         self._sort_keys: list[tuple[str, bool]] = []
 
     @property
@@ -109,23 +83,6 @@ class DetectionsTableModel(QAbstractTableModel):
     def set_store(self, store: DetectionStore) -> None:
         self.beginResetModel()
         self._store = store
-        # Locale extras live next to Species rather than at the end of the
-        # row, because users group them mentally with the base species name.
-        # The shift makes COLUMNS_BY_NAME stale for any static column past
-        # Species, so production callers must use index_of() instead.
-        extras = sorted(c for c in store.frame.columns if is_locale_column(c))
-        species_pos = next(
-            (i for i, c in enumerate(_STATIC_COLUMNS) if c.name == "Species"),
-            len(_STATIC_COLUMNS),
-        )
-        self._columns = [
-            *_STATIC_COLUMNS[: species_pos + 1],
-            *(
-                ColumnSpec(h, _extra_column_getter(h), kind=ColumnKind.CATEGORICAL)
-                for h in extras
-            ),
-            *_STATIC_COLUMNS[species_pos + 1 :],
-        ]
         self._helpers = store.frame.select(
             [
                 e
@@ -140,21 +97,17 @@ class DetectionsTableModel(QAbstractTableModel):
         self.endResetModel()
 
     def column_kinds(self) -> dict[int, ColumnKind]:
-        """Kind per current column index, driving each filter slot's op menu.
-
-        Computed from self._columns so the mapping stays correct after
-        dynamic Species_<locale> extras shift the static columns.
-        """
-        return {i: c.kind for i, c in enumerate(self._columns)}
+        """Kind per column index, driving each filter slot's op menu."""
+        return {i: c.kind for i, c in enumerate(_COLUMNS)}
 
     def distinct_values(self, col: int) -> list[str]:
         """Sorted distinct non-blank values of *col*, for the "is one of" popup.
 
         Blank cells are served by the BLANK op instead of appearing here.
         """
-        if not (0 <= col < len(self._columns)) or col == PLAY_COLUMN_INDEX:
+        if not (0 <= col < len(_COLUMNS)) or col == PLAY_COLUMN_INDEX:
             return []
-        name = self._columns[col].name
+        name = _COLUMNS[col].name
         frame = self._store.frame
         if frame.is_empty() or name not in frame.columns:
             return []
@@ -162,28 +115,19 @@ class DetectionsTableModel(QAbstractTableModel):
         return [v for v in values if v != ""]
 
     def index_of(self, name: str) -> int:
-        """Return the current column index for *name*, or -1 if absent.
-
-        Prefer this over the static COLUMNS_BY_NAME map in any production
-        code that runs after set_store, because dynamic Species_<locale>
-        extras get inserted next to Species and shift the indices of every
-        static column after that.
-        """
-        for i, c in enumerate(self._columns):
-            if c.name == name:
-                return i
-        return -1
+        """Return the column index for *name*, or -1 if absent."""
+        return COLUMNS_BY_NAME.get(name, -1)
 
     def column_names(self, *, include_play: bool = False) -> list[str]:
-        """Return current column header names, in column order.
+        """Return the column header names, in column order.
 
         Skips the play column by default so callers iterating "data
         columns" don't have to special-case it. Used by the panel for
-        CSV export and the default-hidden-extras heuristic.
+        CSV export.
         """
         if include_play:
-            return [c.name for c in self._columns]
-        return [c.name for c in self._columns if c.name != "_play"]
+            return [c.name for c in _COLUMNS]
+        return [c.name for c in _COLUMNS if c.name != "_play"]
 
     def row_id_at(self, visible_row: int) -> int | None:
         """Store row id shown at *visible_row*, or None when out of range."""
@@ -250,7 +194,7 @@ class DetectionsTableModel(QAbstractTableModel):
     def _applied_filters(self) -> list[tuple[ColumnFilter, ColumnKind]]:
         return [
             (f, spec.kind)
-            for spec in self._columns
+            for spec in _COLUMNS
             if (f := self._col_filters.get(spec.name)) is not None and f.op in operators_for(spec.kind)
         ]
 
@@ -286,13 +230,13 @@ class DetectionsTableModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self._visible)
 
     def columnCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # noqa: B008
-        return 0 if parent.isValid() else len(self._columns)
+        return 0 if parent.isValid() else len(_COLUMNS)
 
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         if role != Qt.ItemDataRole.DisplayRole:
             return None
-        if orientation == Qt.Orientation.Horizontal and 0 <= section < len(self._columns):
-            header = self._columns[section].name
+        if orientation == Qt.Orientation.Horizontal and 0 <= section < len(_COLUMNS):
+            header = _COLUMNS[section].name
             # The play column is rendered by a delegate; show no header text.
             return "" if header == "_play" else header
         if orientation == Qt.Orientation.Vertical:
@@ -305,25 +249,25 @@ class DetectionsTableModel(QAbstractTableModel):
         if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
             return None
         row, col = index.row(), index.column()
-        if not (0 <= row < len(self._visible) and 0 <= col < len(self._columns)):
+        if not (0 <= row < len(self._visible) and 0 <= col < len(_COLUMNS)):
             return None
         if col == PLAY_COLUMN_INDEX:
             return ""  # play column; delegate paints the icon
-        value = self._store.frame.get_column(self._columns[col].name)[self._visible[row]]
+        value = self._store.frame.get_column(_COLUMNS[col].name)[self._visible[row]]
         return "" if value is None else value
 
     def flags(self, index: QModelIndex | QPersistentModelIndex) -> Qt.ItemFlag:
         flags = super().flags(index)
         if not index.isValid():
             return flags
-        if self._columns[index.column()].editable:
+        if _COLUMNS[index.column()].editable:
             flags |= Qt.ItemFlag.ItemIsEditable
         return flags
 
     def setData(self, index: QModelIndex | QPersistentModelIndex, value: Any, role: int = Qt.ItemDataRole.EditRole) -> bool:
         if role != Qt.ItemDataRole.EditRole or not index.isValid():
             return False
-        col = self._columns[index.column()]
+        col = _COLUMNS[index.column()]
         if not col.editable:
             return False
         return self.set_annotation([index.row()], col.name, "" if value is None else str(value))
@@ -353,7 +297,7 @@ class DetectionsTableModel(QAbstractTableModel):
     def sort_by_priority(self, priority: list[tuple[int, Qt.SortOrder]]) -> None:
         """Sort visible rows by the proxy's (column, order) key list, oldest key last."""
         keys = [
-            (self._columns[col].name, order == Qt.SortOrder.DescendingOrder)
+            (_COLUMNS[col].name, order == Qt.SortOrder.DescendingOrder)
             for col, order in priority
             if col != PLAY_COLUMN_INDEX
         ]

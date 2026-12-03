@@ -7,9 +7,8 @@ derives from this module, so a schema change lands in one place.
 
 The canonical column order matches what the analysis runners write, so
 an on-screen table built from COLUMNS is a direct visual analog of the
-file on disk. Locale columns (Species_<locale>) are dynamic; they are
-spliced in right after Species by write_fieldnames and are otherwise
-carried in Detection.extra.
+file on disk. Columns a file has beyond these, such as the Species_<locale>
+columns older builds wrote, are carried in Detection.extra.
 
 A Week value of -1 (audio_import.WEEK_YEAR_ROUND) marks a row whose
 recording sat outside any week_NN folder and was therefore analyzed
@@ -18,7 +17,7 @@ for "no week". An empty Week cell only occurs in files written by other
 tools and simply means "unknown".
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from operator import attrgetter
 from pathlib import Path
@@ -45,7 +44,7 @@ class ColumnSpec:
     names the Detection attribute behind the column, and parse turns a
     CSV cell into that attribute's value. Build schema columns through
     _column, which derives get and set from them so each fact is stated
-    once. Display-only columns (the play column, locale extras) are
+    once. Display-only columns (the play column) are
     constructed directly and leave both at their defaults.
     """
 
@@ -147,29 +146,6 @@ NUMERIC_DEFAULT_ZERO: frozenset[str] = frozenset(c.name for c in COLUMNS if c.pa
 
 # Polars type of each schema column in a loaded detections frame
 FRAME_DTYPES: dict[str, type[pl.DataType]] = {c.name: pl.Float64 if c.numeric else pl.String for c in COLUMNS}
-
-_LOCALE_COLUMN_PREFIX = "Species_"
-
-
-def locale_column(locale: str) -> str:
-    """Column name carrying common names for one locale (e.g. Species_de)."""
-    return f"{_LOCALE_COLUMN_PREFIX}{locale}"
-
-
-def is_locale_column(name: str) -> bool:
-    return name.startswith(_LOCALE_COLUMN_PREFIX) and name not in CORE_FIELDS
-
-
-def write_fieldnames(locales: Iterable[str] = ()) -> list[str]:
-    """Canonical header for a freshly written detections CSV.
-
-    Locale columns are spliced in right after Species, which is where
-    users group them mentally with the base species name.
-    """
-    names = list(COLUMN_NAMES)
-    species_pos = names.index("Species") + 1
-    return [*names[:species_pos], *(locale_column(loc) for loc in locales), *names[species_pos:]]
-
 
 def detection_from_record(record: Mapping[str, Any]) -> Detection:
     """Build a Detection from one typed frame row (numeric cells already floats).

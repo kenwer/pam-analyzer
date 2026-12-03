@@ -636,8 +636,8 @@ class ColumnFilter:
     """One column's active filter: which column, which operator, and its input.
 
     A value object over the operator registry. It names its column (rather than
-    keying by position) so it survives the Species_<locale> extras that shift
-    column indices. The column kind is not part of it, because that comes from
+    keying by position) so a saved view keeps working when the columns change.
+    The column kind is not part of it, because that comes from
     the loaded data.
     """
 

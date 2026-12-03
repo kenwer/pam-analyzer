@@ -35,11 +35,11 @@ def test_settings_disabled_without_project(qtbot, state: AppState):
     p = _panel(qtbot, state)
     assert not p.ui.min_conf_slider.isEnabled()
     assert not p.ui.overlap_slider.isEnabled()
-    assert not p._locale_checks["de"].isEnabled()
+    assert not p.ui.species_lang_combo.isEnabled()
 
 
 def test_controls_reflect_loaded_project(qtbot, state: AppState, tmp_path: Path, load_project):
-    proj = Project(folder=tmp_path / "p", min_conf=0.6, overlap=1.2, locales=("fr",))
+    proj = Project(folder=tmp_path / "p", min_conf=0.6, overlap=1.2)
     proj.save()
     p = _panel(qtbot, state)
     load_project(state, proj.folder)
@@ -47,8 +47,6 @@ def test_controls_reflect_loaded_project(qtbot, state: AppState, tmp_path: Path,
     assert p.ui.min_conf_slider.value() == 60
     assert p.ui.overlap_slider.value() == 12
     assert p.ui.min_conf_value.text() == "0.60"
-    assert p._locale_checks["fr"].isChecked()
-    assert not p._locale_checks["de"].isChecked()
 
 
 def test_slider_autosave_persists_to_project(
@@ -64,20 +62,9 @@ def test_slider_autosave_persists_to_project(
     assert abs(Project.load(loaded_project.folder).min_conf - 0.60) < 1e-9
 
 
-def test_locale_selection_persists_to_project(
-    qtbot, state: AppState, loaded_project: Project, load_project
-):
-    p = _panel(qtbot, state)
-    load_project(state, loaded_project.folder)
-
-    p._locale_checks["de"].setChecked(True)
-    assert state.project is not None
-    assert state.project.locales == ("de",)
-
-
 def test_main_combo_uses_model_locales(qtbot, state: AppState, tmp_path: Path, load_project):
-    """Main and Extra draw from the same model locale list: no bare 'en', and a
-    legacy stored 'en' displays as its canonical 'en_us'."""
+    """The combo offers the model locale list: no bare 'en', and a legacy
+    stored 'en' displays as its canonical 'en_us'."""
     proj = Project(folder=tmp_path / "p", preferred_species_lang="en")
     proj.save()
     p = _panel(qtbot, state)
@@ -125,26 +112,3 @@ def test_unsupported_main_language_is_corrected_on_disk_not_just_on_screen(
     assert p.ui.species_lang_combo.currentText() == DEFAULT_SPECIES_LANG
     assert Project.load(proj.folder).preferred_species_lang == DEFAULT_SPECIES_LANG
 
-
-def test_unsupported_extra_locales_are_dropped_on_disk(
-    qtbot, state: AppState, tmp_path: Path, load_project
-):
-    proj = Project(folder=tmp_path / "p", locales=("it", "de"))
-    proj.save()
-    p = _panel(qtbot, state)
-    load_project(state, proj.folder)
-
-    assert p._locale_checks["de"].isChecked()
-    assert Project.load(proj.folder).locales == ("de",)
-
-
-def test_supported_extra_locales_are_left_alone(
-    qtbot, state: AppState, tmp_path: Path, load_project
-):
-    """No rewrite when every stored locale is offered."""
-    proj = Project(folder=tmp_path / "p", locales=("de", "fr"))
-    proj.save()
-    _panel(qtbot, state)
-    load_project(state, proj.folder)
-
-    assert Project.load(proj.folder).locales == ("de", "fr")

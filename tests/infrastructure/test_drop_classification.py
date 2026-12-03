@@ -136,7 +136,7 @@ def test_the_two_drop_reasons_are_counted_apart(
     with caplog.at_level(logging.INFO):
         runner.run(
             campaigns=[campaign],
-            settings=AnalysisSettings(min_conf=0.1, overlap=0.0, locales=()),
+            settings=AnalysisSettings(min_conf=0.1, overlap=0.0),
             preferred_lang="en_us",
             progress=_SilentProgress(),
         )
@@ -163,7 +163,7 @@ def test_a_superseded_class_survives_an_allow_list_holding_only_the_canonical_na
     with caplog.at_level(logging.INFO):
         result = runner.run(
             campaigns=[campaign],
-            settings=AnalysisSettings(min_conf=0.1, overlap=0.0, locales=()),
+            settings=AnalysisSettings(min_conf=0.1, overlap=0.0),
             preferred_lang="en_us",
             progress=_SilentProgress(),
         )

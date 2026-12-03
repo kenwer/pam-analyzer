@@ -71,10 +71,7 @@ Configure a study in the project settings.
 - Model settings:
   - **Min confidence**: the minimum detection score (0.10 to 1.00) a species prediction must reach to appear in the output CSV. Lower values result in more detections but increasingly more false positives.
   - **Overlap**: how much consecutive analysis windows overlap, in seconds (0 to 2.5 s). Overlap might help to catch vocalizations that would otherwise be split across a window boundary, at the cost of longer analysis time and/or duplicate detections.
-- Species languages:
-  - **Main** sets the preferred language for the Species column in all CSV outputs and for exported audio snippets
-  - **Extra** adds one additional common-name column per checked language to the examine data table.
-  - Both controls offer the 18 languages every shipped model can produce: `cs`, `da`, `de`, `en_us`, `es`, `fi`, `fr`, `ja`, `nl`, `no`, `pl`, `pt`, `ru`, `sk`, `sv`, `tr`, `uk`, `zh`.
+- **Species language**: the language of the common names in the Species column of all CSV outputs and of exported audio snippets. It applies when a campaign is analyzed, and scientific names are always included. It offers the 18 languages every shipped model can produce: `cs`, `da`, `de`, `en_us`, `es`, `fi`, `fr`, `ja`, `nl`, `no`, `pl`, `pt`, `ru`, `sk`, `sv`, `tr`, `uk`, `zh`.
 
 All settings are saved automatically to the `pam-analyzer.toml` file inside the project folder.
 

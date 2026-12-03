@@ -61,8 +61,8 @@ class Birdnet30Runner(BaseAnalysisRunner):
         """Load BirdNET v3.0 on the ONNX backend.
 
         Loaded with en_us so result rows carry English common names in the
-        'Sci_Common' species_name string. Other locales come from
-        locale_label_map() lookups in BaseAnalysisRunner.
+        'Sci_Common' species_name string. The preferred language comes from
+        a locale_label_map() lookup in BaseAnalysisRunner.
         """
         import birdnet
 

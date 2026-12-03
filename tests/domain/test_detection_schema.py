@@ -72,19 +72,6 @@ class TestColumns:
         assert d.comment == "second opinion"
 
 
-class TestWriteFieldnames:
-    def test_no_locales_matches_column_names(self):
-        assert schema.write_fieldnames() == list(schema.COLUMN_NAMES)
-
-    def test_locale_columns_spliced_after_species(self):
-        names = schema.write_fieldnames(["de", "fr"])
-        species_pos = names.index("Species")
-        assert names[species_pos + 1 : species_pos + 3] == ["Species_de", "Species_fr"]
-        # Removing the locale columns restores the canonical order.
-        assert [n for n in names if not schema.is_locale_column(n)] == list(schema.COLUMN_NAMES)
-        assert names[-3:] == list(schema.ANNOTATION_COLUMNS)
-
-
 class TestFilenamePattern:
     def test_build_and_parse_are_inverse(self):
         # A key the app no longer writes, on purpose: round-tripping any key
@@ -97,10 +84,3 @@ class TestFilenamePattern:
         assert schema.model_key_from_csv_name("detections.csv") is None
         assert schema.model_key_from_csv_name("Camp-A-detections-x.csv") is None
         assert schema.model_key_from_csv_name("applied-species-list.txt") is None
-
-    def test_locale_column_helpers(self):
-        assert schema.locale_column("de") == "Species_de"
-        assert schema.is_locale_column("Species_de")
-        # Species and Species_List are core columns, not locale columns.
-        assert not schema.is_locale_column("Species")
-        assert not schema.is_locale_column("Species_List")

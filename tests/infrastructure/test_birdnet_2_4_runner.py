@@ -42,7 +42,7 @@ def test_run_writes_its_own_csv_on_the_current_axis(tmp_path: Path) -> None:
     campaign = Campaign(name="c1", folder=folder, species_filter_mode=FilterMode.LIST)
     result = Birdnet24Runner().run(
         campaigns=[campaign],
-        settings=AnalysisSettings(min_conf=0.001, overlap=0.0, locales=("en_us",)),
+        settings=AnalysisSettings(min_conf=0.001, overlap=0.0),
         preferred_lang="en_us",
         progress=_RecordingProgress(),
     )

@@ -41,4 +41,3 @@ class AnalysisSettings:
 
     min_conf: float = DEFAULT_MIN_CONF
     overlap: float = 0.0
-    locales: tuple[str, ...] = ()  # frozen for hashability

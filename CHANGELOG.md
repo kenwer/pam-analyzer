@@ -7,6 +7,8 @@
 - The update dialog lists the changes of every release since the installed version.
 - The macOS DMG window shows where to drag the app to install it.
 - Columns of the Examine table can no longer be reordered by dragging.
+- Extra species languages are removed from the project settings and the Examine table.
+  - New detection CSVs always have the same columns in the same order.
 - [Dev] pyright type-checks `src` and `tests` in standard mode.
 - [Dev] `poe lint` also runs ty through `uv check`.
 - [Dev] Upgrade dependencies.

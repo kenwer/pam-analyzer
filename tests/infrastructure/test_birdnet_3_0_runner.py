@@ -92,7 +92,7 @@ def minute_run(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Analysis
     progress = _RecordingProgress()
     result = Birdnet30Runner().run(
         campaigns=[Campaign(name="c1", folder=camp_dir, species_filter_mode=FilterMode.LIST)],
-        settings=AnalysisSettings(min_conf=0.001, overlap=0.0, locales=("en_us",)),
+        settings=AnalysisSettings(min_conf=0.001, overlap=0.0),
         preferred_lang="en_us",
         progress=progress,
     )
@@ -110,7 +110,7 @@ def test_recording_time_comes_from_the_flac_guano(tmp_path: Path) -> None:
     tags = FLAC(str(flac))
     tags["GUANO"] = "GUANO|Version: 1.0\nTimestamp: 2025-05-08T22:29:46+02:00"
     tags.save()
-    settings = AnalysisSettings(min_conf=0.001, overlap=0.0, locales=("en_us",))
+    settings = AnalysisSettings(min_conf=0.001, overlap=0.0)
     campaign = Campaign(name="c1", folder=aru_dir.parent, species_filter_mode=FilterMode.LIST)
 
     result = Birdnet30Runner().run(
@@ -180,7 +180,7 @@ def test_list_mode_filters_to_supplied_species(campaign_with_minute_wav: Path) -
     passes custom_species_list=None), so this covers our filtering, not the
     library's.
     """
-    settings = AnalysisSettings(min_conf=0.0001, overlap=0.0, locales=("en_us",))
+    settings = AnalysisSettings(min_conf=0.0001, overlap=0.0)
     campaign = Campaign(
         name="c1", folder=campaign_with_minute_wav, species_filter_mode=FilterMode.LIST
     )
@@ -211,7 +211,7 @@ def test_legacy_species_name_still_matches(campaign_with_minute_wav: Path) -> No
     gentilis'. Without the legacy alias expansion the filter would admit
     nothing, so the assertion is that the alias reaches the allow-list.
     """
-    settings = AnalysisSettings(min_conf=0.0001, overlap=0.0, locales=("en_us",))
+    settings = AnalysisSettings(min_conf=0.0001, overlap=0.0)
     campaign = Campaign(
         name="c1", folder=campaign_with_minute_wav, species_filter_mode=FilterMode.LIST
     )
@@ -241,7 +241,7 @@ def test_honors_cancellation(tmp_path: Path) -> None:
     puts the cancel on the mid-run path rather than the post-session check.
     """
     camp_dir = _campaign_with_one_wav(tmp_path, seconds=30.0)
-    settings = AnalysisSettings(min_conf=0.001, overlap=0.0, locales=("en_us",))
+    settings = AnalysisSettings(min_conf=0.001, overlap=0.0)
     campaign = Campaign(name="c1", folder=camp_dir, species_filter_mode=FilterMode.LIST)
     # Cancel as soon as the first snapshot (the 'preparing' report) arrives,
     # so is_cancelled() is already True when the lib's first stats callback
@@ -270,7 +270,7 @@ def test_digital_silence_gets_only_low_confidences(tmp_path: Path) -> None:
     most, so a usual threshold keeps them out of the CSV.
     """
     camp_dir = _campaign_with_one_wav(tmp_path, seconds=20.0, silent=True)
-    settings = AnalysisSettings(min_conf=0.001, overlap=0.0, locales=("en_us",))
+    settings = AnalysisSettings(min_conf=0.001, overlap=0.0)
     campaign = Campaign(name="c1", folder=camp_dir, species_filter_mode=FilterMode.LIST)
 
     result = Birdnet30Runner().run(
@@ -302,7 +302,7 @@ def test_nonfinite_confidences_do_not_abort_the_campaign(tmp_path: Path, caplog:
     down for one bad file.
     """
     camp_dir = _campaign_with_one_wav(tmp_path, seconds=20.0)
-    settings = AnalysisSettings(min_conf=0.001, overlap=0.0, locales=("en_us",))
+    settings = AnalysisSettings(min_conf=0.001, overlap=0.0)
     campaign = Campaign(name="c1", folder=camp_dir, species_filter_mode=FilterMode.LIST)
 
     result = _NanScoringRunner().run(

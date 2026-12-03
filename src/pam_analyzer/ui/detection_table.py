@@ -41,7 +41,7 @@ from ..widgets.combo_delegate import ComboDelegate, fixed
 from ..widgets.filter_table_view import FilterTableView
 from ..widgets.multi_column_sort_table import MultiColumnSortTable
 from ..widgets.no_hover_style import disable_item_hover
-from .models.detections_table_model import PLAY_COLUMN_INDEX
+from .models.detections_table_model import COLUMNS_BY_NAME, PLAY_COLUMN_INDEX
 from .toasts import open_in_file_manager
 
 # The Verified combo offers exactly the domain's verification states.
@@ -169,16 +169,13 @@ class DetectionTable(QWidget):
             self._table.horizontalHeader().ResizeMode.Fixed,
         )
 
-        # Combo delegates for fixed-value annotation columns. Created here
-        # but not yet attached to a column, because the column indices for
-        # Verified / Corrected_Species depend on whether the loaded data
-        # has Species_<locale> extras (which insert before them). The actual
-        # setItemDelegateForColumn happens in _attach_delegates.
         self._species_choices: tuple[str, ...] = ("",)
-        self._verified_delegate = ComboDelegate(fixed(_VERIFIED_CHOICES), self._table)
-        self._species_delegate = ComboDelegate(lambda: self._species_choices, self._table)
-
-        self._table.columnsChanged.connect(self._attach_delegates)
+        self._table.setItemDelegateForColumn(
+            COLUMNS_BY_NAME["Verified"], ComboDelegate(fixed(_VERIFIED_CHOICES), self._table)
+        )
+        self._table.setItemDelegateForColumn(
+            COLUMNS_BY_NAME["Corrected_Species"], ComboDelegate(lambda: self._species_choices, self._table)
+        )
 
         # (status is emitted via statusChanged signal to the host panel)
 
@@ -218,17 +215,6 @@ class DetectionTable(QWidget):
         model.rowsInserted.connect(self._refresh_status)
         model.rowsRemoved.connect(self._refresh_status)
         self._refresh_status()
-
-    def _attach_delegates(self) -> None:
-        if self._model is None:
-            return
-        for name, delegate in (
-            ("Verified", self._verified_delegate),
-            ("Corrected_Species", self._species_delegate),
-        ):
-            idx = self._model.index_of(name)
-            if idx >= 0:
-                self._table.setItemDelegateForColumn(idx, delegate)
 
     def setAudioRoot(self, path: Path | None) -> None:
         self._audio_root = path

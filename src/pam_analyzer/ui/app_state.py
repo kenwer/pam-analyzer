@@ -142,7 +142,7 @@ class AppState(QObject):
         """Persist partial Project edits immediately, without a projectChanged broadcast.
 
         Used by settings editors (analysis model, min confidence, overlap,
-        locales, playback padding) that update their own widgets, so no other
+        playback padding) that update their own widgets, so no other
         panel needs to react. Broadcasting on every slider tick would make
         every panel re-render mid-drag.
         """

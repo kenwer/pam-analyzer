@@ -21,7 +21,7 @@ from .values import (
 class _ProjectToml:
     """Mirrors the on-disk [project] table exactly.
 
-    The min-confidence, overlap, and locale keys keep their historical
+    The min-confidence and overlap keys keep their historical
     birdnet_ prefix. Matching the key names older builds (and the legacy
     .pamproj format) already wrote means no on-disk migration is needed. The
     domain Project drops the prefix. The translation happens in
@@ -32,7 +32,6 @@ class _ProjectToml:
     analysis_model: str = DEFAULT_ANALYSIS_MODEL
     birdnet_min_conf: float = DEFAULT_MIN_CONF
     birdnet_overlap: float = 0.0
-    birdnet_locales: list[str] = field(default_factory=list)
     preferred_species_lang: str = DEFAULT_SPECIES_LANG
     snippet_padding_before: float = 0.0
     snippet_padding_after: float = 0.0
@@ -51,7 +50,6 @@ class Project:
     analysis_model: str = DEFAULT_ANALYSIS_MODEL  # which engine the BirdNET panel runs
     min_conf: float = DEFAULT_MIN_CONF
     overlap: float = 0.0
-    locales: tuple[str, ...] = ()
     preferred_species_lang: str = DEFAULT_SPECIES_LANG
     snippet_padding_before: float = 0.0
     snippet_padding_after: float = 0.0
@@ -71,7 +69,6 @@ class Project:
         return AnalysisSettings(
             min_conf=self.min_conf,
             overlap=min(self.overlap, MAX_OVERLAP_S),
-            locales=self.locales,
         )
 
     @classmethod
@@ -90,7 +87,6 @@ class Project:
             analysis_model=MODEL_SUCCESSORS.get(raw.analysis_model, raw.analysis_model),
             min_conf=raw.birdnet_min_conf,
             overlap=raw.birdnet_overlap,
-            locales=tuple(raw.birdnet_locales),
             preferred_species_lang=raw.preferred_species_lang,
             snippet_padding_before=raw.snippet_padding_before,
             snippet_padding_after=raw.snippet_padding_after,
@@ -109,7 +105,6 @@ class Project:
             analysis_model=self.analysis_model,
             birdnet_min_conf=self.min_conf,
             birdnet_overlap=self.overlap,
-            birdnet_locales=list(self.locales),
             preferred_species_lang=self.preferred_species_lang,
             snippet_padding_before=self.snippet_padding_before,
             snippet_padding_after=self.snippet_padding_after,

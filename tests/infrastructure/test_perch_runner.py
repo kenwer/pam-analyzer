@@ -128,7 +128,7 @@ def test_run_writes_a_detections_csv(tmp_path: Path) -> None:
 
     result = PerchRunner().run(
         campaigns=[campaign],
-        settings=AnalysisSettings(min_conf=0.2, overlap=0.0, locales=("en_us",)),
+        settings=AnalysisSettings(min_conf=0.2, overlap=0.0),
         preferred_lang="en_us",
         progress=progress,
     )

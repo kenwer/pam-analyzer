@@ -234,7 +234,7 @@
    <item>
     <widget class="QGroupBox" name="lang_group">
      <property name="title">
-      <string>Species languages</string>
+      <string>Species language</string>
      </property>
      <layout class="QVBoxLayout" name="lang_layout">
       <item>
@@ -248,7 +248,7 @@
         <item row="0" column="0">
          <widget class="QLabel" name="preferred_lang_label">
           <property name="text">
-           <string>Main</string>
+           <string>Common names</string>
           </property>
          </widget>
         </item>
@@ -263,39 +263,6 @@
          </widget>
         </item>
         <item row="0" column="2">
-         <spacer name="lang_mid_spacer">
-          <property name="orientation">
-           <enum>Qt::Orientation::Horizontal</enum>
-          </property>
-          <property name="sizeType">
-           <enum>QSizePolicy::Policy::Fixed</enum>
-          </property>
-          <property name="sizeHint" stdset="0">
-           <size>
-            <width>50</width>
-            <height>20</height>
-           </size>
-          </property>
-         </spacer>
-        </item>
-        <item row="0" column="3">
-         <widget class="QLabel" name="additional_lang_label">
-          <property name="text">
-           <string>Extra</string>
-          </property>
-         </widget>
-        </item>
-        <item row="1" column="3">
-         <layout class="QGridLayout" name="locales_grid">
-          <property name="horizontalSpacing">
-           <number>16</number>
-          </property>
-          <property name="verticalSpacing">
-           <number>4</number>
-          </property>
-         </layout>
-        </item>
-        <item row="0" column="4" rowspan="2">
          <spacer name="lang_right_spacer">
           <property name="orientation">
            <enum>Qt::Orientation::Horizontal</enum>
@@ -329,7 +296,7 @@
          <string>color: palette(placeholder-text);</string>
         </property>
         <property name="text">
-         <string>Main sets the preferred language for the Species column in all CSV outputs. Extra adds one common-name column per checked language.</string>
+         <string>The language of the common names in the Species column, applied when a campaign is analyzed. Scientific names are always included.</string>
         </property>
         <property name="wordWrap">
          <bool>true</bool>

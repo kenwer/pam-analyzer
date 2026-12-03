@@ -25,7 +25,7 @@ from pam_analyzer.domain import (
 )
 from pam_analyzer.domain.analysis_run_result import CampaignRunResult
 from pam_analyzer.infrastructure import base_analysis_runner
-from pam_analyzer.infrastructure.base_analysis_runner import BaseAnalysisRunner, _common_names, _SegmentRanker
+from pam_analyzer.infrastructure.base_analysis_runner import BaseAnalysisRunner, _common_name, _SegmentRanker
 from pam_analyzer.infrastructure.birdnet_taxonomy import TaxonomyServices
 from pam_analyzer.infrastructure.http_download import DownloadError
 from pam_analyzer.infrastructure.model_store import Artifact, ModelPackage
@@ -253,27 +253,19 @@ def test_blank_locale_name_falls_back_like_a_missing_one() -> None:
     non-empty scientific name, so a line carrying no common name ('Sci_')
     lands in the map as an empty string rather than being absent.
     """
-    assert _common_names("Parus major", "Great Tit", {}, {})[0] == "Great Tit"
-    assert _common_names("Parus major", "Great Tit", {"Parus major": ""}, {})[0] == "Great Tit"
+    assert _common_name("Parus major", "Great Tit", {}) == "Great Tit"
+    assert _common_name("Parus major", "Great Tit", {"Parus major": ""}) == "Great Tit"
 
 
 def test_scientific_name_is_the_last_resort() -> None:
-    assert _common_names("Parus major", "", {"Parus major": ""}, {})[0] == "Parus major"
+    assert _common_name("Parus major", "", {"Parus major": ""}) == "Parus major"
 
 
-def test_english_column_comes_from_the_label_map() -> None:
+def test_the_label_map_wins_over_the_emitted_name() -> None:
     """The map carries the reference taxonomy's name. The name a model prints
     with a lumped class names the species as that model drew it.
     """
-    _, commons = _common_names("Acanthis flammea", "Hoary Redpoll", {}, {"en_us": {"Acanthis flammea": "Redpoll"}})
-
-    assert commons == {"en_us": "Redpoll"}
-
-
-def test_english_column_falls_back_to_the_emitted_name() -> None:
-    _, commons = _common_names("Turdus merula", "Eurasian Blackbird", {}, {"en_us": {}, "de": {}})
-
-    assert commons == {"en_us": "Eurasian Blackbird", "de": ""}
+    assert _common_name("Acanthis flammea", "Hoary Redpoll", {"Acanthis flammea": "Redpoll"}) == "Redpoll"
 
 
 class _FakeTaxonomy(TaxonomyServices):
