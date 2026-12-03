@@ -1456,19 +1456,16 @@ def test_context_menu_copies_rows_with_a_header_line(panel: ExaminePanel, monkey
     assert "" not in header
 
 
-def test_copied_rows_follow_the_on_screen_column_order_and_visibility(panel: ExaminePanel, monkeypatch) -> None:
+def test_copied_rows_have_the_exported_columns(panel: ExaminePanel, monkeypatch) -> None:
     _quiet(panel, monkeypatch)
-    table = panel.ui.detections_table
-    header = table.table().horizontalHeader()
-    table.table().setColumnVisible(panel._model.index_of("ARU"), False)
-    header.moveSection(header.visualIndex(panel._model.index_of("Species")), 1)
+    panel.ui.detections_table.table().setColumnVisible(panel._model.index_of("ARU"), False)
 
     _select_rows(panel, [0])
     _menu_action(_row_menu(panel, 0, "Species"), "Copy Row with Headers").trigger()
 
     names, row = (line.split("\t") for line in _clipboard().split("\n"))
-    assert names[:2] == ["Species", "Campaign"]
-    assert row[:2] == ["Robin", "alpha"]
+    assert names == panel._visible_column_names()
+    assert row[names.index("Species")] == "Robin"
     assert "ARU" not in names
 
 

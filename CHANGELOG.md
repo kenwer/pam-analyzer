@@ -6,10 +6,12 @@
 - Analyses run faster with all three models.
 - The update dialog lists the changes of every release since the installed version.
 - The macOS DMG window shows where to drag the app to install it.
+- Columns of the Examine table can no longer be reordered by dragging.
 - [Dev] pyright type-checks `src` and `tests` in standard mode.
 - [Dev] `poe lint` also runs ty through `uv check`.
 - [Dev] Upgrade dependencies.
 ### Fixed
+- The columns menu no longer toggles the wrong column when an analysis adds a column while it is open.
 - Opening a project without campaigns no longer shows the previous project's detections.
 - Updates on macOS no longer fail when the downloaded disk image is briefly busy.
 

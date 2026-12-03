@@ -120,13 +120,7 @@ class FilterTableView(MultiColumnSortTable):
 
     def setColumnVisible(self, col: int, visible: bool) -> None:
         """Show or hide *col*. Hiding drops its filter, which nobody could see or clear."""
-        name = self._columns[col][0]
-        filters = self._state.filters
-        if not visible:
-            filters = tuple(f for f in filters if f.column != name)
-        hidden = self._hidden() - {name} if visible else self._hidden() | {name}
-        self._update_state(hidden_columns=hidden, filters=filters)
-        self._show_column(col)
+        self._set_column_visible(self._columns[col][0], visible)
 
     def hiddenColumnNames(self) -> list[str]:
         """Names of the hidden columns the model has, in column order."""
@@ -143,6 +137,16 @@ class FilterTableView(MultiColumnSortTable):
     def _hidden(self) -> frozenset[str]:
         hidden = self._state.hidden_columns
         return (self._defaults.hidden_columns or frozenset()) if hidden is None else hidden
+
+    def _set_column_visible(self, name: str, visible: bool) -> None:
+        filters = self._state.filters
+        if not visible:
+            filters = tuple(f for f in filters if f.column != name)
+        hidden = self._hidden() - {name} if visible else self._hidden() | {name}
+        self._update_state(hidden_columns=hidden, filters=filters)
+        names = [n for n, _ in self._columns]
+        if name in names:
+            self._show_column(names.index(name))
 
     def _update_state(self, **changes: Any) -> None:
         state = replace(self._state, **changes)
@@ -237,5 +241,6 @@ class FilterTableView(MultiColumnSortTable):
             action = QAction(name, menu)
             action.setCheckable(True)
             action.setChecked(not self.isColumnHidden(col))
-            action.toggled.connect(lambda checked, c=col: self.setColumnVisible(c, checked))
+            # By name, because the menu can stay open while a reload inserts columns.
+            action.toggled.connect(lambda checked, n=name: self._set_column_visible(n, checked))
             menu.addAction(action)

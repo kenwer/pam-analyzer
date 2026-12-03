@@ -263,7 +263,6 @@ class MultiColumnSortTable(QTableView):
         self._header = _MultiSortHeaderView(Qt.Orientation.Horizontal, self)
         self.setHorizontalHeader(self._header)
         self._header.setSelectionModel(QItemSelectionModel(self._proxy, self._header))
-        self._header.setSectionsMovable(True)
         self._header.sectionClicked.connect(self._on_header_clicked)
 
         self._priority: list[SortKey] = []

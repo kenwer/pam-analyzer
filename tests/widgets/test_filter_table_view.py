@@ -152,6 +152,21 @@ def test_text_being_typed_survives_a_reset_with_the_same_columns(qtbot, view: Fi
     assert edit.text() == "xy"
 
 
+def test_an_open_columns_menu_toggles_its_column_after_a_column_is_inserted(
+    view: FilterTableView, model: _Model
+) -> None:
+    menu = view.makeColumnsMenu(view)
+    menu.aboutToShow.emit()
+    model.set_columns("X", "A", "B", "C")
+    next(a for a in menu.actions() if a.text() == "B").setChecked(False)
+    assert view.hiddenColumnNames() == ["B"]
+    assert view.isColumnHidden(model.names.index("B"))
+
+
+def test_columns_cannot_be_dragged_into_another_order(view: FilterTableView) -> None:
+    assert not view.horizontalHeader().sectionsMovable()
+
+
 def test_unnamed_columns_have_no_menu_entry_and_no_filter(view: FilterTableView) -> None:
     menu = view.makeColumnsMenu(view)
     menu.aboutToShow.emit()

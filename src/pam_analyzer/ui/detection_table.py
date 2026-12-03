@@ -540,16 +540,15 @@ class DetectionTable(QWidget):
         return self._audio_root / file if self._audio_root else Path(file)
 
     def _copy_rows(self, *, headers: bool = False) -> None:
-        """Copy the selected rows as tab-separated text, shown columns only, in on-screen order."""
+        """Copy the selected rows as tab-separated text, shown columns only."""
         rows = self.selectedRows()
         if self._model is None or not rows:
             return
-        header = self._table.horizontalHeader()
         names = self._model.column_names(include_play=True)
         shown = [
-            names[logical]
-            for logical in (header.logicalIndex(visual) for visual in range(header.count()))
-            if logical != PLAY_COLUMN_INDEX and not self._table.isColumnHidden(logical)
+            name
+            for col, name in enumerate(names)
+            if col != PLAY_COLUMN_INDEX and not self._table.isColumnHidden(col)
         ]
         frame = self._model.rows_frame(rows).select(shown)
         # A tab or line break inside a cell would shift the columns of the pasted rows.
