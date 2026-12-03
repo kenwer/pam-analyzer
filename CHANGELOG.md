@@ -9,6 +9,7 @@
 - [Dev] `poe lint` also runs ty through `uv check`.
 - [Dev] Upgrade dependencies.
 ### Fixed
+- Opening a project without campaigns no longer shows the previous project's detections.
 - Updates on macOS no longer fail when the downloaded disk image is briefly busy.
 
 ## [0.11.3] - 2026-11-24

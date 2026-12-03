@@ -235,27 +235,27 @@ class ExaminePanel(QWidget):
 
     def _reload_current_campaign(self) -> None:
         self._reload_pending = False
-        idx = self.ui.campaign_combo.currentIndex()
-        if idx >= 0:
-            self._on_campaign_selected(idx)
+        self._on_campaign_selected(self.ui.campaign_combo.currentIndex())
 
     # handlers
 
     def _on_campaign_selected(self, index: int) -> None:
         self.flush_pending_edits()  # before the store holding them is replaced
+        # itemData is None at index -1, when the project has no campaigns.
+        self._detections = self._load_store(self.ui.campaign_combo.itemData(index))
+        self._reload_detections()
+
+    def _load_store(self, campaign: str | None) -> DetectionStore:
         project = self._app_state.project
-        if project is None or index < 0:
-            return
-        data = self.ui.campaign_combo.itemData(index)
+        if project is None or campaign is None:
+            return DetectionStore.empty()
         try:
-            if data == _ALL_CAMPAIGNS_DATA:
-                self._detections = DetectionStore.load_combined(project.folder)
-            else:
-                self._detections = DetectionStore.load_for_campaign(project.folder / str(data))
+            if campaign == _ALL_CAMPAIGNS_DATA:
+                return DetectionStore.load_combined(project.folder)
+            return DetectionStore.load_for_campaign(project.folder / campaign)
         except Exception as exc:
             self._app_state.errorOccurred.emit(f"Failed to load detections: {exc}")
-            self._detections = DetectionStore.empty()
-        self._reload_detections()
+            return DetectionStore.empty()
 
     def _reload_detections(self) -> None:
         """Load the current store into the model (a fresh dataset).

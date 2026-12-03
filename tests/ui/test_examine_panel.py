@@ -325,6 +325,23 @@ def test_loading_detections_clears_the_filter_inputs_with_the_filters(panel: Exa
     assert not verified.active
 
 
+def test_opening_a_project_without_campaigns_shows_no_detections(
+    panel: ExaminePanel, tmp_path: Path, load_project
+) -> None:
+    assert panel._model.rowCount() == 6
+    other = Project.create(tmp_path / "other")
+    load_project(panel._app_state, other.folder)
+    QCoreApplication.processEvents()
+    assert panel._model.rowCount() == 0
+    assert panel.ui.info_label.text() == "0 detections"
+
+
+def test_removing_the_last_campaign_shows_no_detections(panel: ExaminePanel) -> None:
+    panel._app_state.campaignsChanged.emit([])
+    QCoreApplication.processEvents()
+    assert panel._model.rowCount() == 0
+
+
 def test_filter_input_text_survives_a_reset_that_keeps_the_store(qtbot, panel: ExaminePanel) -> None:
     """Text typed but not yet applied must outlive a sort or cap change."""
     aru = _filter_input(panel, "ARU")
