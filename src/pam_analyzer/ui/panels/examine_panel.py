@@ -1,9 +1,6 @@
 """Examine panel: review detections in a multi-column-sort table."""
 
-import re
-import unicodedata
 from collections import Counter
-from datetime import datetime
 from pathlib import Path
 
 import polars as pl
@@ -22,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from ...domain import Campaign, Detection, DetectionStore, Project, SpreadKey, VerifiedState
+from ...domain import Campaign, DetectionStore, Project, SpreadKey, snippet_filename, unique_snippet_filename
 from ...infrastructure import extract_snippet
 from ..app_state import AppState
 from ..models.detections_table_model import DetectionsTableModel
@@ -525,7 +522,7 @@ class ExaminePanel(QWidget):
                 continue
             start = max(0.0, d.start_time - pad_before)
             end = d.end_time + pad_after
-            dst = folder / _unique_snippet_filename(_snippet_filename(d, start, end), used_names)
+            dst = folder / unique_snippet_filename(snippet_filename(d, start, end), used_names)
             try:
                 extract_snippet(src, start, end, dst)
                 ok += 1
@@ -613,70 +610,3 @@ def _write_visible_csv(path: Path, frame: pl.DataFrame, columns: list[str]) -> N
     """
     out = frame.select(columns).with_columns(pl.col(pl.String).replace("", None))
     out.write_csv(path, line_terminator="\r\n")
-
-
-_SNIPPET_STATUS = {
-    VerifiedState.TRUE: "confirmed",
-    VerifiedState.FALSE: "incorrect",
-    VerifiedState.UNCERTAIN: "uncertain",
-}
-_SNIPPET_COMMENT_CHARS = 20
-
-
-def _safe_field(text: str) -> str:
-    """Reduce *text* to letters, digits, '-', '.' and single underscores.
-
-    The result never contains "__", which separates the fields of a snippet
-    filename.
-    """
-    # NFC first: a decomposed umlaut's combining mark is not a letter.
-    text = unicodedata.normalize("NFC", text or "")
-    text = text.replace("'", "").replace("’", "")
-    return re.sub(r"(?:[^\w.-]|_)+", "_", text).strip("_.-")
-
-
-def _snippet_filename(d: Detection, start: float, end: float) -> str:
-    """Build the .flac filename of an exported snippet.
-
-    The fields are joined by "__". The README documents the format.
-    """
-    try:
-        stamp = datetime.fromisoformat(d.recording_time).strftime("%Y%m%d_%H%M%S")
-    except (ValueError, TypeError):
-        stamp = _safe_field(d.recording_time) or "unknown_time"
-    corrected = _safe_field(d.corrected_species)
-    if not corrected:
-        status = _SNIPPET_STATUS.get(d.verified, "")
-    elif d.verified is VerifiedState.UNCERTAIN:
-        status = "corrected_uncertain"
-    else:
-        # The status describes the species in the name, so not "incorrect".
-        status = "corrected"
-    comment = _safe_field(_safe_field(d.comment)[:_SNIPPET_COMMENT_CHARS])
-    parts = [
-        _safe_field(d.campaign) or "unknown",
-        _safe_field(d.aru) or "unknown",
-        corrected or _safe_field(d.species) or _safe_field(d.scientific_name) or "unknown",
-        stamp,
-        f"{start:.1f}-{end:.1f}",
-        _safe_field(d.model) or "unknown",
-        f"conf{d.confidence:.2f}",
-        status,
-        f"comment_{comment}" if comment else "",
-    ]
-    return "__".join(p for p in parts if p) + ".flac"
-
-
-def _unique_snippet_filename(name: str, used: set[str]) -> str:
-    """Return *name*, or *name* with a "__2", "__3", ... counter if *used* holds it.
-
-    The result is added to *used*. Only names within one export count, so
-    exporting into the same folder again still replaces the earlier files.
-    """
-    stem, suffix = name.rsplit(".", 1)
-    candidate, n = name, 1
-    while candidate in used:
-        n += 1
-        candidate = f"{stem}__{n}.{suffix}"
-    used.add(candidate)
-    return candidate

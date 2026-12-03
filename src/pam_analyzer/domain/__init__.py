@@ -35,6 +35,7 @@ from .inventory import (
     WeekInventory,
 )
 from .project import Project
+from .snippet_names import snippet_filename, unique_snippet_filename
 from .species_filter import ResolvedSpeciesFilter, SpeciesFilter
 from .values import (
     DEFAULT_ANALYSIS_MODEL,
@@ -81,6 +82,7 @@ __all__ = [
     "AnalysisRunResult",
     "RunStatus",
     "shared_locales",
+    "snippet_filename",
     "SpeciesFilter",
     "VerifiedState",
     "WeekInventory",
@@ -88,5 +90,6 @@ __all__ = [
     "date_range_from_stems",
     "merge_date_ranges",
     "parse_recording_time",
+    "unique_snippet_filename",
     "week_from_path",
 ]

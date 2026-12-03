@@ -5,9 +5,8 @@ from dataclasses import replace
 
 import pytest
 
-from pam_analyzer.domain import Detection
+from pam_analyzer.domain import Detection, snippet_filename, unique_snippet_filename
 from pam_analyzer.domain.enums import VerifiedState
-from pam_analyzer.ui.panels.examine_panel import _snippet_filename, _unique_snippet_filename
 
 _BASE = "CmpRot2_Zollhauser-Bach-Riedlingen__ID_106__Long-eared_Owl__20260501_053000__12.0-15.0__BirdNET-2.4__conf0.87"
 
@@ -31,7 +30,7 @@ def _detection(**overrides) -> Detection:
 
 
 def _name(**overrides) -> str:
-    return _snippet_filename(_detection(**overrides), 12.0, 15.0)
+    return snippet_filename(_detection(**overrides), 12.0, 15.0)
 
 
 def _species_field(species: str) -> str:
@@ -43,7 +42,7 @@ def test_unannotated_detection_has_seven_fields() -> None:
 
 
 def test_range_uses_the_padded_start_and_end() -> None:
-    name = _snippet_filename(_detection(), 11.5, 16.0)
+    name = snippet_filename(_detection(), 11.5, 16.0)
     assert name.split("__")[4] == "11.5-16.0"
 
 
@@ -150,16 +149,16 @@ def test_missing_model_falls_back_to_unknown() -> None:
 
 def test_unique_name_is_unchanged_on_first_use() -> None:
     used: set[str] = set()
-    assert _unique_snippet_filename("a__b.flac", used) == "a__b.flac"
+    assert unique_snippet_filename("a__b.flac", used) == "a__b.flac"
 
 
 def test_repeated_name_gets_a_counter() -> None:
     used: set[str] = set()
-    names = [_unique_snippet_filename("a__b.flac", used) for _ in range(3)]
+    names = [unique_snippet_filename("a__b.flac", used) for _ in range(3)]
     assert names == ["a__b.flac", "a__b__2.flac", "a__b__3.flac"]
 
 
 def test_counter_skips_a_name_already_taken() -> None:
     used = {"a__b__2.flac"}
-    assert _unique_snippet_filename("a__b.flac", used) == "a__b.flac"
-    assert _unique_snippet_filename("a__b.flac", used) == "a__b__3.flac"
+    assert unique_snippet_filename("a__b.flac", used) == "a__b.flac"
+    assert unique_snippet_filename("a__b.flac", used) == "a__b__3.flac"
