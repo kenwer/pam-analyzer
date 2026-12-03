@@ -1,5 +1,8 @@
 import tomllib
 from pathlib import Path
+from typing import BinaryIO
+
+import pytest
 
 from pam_analyzer.domain import (
     DEFAULT_ANALYSIS_MODEL,
@@ -77,3 +80,17 @@ def test_a_project_saved_on_the_v3_preview_opens_on_the_final_v3(tmp_path):
     project = Project.from_table(tmp_path, {"analysis_model": "BirdNET-3.0-preview3.1"})
 
     assert project.analysis_model == "BirdNET-3.0"
+
+
+def test_a_failed_save_keeps_the_previous_file(tmp_path: Path, monkeypatch) -> None:
+    project = Project.create(tmp_path / "p")
+    before = paths.project_toml(project.folder).read_bytes()
+
+    def fail(_data: object, f: BinaryIO) -> None:
+        f.write(b"[proj")
+        raise OSError("disk full")
+
+    monkeypatch.setattr("pam_analyzer.domain.project.tomli_w.dump", fail)
+    with pytest.raises(OSError, match="disk full"):
+        project.save()
+    assert [p.read_bytes() for p in project.folder.iterdir()] == [before]

@@ -1,3 +1,4 @@
+import os
 import tomllib
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -111,8 +112,14 @@ class Project:
             snippet_padding_after=self.snippet_padding_after,
         )
         self.folder.mkdir(parents=True, exist_ok=True)
-        with open(paths.project_toml(self.folder), "wb") as f:
-            tomli_w.dump({"project": asdict(raw)}, f)
+        path = paths.project_toml(self.folder)
+        tmp = path.with_name(path.name + ".part")
+        try:
+            with open(tmp, "wb") as f:
+                tomli_w.dump({"project": asdict(raw)}, f)
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     @classmethod
     def create(cls, folder: Path) -> Project:
