@@ -2,25 +2,25 @@
 
 AppState has one entry point for a loaded project: apply_loaded_project().
 There is no synchronous load_project() shortcut, so opening a project in a
-test drives the same ProjectLoadWorker/QThread pair MainWindow does, rather
+test goes through Project.open and its task, as MainWindow does, rather
 than a second, harness-only path.
 """
 
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QSettings, Qt, QThread
+from PySide6.QtCore import QCoreApplication, QSettings
 from PySide6.QtGui import QCloseEvent
 
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import ProjectSettings
-from pam_analyzer.infrastructure import AudioImporter, ProjectLoadResult
+from pam_analyzer.infrastructure import AudioImporter
 from pam_analyzer.ui import auto_saver
 from pam_analyzer.ui import toasts as toasts_module
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.main_window import MainWindow
 from pam_analyzer.ui.settings import AppSettings
-from pam_analyzer.workers import ImportOrchestrator, ProjectLoadWorker
+from pam_analyzer.workers import ImportOrchestrator
 from tests.conftest import DEFAULT_MODEL_KEY, FakeRunner, FakeScanner
 
 
@@ -37,14 +37,18 @@ class RecordingWindow(MainWindow):
 def make_main_window(
     services: Services, runner: FakeRunner | None = None, importer: AudioImporter | None = None
 ) -> RecordingWindow:
-    return RecordingWindow(
-        AppState(),
+    app_state = AppState()
+    window = RecordingWindow(
+        app_state,
         {DEFAULT_MODEL_KEY: runner or FakeRunner()},
         ImportOrchestrator(importer or AudioImporter(), FakeScanner()),
         AppSettings(),
         services.tasks,
         services.notifier,
+        services.project,
     )
+    services.project.bind(app_state)
+    return window
 
 
 class FlakySave:
@@ -125,41 +129,28 @@ def toasts(monkeypatch) -> list[tuple[str, str, str, dict]]:
 
 
 @pytest.fixture
-def load_project(qtbot):
-    """Load a project folder through a real ProjectLoadWorker and apply the
-    result to state, the same as MainWindow's succeeded handler.
+def load_project(qtbot, services: Services):
+    """Load a project folder into state through services.project, as MainWindow does.
 
     Returns a callable, load_project(state, folder), so a test body reads
     like the old state.load_project(folder) it replaces.
     """
 
     def _load(state: AppState, folder: Path) -> None:
-        thread = QThread()
-        worker = ProjectLoadWorker(folder)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-
-        loaded: list[ProjectLoadResult] = []
         errors: list[str] = []
-        worker.succeeded.connect(lambda result: loaded.append(result))
-        worker.failed.connect(lambda message: errors.append(message))
-        # DirectConnection: quit() runs inline on the worker thread as run()
-        # returns, so exec() (entered right after) sees the quit request
-        # immediately instead of blocking on the test's event loop.
-        worker.succeeded.connect(thread.quit, Qt.ConnectionType.DirectConnection)
-        worker.failed.connect(thread.quit, Qt.ConnectionType.DirectConnection)
 
-        thread.start()
-        qtbot.waitUntil(lambda: not thread.isRunning(), timeout=5000)
-        thread.wait()
-        worker.deleteLater()
-        thread.deleteLater()
+        def record(_title: str, text: str) -> None:
+            errors.append(text)
 
+        services.notifier.error.connect(record)
+        services.project.bind(state)
+        try:
+            assert services.project.open(folder)
+            # Returns as the load lands, unlike waitUntil, which keeps pumping events, such as the size pass's
+            qtbot.waitSignal(services.project.stateChanged, timeout=5000).wait()
+        finally:
+            services.notifier.error.disconnect(record)
         if errors:
             raise RuntimeError(errors[0])
-        (result,) = loaded
-        state.apply_loaded_project(
-            result.project, result.campaigns, result.audio_inventory, result.analysis_inventory
-        )
 
     return _load

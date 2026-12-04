@@ -1,6 +1,6 @@
-"""Tests for load_project: the read sequence ProjectLoadWorker runs on its
-background thread. Exercised directly here, without a QThread, since it is
-plain Qt-free composition (see project_loader.py)."""
+"""Tests for load_project: the read sequence Project.open runs on a task.
+Exercised directly here, without a TaskRunner, since it is plain Qt-free
+composition (see project_loader.py)."""
 
 from pathlib import Path
 

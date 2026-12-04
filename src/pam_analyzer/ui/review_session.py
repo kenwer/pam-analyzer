@@ -50,6 +50,11 @@ class ReviewSession(QObject):
         """Write the pending edits now, and tell whether all are saved. See AutoSaver.flush."""
         return self._saver.flush(wait=wait)
 
+    def flush_and_discard(self) -> None:
+        """Write the pending edits now and forget any that still fail, as the project is left."""
+        self._saver.flush(wait=True)
+        self._saver.discard()
+
     @contextmanager
     def moving_files(self) -> Generator[None]:
         """Save the edits before the block moves or deletes the store's files, then drop the store.

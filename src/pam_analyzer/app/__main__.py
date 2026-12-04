@@ -86,7 +86,9 @@ def build_main_window(settings: AppSettings) -> tuple[MainWindow, Services]:
         settings,
         services.tasks,
         services.notifier,
+        services.project,
     )
+    services.project.bind(app_state)
     return window, services
 
 

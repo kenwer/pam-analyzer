@@ -5,6 +5,8 @@ Replaces the module-level globals from the original NiceGUI app.
 """
 
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -36,8 +38,9 @@ class AppState(QObject):
     never with ProjectSettings.save(). Both write the change once edits pause.
 
     AppState saves pending changes before another project replaces the open
-    one and before a campaign folder is renamed or deleted. The window calls
-    flush before it loads a project or loses focus, and flush_before_quitting.
+    one and before a campaign folder is renamed or deleted. Project calls
+    flush_and_discard when it leaves the open project, the window calls flush
+    when it loses focus, and flush_before_quitting.
     """
 
     projectChanged = Signal(object)  # ProjectSettings | None
@@ -103,19 +106,17 @@ class AppState(QObject):
     ) -> None:
         """Apply an already-loaded project bundle.
 
-        The only entry point for a loaded project: a ProjectLoadWorker does
-        the filesystem work (load_project) on a background thread and
-        hands the results here to be applied on the UI thread. There is no
-        synchronous alternative, so opening a project always goes through a
-        real worker, in the UI and in tests alike.
+        The only entry point for a loaded project: Project runs load_project
+        on a task and hands the results here to be applied on the UI thread.
+        There is no synchronous alternative, so opening a project always goes
+        through a real task, in the UI and in tests alike.
 
         The infrastructure load_project's audio pass is structure-only (see
         project_loader), so a bundle with audio arrives with sizes_pending
-        true. apply_loaded_project is the single funnel every caller (the UI
-        via ProjectLoadWorker, tests via the same worker) goes through, so it
-        is where the follow-up size resolution is triggered, rather than
-        leaving each caller to remember to call resolve_pending_audio_sizes
-        itself.
+        true. apply_loaded_project is the single funnel every load goes
+        through, so it is where the follow-up size resolution is triggered,
+        rather than leaving each caller to remember to call
+        resolve_pending_audio_sizes itself.
         """
         self._apply_project(project)
         self._apply_campaigns(campaigns)
@@ -125,15 +126,17 @@ class AppState(QObject):
         if audio_inventory.sizes_pending:
             self.resolve_pending_audio_sizes(project.folder, audio_inventory)
 
-    def create_project(self, folder: Path) -> None:
+    def create_project(self, folder: Path) -> bool:
+        """Initialize folder as a project and open it. False, after reporting why, if that failed."""
         try:
             project = ProjectSettings.create(folder)
         except Exception as exc:
             self.errorOccurred.emit(f"Failed to create {folder.name}: {exc}")
-            return
+            return False
         self._apply_project(project)
         self.refresh_campaigns()
         self.statusMessage.emit(f"Created {project.name}")
+        return True
 
     def update_project(self, project: ProjectSettings) -> None:
         """Apply a user edit of the open project and broadcast projectChanged.
@@ -169,6 +172,19 @@ class AppState(QObject):
         """Write the pending project changes and detection edits now. See AutoSaver.flush."""
         self._saver.flush(wait=wait)
         self._review.flush(wait=wait)
+
+    def flush_and_discard(self) -> None:
+        """Write the pending project changes and detection edits, then forget whatever failed to write."""
+        self._saver.flush(wait=True)
+        self._saver.discard()
+        self._review.flush_and_discard()
+
+    @contextmanager
+    def moving_files(self) -> Generator[None]:
+        """Write the pending edits before the block moves or deletes campaign files. See ReviewSession.moving_files."""
+        self._saver.flush(wait=True)
+        with self._review.moving_files():
+            yield
 
     def flush_before_quitting(self) -> None:
         """Write the pending project changes and detection edits now, only logging a failure.
@@ -283,7 +299,7 @@ class AppState(QObject):
         self._reload_campaign_derived_state()
 
     def _rename(self, campaign: Campaign, new_name: str) -> Campaign:
-        with self._review.moving_files():
+        with self.moving_files():
             renamed = campaign.rename(new_name)
         self._follow_campaign(campaign.name, new_name)
         return renamed
@@ -299,7 +315,7 @@ class AppState(QObject):
 
     def delete_campaign(self, campaign: Campaign) -> None:
         """Delete a campaign folder and rebuild derived state."""
-        with self._review.moving_files():
+        with self.moving_files():
             campaign.delete()
         self._follow_campaign(campaign.name, None)
         self._reload_campaign_derived_state()

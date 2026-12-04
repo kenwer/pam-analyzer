@@ -14,10 +14,11 @@ from pam_analyzer.app.services import Services
 from pam_analyzer.domain import AnalysisRunResult, Campaign, FilterMode, ProjectSettings, RunStatus, paths
 from pam_analyzer.infrastructure.http_download import DownloadCancelled
 from pam_analyzer.runtime import TaskContext, TaskScope
+from pam_analyzer.session import project as project_module
 from pam_analyzer.ui import main_window
 from pam_analyzer.ui.main_window import MainWindow
 from pam_analyzer.widgets.spectrogram_widget import SpectrogramWidget
-from pam_analyzer.workers import audio_inventory_refresher, project_load_worker
+from pam_analyzer.workers import audio_inventory_refresher
 from tests.conftest import (
     DEFAULT_MODEL_KEY,
     FAKE_MODEL_INFO,
@@ -133,7 +134,7 @@ def _locate(window: MainWindow, monkeypatch, old: str, chosen: Path) -> list[Pat
         "pam_analyzer.ui.main_window.QFileDialog.getExistingDirectory", lambda *_a, **_k: str(chosen)
     )
     opened: list[Path] = []
-    monkeypatch.setattr(window, "_load_and_remember", opened.append)
+    monkeypatch.setattr(window, "_open_project", opened.append)
     window._welcome_panel.locateRecentRequested.emit(old)
     return opened
 
@@ -240,7 +241,8 @@ def test_switching_projects_leaves_a_model_download_running(qtbot, services, tmp
     """Models belong to no project, so a switch neither asks nor stops the download."""
     w = _window_downloading(qtbot, services, tmp_path, load_project)
 
-    assert w._confirm_cancel_running()
+    assert w._confirm_leaving()
+    assert services.project.leave()
 
     assert confirm_stop == []
     assert w._model_downloads.labels()
@@ -321,7 +323,7 @@ def test_declining_the_quit_prompt_keeps_the_analysis_running(
 
 
 @pytest.fixture
-def stuck_load(window: MainWindow, tmp_path: Path, monkeypatch):
+def stuck_load(window: MainWindow, services: Services, tmp_path: Path, monkeypatch):
     """Start a project load that blocks, like a scan of a slow drive, until released."""
     release = threading.Event()
 
@@ -329,29 +331,37 @@ def stuck_load(window: MainWindow, tmp_path: Path, monkeypatch):
         release.wait()
         raise OSError("drive released")
 
-    monkeypatch.setattr(project_load_worker, "load_project", _stuck_load)
-    window._start_project_load(tmp_path)
-    thread = window._project_load_thread
-    assert thread is not None
+    monkeypatch.setattr(project_module, "load_project", _stuck_load)
+    paths.project_toml(tmp_path).touch()
+    window._open_project(tmp_path)
+    assert services.project.loading
     yield release
     release.set()
-    if shiboken6.isValid(thread):  # the window deletes it once the load ends
-        thread.wait()
-        # Deliver the queued failure while the toasts fixture still records. pytest-qt
-        # processes events again once it is undone, which would show a real toast.
-        # Not qtbot.wait: its event loop runs the window's pending deleteLater first.
-        QCoreApplication.processEvents()
 
 
 def test_closing_does_not_wait_for_a_project_load(
-    window: RecordingWindow, stuck_load: threading.Event, confirm_stop
+    window: RecordingWindow, services: Services, stuck_load: threading.Event, confirm_stop
 ) -> None:
     window.show()
 
     assert window.close()
 
-    assert window.running_threads()  # main() exits past it
+    assert services.tasks.running_count() == 1  # main() exits past it
     assert confirm_stop == []
+
+
+def test_the_welcome_page_shows_the_load_until_it_fails(
+    window: RecordingWindow, services: Services, stuck_load: threading.Event, qtbot, toasts
+) -> None:
+    assert window.ui.content_stack.currentWidget() is window.ui.welcome_page
+    assert "Opening" in window._welcome_panel.ui.tagline_label.text()
+
+    stuck_load.set()
+
+    qtbot.waitUntil(lambda: not services.project.loading)
+    assert "Opening" not in window._welcome_panel.ui.tagline_label.text()
+    assert toasts[-1][0] == "error"
+    assert "drive released" in toasts[-1][2]
 
 
 def test_closing_does_not_wait_for_an_audio_size_pass(
@@ -443,7 +453,7 @@ def test_reopening_the_open_project_keeps_its_pending_changes(
     qtbot, edited_window: RecordingWindow, saved_project: ProjectSettings
 ) -> None:
     edited_window._open_folder(saved_project.folder, confirm_create=False)
-    qtbot.waitUntil(lambda: edited_window._project_load_thread is None)
+    qtbot.waitUntil(lambda: not edited_window._project.loading)
     assert edited_window._app_state.project is not None
     assert edited_window._app_state.project.min_conf == 0.42
 
@@ -546,7 +556,8 @@ def test_switching_projects_drains_the_project_tasks_and_asks_only_about_project
     drained: list[TaskScope] = []
     tasks.draining.connect(drained.append)
 
-    assert window._confirm_cancel_running()
+    assert window._confirm_leaving()
+    assert services.project.leave()
 
     assert confirm_stop == [["SD-card watcher"]]
     assert drained == [TaskScope.PROJECT]

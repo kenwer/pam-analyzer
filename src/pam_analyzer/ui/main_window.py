@@ -1,7 +1,8 @@
 import logging
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Slot
@@ -31,14 +32,14 @@ from ..domain.audio_import import ImportSource
 from ..infrastructure import (
     AudioRootNotFound,
     LegacyProject,
-    ProjectLoadResult,
     find_legacy_pamproj,
     load_legacy,
     migrate,
     models_folder,
 )
 from ..runtime import Notifier, TaskRunner, TaskScope
-from ..workers import ImportOrchestrator, ProjectLoadWorker, ReadOnlyThread
+from ..session import Project
+from ..workers import ImportOrchestrator, ReadOnlyThread
 from .app_state import AppState
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
@@ -49,13 +50,12 @@ from .panels.examine_panel import ExaminePanel
 from .panels.project_panel import ProjectPanel
 from .panels.welcome_panel import WelcomePanel
 from .settings import AppSettings
-from .toasts import show_error_toast, show_info_toast, show_warning_toast
+from .toasts import show_error_toast, show_warning_toast
 from .ui_main_window import Ui_MainWindow
 
 _log = logging.getLogger(__name__)
 
 _CLOSE_TIMEOUT_S = 10.0  # then main() exits without Qt teardown
-_LEAVE_TIMEOUT_S = 5.0  # a hung network mount delays a project switch by at most this
 
 LOG_LEVEL_NAMES = ("Debug", "Info", "Warning", "Error", "Critical")
 
@@ -69,6 +69,7 @@ class MainWindow(QMainWindow):
         settings: AppSettings,
         tasks: TaskRunner,
         notifier: Notifier,
+        project: Project,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -84,12 +85,10 @@ class MainWindow(QMainWindow):
         self._settings = settings
         self._tasks = tasks
         self._notifier = notifier
+        self._project = project
         self._analysis_running = False
         self._import_running = False
 
-        self._project_load_thread: ReadOnlyThread | None = None
-        self._project_load_worker: ProjectLoadWorker | None = None
-        self._pending_project_folder: Path | None = None
         self._shortcuts_dialog: ShortcutsDialog | None = None
         self._close_deadline: float | None = None
 
@@ -210,6 +209,9 @@ class MainWindow(QMainWindow):
         self._notifier.message.connect(self._show_message)
         self._notifier.error.connect(self._show_error)
         self._tasks.activitiesChanged.connect(self._update_tab_lock)
+        self._tasks.draining.connect(self._on_draining)
+        self._project.stateChanged.connect(self._on_project_state_changed)
+        self._project.opened.connect(self._on_project_opened)
         self._app_state.projectChanged.connect(self._on_project_changed)
         self._app_state.analysisStarted.connect(self._on_analysis_started)
         self._app_state.analysisFinished.connect(self._on_analysis_finished)
@@ -278,7 +280,7 @@ class MainWindow(QMainWindow):
     # File menu handlers
 
     def _on_new(self) -> None:
-        if self._project_open_in_progress():
+        if not self._project.can_leave():
             return
         dialog = QFileDialog(self, "Choose or create the project folder", self._settings.last_directory)
         dialog.setFileMode(QFileDialog.FileMode.Directory)
@@ -288,7 +290,7 @@ class MainWindow(QMainWindow):
             self._open_folder(Path(dialog.selectedFiles()[0]), confirm_create=False)
 
     def _on_open_project_folder(self) -> None:
-        if self._project_open_in_progress():
+        if not self._project.can_leave():
             return
         folder_str = QFileDialog.getExistingDirectory(
             self,
@@ -299,7 +301,7 @@ class MainWindow(QMainWindow):
             self._open_folder(Path(folder_str), confirm_create=True)
 
     def _on_folder_dropped(self, folder_str: str) -> None:
-        if self._project_open_in_progress():
+        if not self._project.can_leave():
             return
         self._open_folder(Path(folder_str), confirm_create=True)
 
@@ -312,7 +314,7 @@ class MainWindow(QMainWindow):
         turns out to be stale), so a .pamproj not yet moved into its audio
         root can still be migrated directly.
         """
-        if self._project_open_in_progress():
+        if not self._project.can_leave():
             return
         file_str, _ = QFileDialog.getOpenFileName(
             self,
@@ -331,7 +333,7 @@ class MainWindow(QMainWindow):
         needs confirmation.
         """
         if paths.project_toml(folder).exists():
-            self._load_and_remember(folder)
+            self._open_project(folder)
             return
         legacy = find_legacy_pamproj(folder)
         if legacy is not None:
@@ -348,94 +350,56 @@ class MainWindow(QMainWindow):
             )
             if choice != QMessageBox.StandardButton.Yes:
                 return
-        if not self._confirm_cancel_running():
+        if not self._confirm_leaving():
             return
-        self._app_state.create_project(folder)
-        if self._app_state.project is not None:
+        with self._wait_cursor():
+            self._project.create(folder)
+
+    def _open_project(self, folder: Path) -> None:
+        if not self._confirm_leaving():
+            return
+        with self._wait_cursor():
+            started = self._project.open(folder)
+        if started:
+            # The welcome tagline stands in as the loading indicator, even over an open project
+            self.ui.content_stack.setCurrentWidget(self.ui.welcome_page)
+            self._welcome_panel.set_loading(folder.name)
+
+    def _confirm_leaving(self) -> bool:
+        """Ask before the open project's activities stop. False while a load runs or if the user keeps them."""
+        if not self._project.can_leave():
+            return False
+        busy = [*self._tasks.activity_labels(TaskScope.PROJECT), *self._busy_labels()]
+        return not busy or self._confirm_stop(busy, "Switch projects", "Switching projects")
+
+    @contextmanager
+    def _wait_cursor(self) -> Generator[None]:
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            yield
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    @Slot()
+    def _on_project_state_changed(self) -> None:
+        if self._project.loading:
+            return
+        self._welcome_panel.clear_loading()
+        # A failed load leaves the open project open
+        if self._project.is_open and self.ui.content_stack.currentWidget() is self.ui.welcome_page:
+            self._show_tabs()
+
+    @Slot()
+    def _on_project_opened(self) -> None:
+        if (folder := self._project.folder) is not None:
             self._remember(folder)
 
-    def _load_and_remember(self, folder: Path) -> None:
-        if self._project_open_in_progress():
-            return
-        if not self._confirm_cancel_running():
-            return
-        self._start_project_load(folder)
-
-    def _project_open_in_progress(self) -> bool:
-        """True while a background project load is running.
-
-        Guards every project-lifecycle entry (open, create, close). The load
-        runs off the UI thread, so the menu actions and their keyboard
-        shortcuts stay live while it's in flight. Without this a second
-        operation could create or close a project underneath the pending
-        apply_loaded_project and race it.
-        """
-        if self._project_load_thread is None:
-            return False
-        show_info_toast(self, "Opening project", "Already opening a project, please wait.")
-        return True
-
-    def _start_project_load(self, folder: Path) -> None:
-        """Load a project folder on a background thread.
-
-        Reading project.toml, discovering campaigns, and walking the audio
-        tree can all be slow on a network-mounted (e.g. CIFS) folder; doing
-        that on the UI thread would freeze the window for as long as it
-        takes. The welcome screen's tagline stands in as a loading indicator
-        until the load finishes, so it's shown even if another project is
-        currently open (i.e. this isn't the page the user was just looking
-        at); _on_project_load_succeeded/_failed return to the right page.
-        """
-        # The worker reads the files, so pending changes must be on disk first.
-        # Else reopening the open project would load it without them.
-        self._app_state.flush(wait=True)
-        self._pending_project_folder = folder
-        self._project_load_thread = ReadOnlyThread(self)
-        self._project_load_worker = ProjectLoadWorker(folder)
-        self._project_load_worker.moveToThread(self._project_load_thread)
-        self._project_load_thread.started.connect(self._project_load_worker.run)
-        self._project_load_worker.succeeded.connect(self._on_project_load_succeeded)
-        self._project_load_worker.failed.connect(self._on_project_load_failed)
-        # DirectConnection: quit() runs inline on the worker thread as soon as
-        # run() returns, so by the time succeeded/failed is delivered (queued)
-        # to the main thread, the thread's event loop has already been told to
-        # stop and _teardown_project_load's wait() returns immediately.
-        for sig in (self._project_load_worker.succeeded, self._project_load_worker.failed):
-            sig.connect(self._project_load_thread.quit, Qt.ConnectionType.DirectConnection)
-
-        self.ui.content_stack.setCurrentWidget(self.ui.welcome_page)
-        self._welcome_panel.set_loading(folder.name)
-        self._project_load_thread.start()
-
-    def _on_project_load_succeeded(self, result: ProjectLoadResult) -> None:
-        self._welcome_panel.clear_loading()
-        self._teardown_project_load()
-        self._app_state.apply_loaded_project(
-            result.project, result.campaigns, result.audio_inventory, result.analysis_inventory
-        )
-        if self._pending_project_folder is not None:
-            self._remember(self._pending_project_folder)
-        self._pending_project_folder = None
-
-    def _on_project_load_failed(self, message: str) -> None:
-        self._welcome_panel.clear_loading()
-        self._teardown_project_load()
-        self._pending_project_folder = None
-        if self._app_state.project is not None:
-            self._show_tabs()  # a project was already open; the failed load left it untouched
-        self._app_state.errorOccurred.emit(message)
-
-    def _teardown_project_load(self) -> None:
-        """Tear down after the worker has already finished (succeeded/failed
-        fired). quit() was already called via DirectConnection from the
-        worker thread, so wait() here returns immediately."""
-        if self._project_load_thread is not None:
-            self._project_load_thread.wait()
-            self._project_load_thread.deleteLater()
-            self._project_load_thread = None
-        if self._project_load_worker is not None:
-            self._project_load_worker.deleteLater()
-            self._project_load_worker = None
+    @Slot(object)
+    def _on_draining(self, scope: TaskScope) -> None:
+        # The panels still run their own threads. closeEvent stops them without the blocking wait.
+        if scope is TaskScope.PROJECT and self._close_deadline is None:
+            self._birdnet_panel.request_shutdown()
+            self._campaigns_panel.request_shutdown()
 
     def _migrate_legacy(self, pamproj_path: Path) -> None:
         """Offer and run the one-time conversion of a legacy .pamproj project."""
@@ -462,8 +426,11 @@ class MainWindow(QMainWindow):
         )
         if choice != QMessageBox.StandardButton.Yes:
             return
-        if not self._confirm_cancel_running():
+        if not self._confirm_leaving():
             return
+        with self._wait_cursor():
+            if not self._project.leave():
+                return
         try:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
@@ -487,7 +454,7 @@ class MainWindow(QMainWindow):
                 self, "Migration finished with warnings", "\n".join(report.warnings)
             )
         self._settings.remove_recent_project(str(pamproj_path))
-        self._load_and_remember(report.project_folder)
+        self._open_project(report.project_folder)
 
     def _relocate_legacy_audio_root(self, pamproj_path: Path, recorded_path: str) -> LegacyProject | None:
         """Ask the user where the audio now lives when the recorded path isn't there.
@@ -515,11 +482,10 @@ class MainWindow(QMainWindow):
             return None
 
     def _on_close_project(self) -> None:
-        if self._project_open_in_progress():
+        if not self._confirm_leaving():
             return
-        if not self._confirm_cancel_running():
-            return
-        self._app_state.close_project()
+        with self._wait_cursor():
+            self._project.close()
 
     def _on_clear_recent(self) -> None:
         self._settings.clear_recent_projects()
@@ -571,11 +537,11 @@ class MainWindow(QMainWindow):
             self._open_recent(path_str)
 
     def _open_recent(self, path_str: str) -> None:
-        if self._project_open_in_progress():
+        if not self._project.can_leave():
             return
         path = Path(path_str)
         if path.is_dir() and paths.project_toml(path).exists():
-            self._load_and_remember(path)
+            self._open_project(path)
             return
         if path.is_file() and path.suffix == ".pamproj":
             # A pre-upgrade recent entry pointing at a legacy project file.
@@ -599,7 +565,7 @@ class MainWindow(QMainWindow):
 
     def _locate_recent(self, path_str: str) -> None:
         """Point a recent entry at the folder its project moved to, then open it."""
-        if self._project_open_in_progress():
+        if not self._project.can_leave():
             return
         start = next((p for p in Path(path_str).parents if p.is_dir()), Path(self._settings.last_directory))
         folder_str = QFileDialog.getExistingDirectory(self, "Locate project folder", str(start))
@@ -611,7 +577,7 @@ class MainWindow(QMainWindow):
             return
         self._settings.replace_recent_project(path_str, str(folder))
         self._rebuild_recent_menu()
-        self._load_and_remember(folder)
+        self._open_project(folder)
 
     # state reactions
 
@@ -701,14 +667,6 @@ class MainWindow(QMainWindow):
     def _busy_labels(self) -> list[str]:
         return [label for panel in (self._birdnet_panel, self._campaigns_panel) if (label := panel.busy_label())]
 
-    def _confirm_cancel_running(self) -> bool:
-        panels_busy = self._busy_labels()
-        busy = [*self._tasks.activity_labels(TaskScope.PROJECT), *panels_busy]
-        if busy and not self._confirm_stop(busy, "Switch projects", "Switching projects"):
-            return False
-        self._cancel_all_workers(stop_panels=bool(panels_busy))
-        return True
-
     def _confirm_stop(self, busy: list[str], action: str, doing: str) -> bool:
         """Ask whether to stop the busy tasks, e.g. action "Quit" with doing "Quitting"."""
         if len(busy) == 1:
@@ -725,19 +683,3 @@ class MainWindow(QMainWindow):
         box.setDefaultButton(keep_btn)
         box.exec()
         return box.clickedButton() is action_btn
-
-    def _cancel_all_workers(self, *, stop_panels: bool) -> None:
-        """Stop the open project's work. Model installs belong to no project and keep running."""
-        self.ui.status_bar.showMessage("Cancelling background tasks…", 0)
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            self._tasks.drain(TaskScope.PROJECT)
-            if stop_panels:
-                self._birdnet_panel.request_shutdown()
-                self._campaigns_panel.request_shutdown()
-            self._tasks.wait_for_writers(TaskScope.PROJECT, _LEAVE_TIMEOUT_S)
-            self._tasks.resume(TaskScope.PROJECT)
-        finally:
-            QApplication.restoreOverrideCursor()
-            self.ui.status_bar.clearMessage()
-
