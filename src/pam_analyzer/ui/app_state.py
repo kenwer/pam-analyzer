@@ -42,7 +42,6 @@ class AppState(QObject):
 
     projectChanged = Signal(object)  # Project | None
     campaignsChanged = Signal(list)  # list[Campaign]
-    currentCampaignChanged = Signal(object)  # Campaign | None
     statusMessage = Signal(str)
     errorOccurred = Signal(str)
     analysisStarted = Signal(str)  # model key of the runner that started
@@ -63,7 +62,6 @@ class AppState(QObject):
         super().__init__(parent)
         self._project: Project | None = None
         self._campaigns: list[Campaign] = []
-        self._current_campaign: Campaign | None = None
         self._analysis_inventory: AnalysisInventory | None = None
         self._import_results: list[CardImportResult] = []
         self._audio_inventory: AudioInventory = AudioInventory()
@@ -324,12 +322,6 @@ class AppState(QObject):
         self._audio_inventory = inventory
         self.audioInventoryChanged.emit(inventory)
 
-    def set_current_campaign(self, campaign: Campaign | None) -> None:
-        if campaign is self._current_campaign:
-            return
-        self._current_campaign = campaign
-        self.currentCampaignChanged.emit(campaign)
-
     def refresh_campaigns(self) -> None:
         campaigns = (
             Campaign.discover(self._project.folder)
@@ -363,7 +355,6 @@ class AppState(QObject):
     def _apply_campaigns(self, campaigns: list[Campaign]) -> None:
         self._campaigns = campaigns
         self.campaignsChanged.emit(list(campaigns))
-        self.set_current_campaign(None)
 
     def _edit_project(self, project: Project) -> bool:
         """Take project as the open project and schedule its write. False if nothing changed."""
