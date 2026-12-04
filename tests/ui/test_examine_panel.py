@@ -1737,3 +1737,14 @@ def test_right_click_position_opens_the_menu_for_the_cell_under_it(qtbot, panel:
     assert "Export Selected as Audio Snippets…" in seen
     assert _clipboard() == "MSD-1"
     QCoreApplication.processEvents()
+
+
+def test_the_player_restores_and_saves_the_playback_settings(qtbot) -> None:
+    AppSettings().playback_volume = (0.4, False)
+    panel = ExaminePanel(AppState(), AppSettings())
+    qtbot.addWidget(panel)
+    menu = panel.ui.detections_table._player.output_menu
+    assert menu._volume_slider.value() == 40
+
+    menu._volume_slider.setValue(70)
+    assert AppSettings().playback_volume == (0.7, False)

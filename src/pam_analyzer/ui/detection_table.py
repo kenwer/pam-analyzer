@@ -49,6 +49,7 @@ _VERIFIED_CHOICES = tuple(state.value for state in VerifiedState)
 
 if TYPE_CHECKING:
     from ..domain import Detection, DetectionStore
+    from ..widgets.audio_output_menu import PlaybackSettings
     from .models.detections_table_model import DetectionsTableModel
 
 
@@ -545,6 +546,10 @@ class DetectionTable(QWidget):
     def _filter_by_cell(self, index: QModelIndex) -> None:
         text = _cell_text(index)
         self._table.setColumnFilter(index.column(), text, FilterOp.EQUALS if text else FilterOp.BLANK)
+
+    def bindPlaybackSettings(self, settings: PlaybackSettings) -> None:
+        """Restore the player's volume and output from *settings* and save later changes there."""
+        self._player.output_menu.bind_settings(settings)
 
     def setPlaybackPadding(
         self, before: float, after: float

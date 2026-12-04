@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .audio_output_menu import AudioOutputMenu, SpeakerButton
 from .spectrogram_widget import SpectrogramWidget
 
 # Only statuses where seeking is guaranteed to be safe.
@@ -50,7 +51,7 @@ class AudioPlayerPanel(QWidget):
 
         self._stop_timer = QTimer(self)
         self._stop_timer.setSingleShot(True)
-        self._stop_timer.timeout.connect(self._on_stop_timer)
+        self._stop_timer.timeout.connect(self._pause_clip)
 
         # Pending-load queue: set by prepare()/play_detection() before entering the
         # load chain.  setSource(QUrl()) triggers NoMedia -> _on_media_status_changed
@@ -302,9 +303,16 @@ class AudioPlayerPanel(QWidget):
         if self._bounded and self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self._arm_stop_timer(from_ms=start_ms)
 
-    def _on_stop_timer(self) -> None:
+    def _pause_clip(self) -> None:
+        self._stop_timer.stop()
+        self._pending_auto_play = False
         self._player.pause()
         self.playbackStopped.emit()
+
+    def _on_output_disconnected(self) -> None:
+        # Like unplugging headphones on a phone: switching to the speakers mid-clip would surprise.
+        if self._pending_auto_play or self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self._pause_clip()
 
     def _on_position_changed(self, pos_ms: int) -> None:
         duration = self._player.duration()
@@ -359,6 +367,13 @@ class AudioPlayerPanel(QWidget):
         self._jump_btn.setToolTip("Jump to detection start")
         self._jump_btn.clicked.connect(self.jump_to_detection)
 
+        self._output_btn = SpeakerButton()
+        self._output_btn.setFixedWidth(28)
+        self._output_btn.setToolTip("Volume and audio output")
+        self.output_menu = AudioOutputMenu(self._audio_out, self)
+        self.output_menu.attach_button(self._output_btn)
+        self.output_menu.outputDisconnected.connect(self._on_output_disconnected)
+
         self._time_label = QLabel("0:00 / 0:00")
         self._time_label.setStyleSheet("font-size: 10px;")
 
@@ -382,6 +397,7 @@ class AudioPlayerPanel(QWidget):
         controls.addLayout(btns_row)
         btns_row.addWidget(self._play_btn)
         btns_row.addWidget(self._jump_btn)
+        btns_row.addWidget(self._output_btn)
         controls.addWidget(self._time_label)
         controls.addStretch()
 

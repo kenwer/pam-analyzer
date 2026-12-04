@@ -105,3 +105,33 @@ def test_prepare_on_new_file_seeks_to_detection_start(qtbot, monkeypatch):
 
     assert player.playbackState() == _State.StoppedState
     assert player.position_ms == 60_000
+
+
+def test_losing_the_playing_output_pauses(qtbot, monkeypatch):
+    panel, player = _panel_with_player(qtbot, monkeypatch)
+    panel.play_detection("a.flac", 10.0, 13.0)
+    player.finish_loading()
+
+    with qtbot.waitSignal(panel.playbackStopped):
+        panel.output_menu.outputDisconnected.emit()
+
+    assert player.playbackState() == _State.PausedState
+
+
+def test_losing_the_output_while_a_clip_loads_cancels_its_auto_play(qtbot, monkeypatch):
+    panel, player = _panel_with_player(qtbot, monkeypatch)
+    panel.play_detection("a.flac", 10.0, 13.0)
+
+    panel.output_menu.outputDisconnected.emit()
+    player.finish_loading()
+
+    assert player.playbackState() != _State.PlayingState
+
+
+def test_losing_the_output_while_paused_reports_nothing(qtbot, monkeypatch):
+    panel, player = _panel_with_player(qtbot, monkeypatch)
+    panel.prepare("a.flac", 10.0, 13.0)
+    player.finish_loading()
+
+    with qtbot.assertNotEmitted(panel.playbackStopped):
+        panel.output_menu.outputDisconnected.emit()

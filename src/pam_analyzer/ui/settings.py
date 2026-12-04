@@ -35,6 +35,10 @@ class AppSettings:
     KEY_CAMPAIGN_SORT_ORDER = "sort_order"
     KEY_LOG_LEVEL = "log_level"
     KEY_CHECK_UPDATES_AT_STARTUP = "check_updates_at_startup"
+    KEY_AUDIO_OUTPUT_ID = "audio_output_id"
+    KEY_AUDIO_OUTPUT_NAME = "audio_output_name"
+    KEY_PLAYBACK_VOLUME = "playback_volume"
+    KEY_PLAYBACK_MUTED = "playback_muted"
     MAX_RECENT_PROJECTS = 8
     DEFAULT_CAMPAIGN_SORT_ORDER = "name_asc"
     DEFAULT_LOG_LEVEL = "WARNING"
@@ -145,6 +149,42 @@ class AppSettings:
     def check_updates_at_startup(self, value: bool) -> None:
         self._settings.beginGroup(self.GROUP_UI)
         self._settings.setValue(self.KEY_CHECK_UPDATES_AT_STARTUP, value)
+        self._settings.endGroup()
+
+    # playback
+
+    @property
+    def audio_output(self) -> tuple[bytes, str]:
+        """Id and name of the output the user picked for playback, an empty id for the system default."""
+        self._settings.beginGroup(self.GROUP_UI)
+        device_id = cast(QByteArray, self._settings.value(self.KEY_AUDIO_OUTPUT_ID, QByteArray(), type=QByteArray))
+        name = cast(str, self._settings.value(self.KEY_AUDIO_OUTPUT_NAME, "", type=str))
+        self._settings.endGroup()
+        return bytes(device_id.data()), name
+
+    @audio_output.setter
+    def audio_output(self, value: tuple[bytes, str]) -> None:
+        device_id, name = value
+        self._settings.beginGroup(self.GROUP_UI)
+        self._settings.setValue(self.KEY_AUDIO_OUTPUT_ID, QByteArray(device_id))
+        self._settings.setValue(self.KEY_AUDIO_OUTPUT_NAME, name)
+        self._settings.endGroup()
+
+    @property
+    def playback_volume(self) -> tuple[float, bool]:
+        """Volume from 0 to 1 as the player's slider shows it, and whether playback is muted."""
+        self._settings.beginGroup(self.GROUP_UI)
+        level = cast(float, self._settings.value(self.KEY_PLAYBACK_VOLUME, 1.0, type=float))
+        muted = cast(bool, self._settings.value(self.KEY_PLAYBACK_MUTED, False, type=bool))
+        self._settings.endGroup()
+        return level, muted
+
+    @playback_volume.setter
+    def playback_volume(self, value: tuple[float, bool]) -> None:
+        level, muted = value
+        self._settings.beginGroup(self.GROUP_UI)
+        self._settings.setValue(self.KEY_PLAYBACK_VOLUME, level)
+        self._settings.setValue(self.KEY_PLAYBACK_MUTED, muted)
         self._settings.endGroup()
 
     # examine panel state

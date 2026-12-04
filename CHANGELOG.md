@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- The audio player adds audio output control menu with:
+  - a Slider do adjust the volume and/or mute
+  - a list of audio output device to choose from
 ### Changed
 - The sorting, filters, best detections and hidden columns of the Examine panel are saved per project.
 - Analyses run faster with all three models.

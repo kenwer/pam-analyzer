@@ -116,6 +116,7 @@ class ExaminePanel(QWidget):
         self.pad_after_spin.valueChanged.connect(self._on_padding_changed)
         self._table.viewStateChanged.connect(lambda: self._save_view(table=self._table.viewState()))
         self.ui.detections_table.statusChanged.connect(self._on_detection_count_changed)
+        self.ui.detections_table.bindPlaybackSettings(self._settings)
         self._model.dataChanged.connect(self._review.mark_edited)
         self._review.storeChanged.connect(self._reload_detections)
 
