@@ -14,7 +14,7 @@ responds to the palette at all does not depend on the style.
 
 import pytest
 from PySide6.QtGui import QColor, QPalette, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QLineEdit, QPushButton, QWidget
+from PySide6.QtWidgets import QLineEdit, QToolButton, QWidget
 
 from pam_analyzer.widgets.audio_player import AudioPlayerPanel
 from pam_analyzer.widgets.header_filter_row import HeaderFilterRow
@@ -96,9 +96,8 @@ def _build_player():
     panel = AudioPlayerPanel()
     panel.resize(240, 70)
     targets: dict[str, QWidget] = {"panel": panel}
-    for button in panel.findChildren(QPushButton):
-        button.resize(32, 24)
-        targets[f"button {button.text()!r}"] = button
+    for button in panel.findChildren(QToolButton):
+        targets[f"button {button.toolTip()!r}"] = button
     return panel, targets
 
 

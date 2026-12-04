@@ -2,19 +2,12 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
-    QPainter,
-    QPaintEvent,
-    QPalette,
-    QPen,
-    QPolygonF,
-    QWheelEvent,
-)
+from PySide6.QtCore import QPoint, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QAction, QActionGroup, QWheelEvent
 from PySide6.QtMultimedia import QAudioDevice, QAudioOutput, QMediaDevices, QtAudio
-from PySide6.QtWidgets import QHBoxLayout, QMenu, QPushButton, QSlider, QWidget, QWidgetAction
+from PySide6.QtWidgets import QHBoxLayout, QMenu, QSlider, QWidget, QWidgetAction
+
+from .glyphs import SPEAKER_LEVELS, GlyphButton
 
 _VOLUME_STEPS = 100
 _WHEEL_STEP = 0.05  # volume change per wheel notch
@@ -33,11 +26,8 @@ class PlaybackSettings(Protocol):
     def playback_volume(self, value: tuple[float, bool]) -> None: ...
 
 
-class SpeakerButton(QPushButton):
-    """Button showing a speaker drawn in the palette's text colour, with waves for the volume.
-
-    The speaker emoji is a colour bitmap on macOS and Windows that ignores the
-    palette, and the monochrome speaker characters are missing from common fonts.
+class SpeakerButton(GlyphButton):
+    """Glyph button showing a speaker with waves for the volume.
 
     Signals:
         wheelSteps(steps) - wheel notches over the button, positive for louder
@@ -45,15 +35,11 @@ class SpeakerButton(QPushButton):
 
     wheelSteps = Signal(float)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._waves = 2
+    def __init__(self, tooltip: str, parent: QWidget | None = None) -> None:
+        super().__init__(SPEAKER_LEVELS[-1], tooltip, parent)
 
     def set_level(self, level: float, muted: bool) -> None:
-        waves = 0 if muted or level <= 0 else 1 if level <= 0.5 else 2
-        if waves != self._waves:
-            self._waves = waves
-            self.update()
+        self.glyph = SPEAKER_LEVELS[0 if muted or level <= 0 else 1 if level <= 0.5 else 2]
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         steps = event.angleDelta().y() / 120
@@ -62,44 +48,6 @@ class SpeakerButton(QPushButton):
         if steps:
             self.wheelSteps.emit(steps)
         event.accept()
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        super().paintEvent(event)
-        group = QPalette.ColorGroup.Active if self.isEnabled() else QPalette.ColorGroup.Disabled
-        color = self.palette().color(group, QPalette.ColorRole.ButtonText)
-        side = min(self.width(), self.height()) * 0.5
-        left = (self.width() - side) / 2
-        top = (self.height() - side) / 2
-        mid = top + side / 2
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawPolygon(
-            QPolygonF(
-                [
-                    QPointF(left, mid - side * 0.15),
-                    QPointF(left + side * 0.2, mid - side * 0.15),
-                    QPointF(left + side * 0.5, mid - side * 0.4),
-                    QPointF(left + side * 0.5, mid + side * 0.4),
-                    QPointF(left + side * 0.2, mid + side * 0.15),
-                    QPointF(left, mid + side * 0.15),
-                ]
-            )
-        )
-        pen = QPen(color, max(1.0, side * 0.09))
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        for radius in (side * 0.22, side * 0.42)[: self._waves]:
-            arc = QRectF(left + side * 0.5 - radius, mid - radius, 2 * radius, 2 * radius)
-            painter.drawArc(arc, -45 * 16, 90 * 16)
-        if not self._waves:
-            cx, half = left + side * 0.8, side * 0.15
-            painter.drawLine(QPointF(cx - half, mid - half), QPointF(cx + half, mid + half))
-            painter.drawLine(QPointF(cx - half, mid + half), QPointF(cx + half, mid - half))
-        painter.end()
 
 
 class AudioOutputMenu(QMenu):
@@ -139,11 +87,11 @@ class AudioOutputMenu(QMenu):
         layout.setContentsMargins(8, 4, 12, 4)
         layout.setSpacing(6)
 
-        self._mute_btn = SpeakerButton(row)
+        self._mute_btn = SpeakerButton("Mute", row)
         self._mute_btn.setCheckable(True)
-        self._mute_btn.setFlat(True)
-        self._mute_btn.setFixedSize(28, 24)
-        self._mute_btn.setToolTip("Mute")
+        # Only a style sheet drops the bezel on macOS. The muted glyph stands in for the checked look.
+        self._mute_btn.setStyleSheet("border: none")
+        self._mute_btn.setFixedHeight(24)
         self._mute_btn.clicked.connect(self._on_mute_clicked)
         self._mute_btn.wheelSteps.connect(self._on_wheel)
         self.levelChanged.connect(self._mute_btn.set_level)

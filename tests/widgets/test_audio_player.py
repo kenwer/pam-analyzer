@@ -6,7 +6,7 @@ A real player cannot hold a load open for the length of a mouse click, and
 that window is where the panel went wrong.
 """
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtMultimedia import QMediaPlayer
 
 from pam_analyzer.widgets.audio_player import AudioPlayerPanel
@@ -31,6 +31,9 @@ class _FfmpegLikePlayer:
 
     def position(self) -> int:
         return self.position_ms
+
+    def duration(self) -> int:
+        return 120_000
 
     def setSource(self, url: QUrl) -> None:
         # setSource() stops the old media first, and that stop reports LoadedMedia.
@@ -135,3 +138,48 @@ def test_losing_the_output_while_paused_reports_nothing(qtbot, monkeypatch):
 
     with qtbot.assertNotEmitted(panel.playbackStopped):
         panel.output_menu.outputDisconnected.emit()
+
+
+def _auditioning(qtbot, monkeypatch) -> tuple[AudioPlayerPanel, _FfmpegLikePlayer]:
+    panel, player = _panel_with_player(qtbot, monkeypatch)
+    panel.play_detection("a.flac", 10.0, 13.0)
+    player.finish_loading()
+    assert panel._stop_timer.isActive()
+    return panel, player
+
+
+def test_the_buttons_jump_to_file_and_detection_start(qtbot, monkeypatch):
+    panel, player = _auditioning(qtbot, monkeypatch)
+
+    qtbot.mouseClick(panel._file_start_btn, Qt.MouseButton.LeftButton)
+    assert player.position_ms == 0
+    qtbot.mouseClick(panel._detection_start_btn, Qt.MouseButton.LeftButton)
+    assert player.position_ms == 10_000
+    assert player.playbackState() == _State.PlayingState
+
+
+def test_jumping_to_the_detection_start_plays_on_past_its_end(qtbot, monkeypatch):
+    panel, _player = _auditioning(qtbot, monkeypatch)
+
+    panel.jump_to_detection()
+
+    assert not panel._stop_timer.isActive()
+
+
+def test_a_spectrogram_seek_after_the_file_start_jump_plays_on(qtbot, monkeypatch):
+    panel, player = _auditioning(qtbot, monkeypatch)
+
+    panel.seek_to_file_start()
+    panel._spectrogram.seekTo.emit(0.05)
+
+    assert player.position_ms == 6_000
+    assert not panel._stop_timer.isActive()
+
+
+def test_changing_the_padding_after_a_seek_plays_on(qtbot, monkeypatch):
+    panel, _player = _auditioning(qtbot, monkeypatch)
+
+    panel._spectrogram.seekTo.emit(0.05)
+    panel.setPadding(1.0, 1.0)
+
+    assert not panel._stop_timer.isActive()

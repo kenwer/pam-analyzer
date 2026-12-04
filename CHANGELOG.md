@@ -2,10 +2,13 @@
 
 ## [Unreleased]
 ### Added
-- The audio player adds audio output control menu with:
-  - a Slider do adjust the volume and/or mute
-  - a list of audio output device to choose from
+- Improved audio played with: 
+  - buttons to jump to the start of the detection or the beginning of the audio recording
+  - added audio output control menu with:
+    - a Slider do adjust the volume and/or mute
+    - a list of audio output device to choose from
 ### Changed
+- A seek in the audio player keeps playing past the end of the detection.
 - The sorting, filters, best detections and hidden columns of the Examine panel are saved per project.
 - Analyses run faster with all three models.
 - The update dialog lists the changes of every release since the installed version.

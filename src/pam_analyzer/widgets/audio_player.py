@@ -3,14 +3,15 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
+    QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from .audio_output_menu import AudioOutputMenu, SpeakerButton
+from .glyphs import DETECTION_START, FILE_START, PAUSE, PLAY, GlyphButton
 from .spectrogram_widget import SpectrogramWidget
 
 # Only statuses where seeking is guaranteed to be safe.
@@ -27,6 +28,8 @@ class AudioPlayerPanel(QWidget):
     play_detection() — play the detection window, auto-stop at end_time + pad_after.
     play_file()      — start free playback from the current position, no auto-stop.
     toggle()         — pause if playing, otherwise call play_file().
+
+    Seeking keeps playing or paused as it was, and ends a detection's auto-stop.
 
     Signals:
         playbackStarted(file_path)  - emitted when playback begins
@@ -120,8 +123,7 @@ class AudioPlayerPanel(QWidget):
 
     def play_file(self) -> None:
         """Start free playback from the current position with no auto-stop boundary."""
-        self._stop_timer.stop()
-        self._bounded = False
+        self._end_auto_stop()
         if self._load_in_progress:
             # File not yet ready; arm auto-play so seek+play happen together once
             # LoadedMedia fires.
@@ -154,10 +156,9 @@ class AudioPlayerPanel(QWidget):
 
     def stop(self) -> None:
         """Stop playback and hide the panel."""
-        self._stop_timer.stop()
+        self._end_auto_stop()
         self._pending_load_file = None
         self._pending_auto_play = False
-        self._bounded = False
         self._needs_seek_before_play = False
         self._load_in_progress = False
         self._player.stop()
@@ -223,7 +224,6 @@ class AudioPlayerPanel(QWidget):
             # Same file is still loading: update intent so _on_media_status_changed
             # plays (or not) when LoadedMedia fires — no second setSource needed.
             self._pending_auto_play = auto_play
-            self._bounded = auto_play
             self._needs_seek_before_play = not auto_play
             self._spectrogram.set_detection(
                 start_time,
@@ -291,17 +291,19 @@ class AudioPlayerPanel(QWidget):
         """Seek to the very beginning of the audio file (position 0)."""
         if self._load_in_progress or self._current_file is None:
             return
-        self._stop_timer.stop()
+        self._end_auto_stop()
         self._player.setPosition(0)
 
     def jump_to_detection(self) -> None:
-        """Seek to the detection start (same as the ↩ button)."""
+        """Seek to the detection start, minus the padding before it."""
         if self._load_in_progress or self._current_file is None:
             return
+        self._end_auto_stop()
+        self._seek_to_start()
+
+    def _end_auto_stop(self) -> None:
         self._stop_timer.stop()
-        start_ms = self._seek_to_start()
-        if self._bounded and self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
-            self._arm_stop_timer(from_ms=start_ms)
+        self._bounded = False
 
     def _pause_clip(self) -> None:
         self._stop_timer.stop()
@@ -323,7 +325,7 @@ class AudioPlayerPanel(QWidget):
         self._time_label.setText(f"0:00 / {_ms_to_str(duration)}")
 
     def _on_state_changed(self, state: QMediaPlayer.PlaybackState) -> None:
-        self._play_btn.setText("⏸" if state == QMediaPlayer.PlaybackState.PlayingState else "▶")
+        self._play_btn.glyph = PAUSE if state == QMediaPlayer.PlaybackState.PlayingState else PLAY
 
     def _on_seeking(self, ratio: float) -> None:
         duration = self._player.duration()
@@ -331,12 +333,10 @@ class AudioPlayerPanel(QWidget):
             self._time_label.setText(f"{_ms_to_str(int(ratio * duration))} / {_ms_to_str(duration)}")
 
     def _on_seek_to(self, ratio: float) -> None:
-        self._stop_timer.stop()
+        self._end_auto_stop()
         duration = self._player.duration()
         if duration > 0:
             self._player.setPosition(int(ratio * duration))
-        if self._bounded and self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
-            self._arm_stop_timer()
 
     def _seek_to_start(self) -> int:
         start_ms = max(0, int((self._start_time - self._pad_before_s) * 1000))
@@ -357,19 +357,16 @@ class AudioPlayerPanel(QWidget):
         self._spectrogram.seekTo.connect(self._on_seek_to)
         self._spectrogram.seeking.connect(self._on_seeking)
 
-        self._play_btn = QPushButton("▶")
-        self._play_btn.setFixedWidth(32)
-        self._play_btn.setToolTip("Play / Pause")
+        self._play_btn = GlyphButton(PLAY, "Play / Pause")
         self._play_btn.clicked.connect(self.toggle)
 
-        self._jump_btn = QPushButton("↩")
-        self._jump_btn.setFixedWidth(28)
-        self._jump_btn.setToolTip("Jump to detection start")
-        self._jump_btn.clicked.connect(self.jump_to_detection)
+        # The keys are bound by DetectionTable, the only place that shows the player.
+        self._file_start_btn = GlyphButton(FILE_START, "Jump to file start (B)")
+        self._file_start_btn.clicked.connect(self.seek_to_file_start)
+        self._detection_start_btn = GlyphButton(DETECTION_START, "Jump to detection start (J)")
+        self._detection_start_btn.clicked.connect(self.jump_to_detection)
 
-        self._output_btn = SpeakerButton()
-        self._output_btn.setFixedWidth(28)
-        self._output_btn.setToolTip("Volume and audio output")
+        self._output_btn = SpeakerButton("Volume and audio output")
         self.output_menu = AudioOutputMenu(self._audio_out, self)
         self.output_menu.attach_button(self._output_btn)
         self.output_menu.outputDisconnected.connect(self._on_output_disconnected)
@@ -383,25 +380,25 @@ class AudioPlayerPanel(QWidget):
         # Main layout: narrow controls column left, spectrogram right
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
+        main_layout.setSpacing(4)
 
         controls = QVBoxLayout()
-        controls.setContentsMargins(6, 6, 6, 6)
+        controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(4)
         main_layout.addLayout(controls)
         main_layout.addWidget(self._spectrogram, 1)
 
-        btns_row = QHBoxLayout()
-        btns_row.setContentsMargins(0, 0, 0, 0)
-        btns_row.setSpacing(4)
-        controls.addLayout(btns_row)
-        btns_row.addWidget(self._play_btn)
-        btns_row.addWidget(self._jump_btn)
-        btns_row.addWidget(self._output_btn)
+        # Two rows keep the column narrow, and the spectrogram gets the width.
+        buttons = QGridLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(4)
+        controls.addLayout(buttons)
+        buttons.addWidget(self._play_btn, 0, 0)
+        buttons.addWidget(self._output_btn, 0, 1)
+        buttons.addWidget(self._file_start_btn, 1, 0)
+        buttons.addWidget(self._detection_start_btn, 1, 1)
         controls.addWidget(self._time_label)
         controls.addStretch()
-
-        self.setMinimumHeight(60)
 
 
 def _ms_to_str(ms: int) -> str:

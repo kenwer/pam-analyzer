@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from pam_analyzer.widgets import audio_output_menu
 from pam_analyzer.widgets.audio_output_menu import AudioOutputMenu, SpeakerButton
+from pam_analyzer.widgets.glyphs import SPEAKER_LEVELS
 
 
 class _Device:
@@ -171,7 +172,7 @@ def test_a_new_output_is_not_a_disconnect(qtbot, parent, monkeypatch):
 def _volume_menu(parent: QWidget, settings: _Settings | None = None) -> tuple[AudioOutputMenu, SpeakerButton]:
     menu = AudioOutputMenu(QAudioOutput(parent), parent)
     menu.bind_settings(settings or _Settings())
-    button = SpeakerButton(parent)
+    button = SpeakerButton("Volume", parent)
     menu.attach_button(button)
     return menu, button
 
@@ -207,7 +208,7 @@ def test_mute_keeps_the_level_and_moving_the_slider_unmutes(qtbot, parent):
     menu._mute_btn.click()
     assert menu._audio_out.isMuted()
     assert menu._volume_slider.value() == 70
-    assert button._waves == 0
+    assert button.glyph is SPEAKER_LEVELS[0]
 
     menu._volume_slider.setValue(60)
     assert not menu._audio_out.isMuted()
@@ -219,7 +220,7 @@ def test_the_icon_shows_the_level(qtbot, parent):
     levels = {}
     for level in (0.0, 0.3, 0.8):
         menu._set_volume(level, False)
-        levels[level] = button._waves
+        levels[level] = SPEAKER_LEVELS.index(button.glyph)
     assert levels == {0.0: 0, 0.3: 1, 0.8: 2}
 
 
@@ -235,7 +236,7 @@ def test_the_wheel_over_the_speaker_button_changes_the_volume(qtbot, parent, inv
 
 def test_binding_restores_the_saved_volume(qtbot, parent):
     menu, button = _volume_menu(parent, _Settings(playback_volume=(0.25, True)))
-    assert button._waves == 0
+    assert button.glyph is SPEAKER_LEVELS[0]
     assert menu._volume_slider.value() == 25
     assert menu._mute_btn.isChecked()
     assert menu._audio_out.isMuted()

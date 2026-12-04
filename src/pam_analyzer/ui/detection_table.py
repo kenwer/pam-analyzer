@@ -22,12 +22,11 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QPainter, QPalette, QShortcut
+from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QMenu,
     QSplitter,
-    QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QVBoxLayout,
@@ -39,7 +38,6 @@ from ..domain.filter_ops import FilterOp
 from ..widgets.audio_player import AudioPlayerPanel
 from ..widgets.combo_delegate import ComboDelegate, fixed
 from ..widgets.filter_table_view import FilterTableView
-from ..widgets.multi_column_sort_table import MultiColumnSortTable
 from ..widgets.no_hover_style import disable_item_hover
 from .models.detections_table_model import COLUMNS_BY_NAME, PLAY_COLUMN_INDEX
 from .toasts import open_in_file_manager
@@ -73,44 +71,13 @@ def _set_clipboard(text: str) -> None:
 
 
 class _PlayDelegate(QStyledItemDelegate):
-    """Paints ▶ / ⏸ in column 0 and forwards clicks to the table."""
+    """Paints a note in column 0. A click on it plays the row's detection, see DetectionTable._on_cell_clicked."""
 
-    _PLAY = "♪"
-    _PAUSE = "⏸"
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._model: DetectionsTableModel | None = None
-        self._playing_file: str = ""
-
-    def set_model(self, model: DetectionsTableModel | None) -> None:
-        self._model = model
-
-    def set_playing_file(self, path: str) -> None:
-        self._playing_file = path
-
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> None:
-        # Draw selection / hover background
-        self.initStyleOption(option, index)
-        option.text = ""
-        widget = option.widget
-        style = widget.style() if widget else None
-        if style:
-            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, option, painter, widget)
-
-        # Determine icon based on whether this row's file is playing
-        table = option.widget
-        assert isinstance(table, MultiColumnSortTable)
-        src_row = table.mapToSourceRow(index.row())
-        file = self._model.value_at(src_row, "File") if self._model else None
-        playing = bool(file) and bool(self._playing_file) and file == self._playing_file
-        icon = self._PAUSE if playing else self._PLAY
-
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        painter.setPen(option.palette.color(QPalette.ColorRole.PlaceholderText))
-        painter.drawText(option.rect, Qt.AlignmentFlag.AlignCenter, icon)
-        painter.restore()
+    def initStyleOption(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> None:
+        super().initStyleOption(option, index)
+        option.text = "♪"
+        option.displayAlignment = Qt.AlignmentFlag.AlignCenter
+        option.palette.setColor(QPalette.ColorRole.Text, option.palette.color(QPalette.ColorRole.PlaceholderText))
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex):
         hint = super().sizeHint(option, index)
@@ -131,7 +98,6 @@ class DetectionTable(QWidget):
         super().__init__(parent)
         self._audio_root: Path | None = None
         self._model: DetectionsTableModel | None = None
-        self._playing_file: str = ""
         self._current_detection: Detection | None = None
         # Store and row id of _current_detection. Row ids restart in every
         # store, so the store identity keeps a reload from matching a stranger.
@@ -182,8 +148,6 @@ class DetectionTable(QWidget):
 
         # audio player
         self._player = AudioPlayerPanel(self)
-        self._player.playbackStarted.connect(self._on_playback_started)
-        self._player.playbackStopped.connect(self._on_playback_stopped)
 
         # Intercept clicks for the play column
         self._table.clicked.connect(self._on_cell_clicked)
@@ -207,7 +171,6 @@ class DetectionTable(QWidget):
     # public API
     def setModel(self, model: DetectionsTableModel) -> None:
         self._model = model
-        self._play_delegate.set_model(model)
         self._table.setSourceModel(model)
         self._table.selectionModel().currentRowChanged.connect(self._on_row_changed)
 
@@ -416,16 +379,6 @@ class DetectionTable(QWidget):
         index = proxy.index(0, 0)
         self._table.selectionModel().setCurrentIndex(index, select_flags)
         self._table.scrollTo(index)
-
-    def _on_playback_started(self, file_path: str) -> None:
-        self._playing_file = file_path
-        self._play_delegate.set_playing_file(file_path)
-        self._table.viewport().update()
-
-    def _on_playback_stopped(self) -> None:
-        self._playing_file = ""
-        self._play_delegate.set_playing_file("")
-        self._table.viewport().update()
 
     def _refresh_status(self, *_: object) -> None:
         if self._model is None:
