@@ -7,7 +7,7 @@ from ..domain import (
     AnalysisSettings,
     Campaign,
     CancelledError,
-    Project,
+    ProjectSettings,
     RunStatus,
 )
 
@@ -39,7 +39,7 @@ class AnalysisWorker(QObject):
     def __init__(
         self,
         runner: AnalysisRunner,
-        project: Project,
+        project: ProjectSettings,
         campaigns: list[Campaign],
         settings: AnalysisSettings,
     ) -> None:

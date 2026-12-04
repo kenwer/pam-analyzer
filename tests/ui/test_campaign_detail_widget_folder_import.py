@@ -20,7 +20,7 @@ from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
 from PySide6.QtGui import QDropEvent
 from PySide6.QtWidgets import QDialog, QWidget
 
-from pam_analyzer.domain import Campaign, FilterMode, LatLon, Project
+from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import CardImportResult, DetectedCard
 from pam_analyzer.infrastructure import AudioImporter
 from pam_analyzer.ui.app_state import AppState
@@ -72,7 +72,7 @@ def _drop_event(paths: list[Path]) -> QDropEvent:
 
 
 @pytest.fixture
-def project_with_campaign(tmp_path: Path) -> tuple[Project, Campaign]:
+def project_with_campaign(tmp_path: Path) -> tuple[ProjectSettings, Campaign]:
     project_folder = tmp_path / "proj"
     project_folder.mkdir()
     campaign = Campaign(
@@ -82,7 +82,7 @@ def project_with_campaign(tmp_path: Path) -> tuple[Project, Campaign]:
         location=LatLon(48.0, 11.0),
     )
     campaign.create()
-    proj = Project(folder=project_folder)
+    proj = ProjectSettings(folder=project_folder)
     proj.save()
     return proj, campaign
 

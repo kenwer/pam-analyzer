@@ -12,7 +12,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QSettings, Qt, QThread
 from PySide6.QtGui import QCloseEvent
 
-from pam_analyzer.domain import Project
+from pam_analyzer.domain import ProjectSettings
 from pam_analyzer.infrastructure import AudioImporter, ProjectLoadResult
 from pam_analyzer.ui import auto_saver
 from pam_analyzer.ui import toasts as toasts_module
@@ -43,15 +43,15 @@ def make_main_window(runner: FakeRunner | None = None, importer: AudioImporter |
 
 
 class FlakySave:
-    """Wraps Project.save, failing the next `failures` calls like a file a sync client has locked."""
+    """Wraps ProjectSettings.save, failing the next `failures` calls like a file a sync client has locked."""
 
     def __init__(self) -> None:
         self.written: list[float] = []  # min_conf of each project written
         self.failures = 0
         self.attempts = 0
-        self._save = Project.save
+        self._save = ProjectSettings.save
 
-    def __call__(self, project: Project) -> None:
+    def __call__(self, project: ProjectSettings) -> None:
         self.attempts += 1
         if self.failures:
             self.failures -= 1
@@ -63,7 +63,7 @@ class FlakySave:
 @pytest.fixture
 def flaky_save(monkeypatch) -> FlakySave:
     flaky = FlakySave()
-    monkeypatch.setattr(Project, "save", lambda project: flaky(project))
+    monkeypatch.setattr(ProjectSettings, "save", lambda project: flaky(project))
     return flaky
 
 

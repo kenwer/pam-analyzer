@@ -28,7 +28,7 @@ from pam_analyzer.domain import (
     ExamineView,
     FilterMode,
     LatLon,
-    Project,
+    ProjectSettings,
     SortColumn,
     SpreadKey,
     TableViewState,
@@ -76,7 +76,7 @@ _HEADERS = [
 
 
 @pytest.fixture
-def project(tmp_path: Path) -> Project:
+def project(tmp_path: Path) -> ProjectSettings:
     project_folder = tmp_path / "proj"
     project_folder.mkdir()
 
@@ -115,13 +115,13 @@ def project(tmp_path: Path) -> Project:
                     ]
                 )
 
-    proj = Project(folder=project_folder)
+    proj = ProjectSettings(folder=project_folder)
     proj.save()
     return proj
 
 
 @pytest.fixture
-def panel(qtbot, project: Project, load_project) -> ExaminePanel:
+def panel(qtbot, project: ProjectSettings, load_project) -> ExaminePanel:
     state = AppState()
     panel = ExaminePanel(state, AppSettings())
     qtbot.addWidget(panel)
@@ -159,7 +159,7 @@ def test_panel_loads_detections_for_first_campaign(panel: ExaminePanel) -> None:
 
 
 def test_info_label_breaks_down_counts_by_model(
-    panel: ExaminePanel, project: Project, monkeypatch
+    panel: ExaminePanel, project: ProjectSettings, monkeypatch
 ) -> None:
     """A campaign with two model runs shows a per-model total after the count."""
     # A campaign switch selects a row, which schedules a deferred audio prepare
@@ -360,7 +360,7 @@ def _change_view(panel: ExaminePanel) -> None:
 
 
 def test_the_view_is_restored_when_the_project_is_opened_again(
-    qtbot, panel: ExaminePanel, project: Project, load_project
+    qtbot, panel: ExaminePanel, project: ProjectSettings, load_project
 ) -> None:
     _change_view(panel)
     panel._app_state.flush()
@@ -377,13 +377,13 @@ def test_the_view_is_restored_when_the_project_is_opened_again(
 
 
 def test_the_view_does_not_carry_over_to_another_project(
-    panel: ExaminePanel, project: Project, tmp_path: Path, load_project
+    panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, load_project
 ) -> None:
     default_sort = panel.ui.detections_table.table().sortPriority()
     _change_view(panel)
     panel._app_state.flush()
     saved = paths.project_toml(project.folder).read_text()
-    other = Project.create(tmp_path / "other")
+    other = ProjectSettings.create(tmp_path / "other")
     other_toml = paths.project_toml(other.folder).read_text()
 
     load_project(panel._app_state, other.folder)
@@ -402,7 +402,7 @@ def test_the_view_does_not_carry_over_to_another_project(
 def test_a_filter_being_typed_is_not_saved_into_the_next_project(
     qtbot, panel: ExaminePanel, tmp_path: Path, load_project
 ) -> None:
-    other = Project.create(tmp_path / "other")
+    other = ProjectSettings.create(tmp_path / "other")
     cell = _filter_input(panel, "ARU")
     qtbot.keyClicks(cell.edit, "MSD")
     assert cell.timer.isActive()
@@ -410,14 +410,14 @@ def test_a_filter_being_typed_is_not_saved_into_the_next_project(
     load_project(panel._app_state, other.folder)
 
     assert not cell.timer.isActive()
-    assert Project.load(other.folder).examine_view.table.filters == ()
+    assert ProjectSettings.load(other.folder).examine_view.table.filters == ()
 
 
 def test_opening_a_project_without_campaigns_shows_no_detections(
     panel: ExaminePanel, tmp_path: Path, load_project
 ) -> None:
     assert panel._model.rowCount() == 6
-    other = Project.create(tmp_path / "other")
+    other = ProjectSettings.create(tmp_path / "other")
     load_project(panel._app_state, other.folder)
     QCoreApplication.processEvents()
     assert panel._model.rowCount() == 0
@@ -438,26 +438,26 @@ def test_editing_a_project_setting_keeps_the_loaded_detections(panel: ExaminePan
     assert panel._model.rowCount() == 6
 
 
-def test_clearing_the_filters_is_saved(panel: ExaminePanel, project: Project) -> None:
+def test_clearing_the_filters_is_saved(panel: ExaminePanel, project: ProjectSettings) -> None:
     _change_view(panel)
     panel._app_state.flush()
-    assert Project.load(project.folder).examine_view.table.filters
+    assert ProjectSettings.load(project.folder).examine_view.table.filters
     panel.ui.clear_filters_button.click()
     panel._app_state.flush()
-    assert Project.load(project.folder).examine_view.table.filters == ()
+    assert ProjectSettings.load(project.folder).examine_view.table.filters == ()
 
 
-def test_hiding_a_filtered_column_saves_both_changes(panel: ExaminePanel, project: Project) -> None:
+def test_hiding_a_filtered_column_saves_both_changes(panel: ExaminePanel, project: ProjectSettings) -> None:
     _change_view(panel)
     panel.ui.detections_table.table().setColumnVisible(panel._model.index_of("ARU"), False)
     panel._app_state.flush()
-    view = Project.load(project.folder).examine_view
+    view = ProjectSettings.load(project.folder).examine_view
     assert view.table.filters == ()
     assert view.table.hidden_columns is not None and "ARU" in view.table.hidden_columns
 
 
 def test_entries_for_absent_columns_outlive_changes_to_present_ones(
-    qtbot, project: Project, load_project
+    qtbot, project: ProjectSettings, load_project
 ) -> None:
     absent = ColumnFilter("Species_de", FilterOp.CONTAINS, "Rot")
     view = ExamineView(TableViewState(filters=(absent,), hidden_columns=frozenset({"Species_fr"})))
@@ -470,24 +470,24 @@ def test_entries_for_absent_columns_outlive_changes_to_present_ones(
     table.table().setColumnVisible(panel._model.index_of("Rank"), False)
 
     panel._app_state.flush()
-    saved = Project.load(project.folder).examine_view
+    saved = ProjectSettings.load(project.folder).examine_view
     assert saved.table.filters == (absent, ColumnFilter("ARU", FilterOp.EQUALS, "MSD-1"))
     assert saved.table.hidden_columns == {"Rank", "Species_fr"}
 
     # Clearing one filter leaves the absent one alone. Clear all drops it too.
     table.table().setColumnFilter(panel._model.index_of("ARU"), "", FilterOp.EQUALS)
     panel._app_state.flush()
-    assert Project.load(project.folder).examine_view.table.filters == (absent,)
+    assert ProjectSettings.load(project.folder).examine_view.table.filters == (absent,)
     table.table().clearFilters()
     panel._app_state.flush()
-    assert Project.load(project.folder).examine_view.table.filters == ()
+    assert ProjectSettings.load(project.folder).examine_view.table.filters == ()
 
 
-def test_the_chosen_campaign_is_restored_on_reopening(qtbot, panel: ExaminePanel, project: Project, load_project) -> None:
+def test_the_chosen_campaign_is_restored_on_reopening(qtbot, panel: ExaminePanel, project: ProjectSettings, load_project) -> None:
     combo = panel.ui.campaign_combo
     combo.setCurrentIndex(combo.findData("beta"))
     panel._app_state.flush()
-    assert Project.load(project.folder).examine_view.campaign == "beta"
+    assert ProjectSettings.load(project.folder).examine_view.campaign == "beta"
 
     reopened = _new_panel(qtbot, load_project, project.folder)
     assert reopened.ui.campaign_combo.currentData() == "beta"
@@ -495,10 +495,10 @@ def test_the_chosen_campaign_is_restored_on_reopening(qtbot, panel: ExaminePanel
 
     reopened.ui.campaign_combo.setCurrentIndex(0)
     reopened._app_state.flush()
-    assert Project.load(project.folder).examine_view.campaign is None
+    assert ProjectSettings.load(project.folder).examine_view.campaign is None
 
 
-def test_the_chosen_campaign_follows_a_rename(panel: ExaminePanel, project: Project) -> None:
+def test_the_chosen_campaign_follows_a_rename(panel: ExaminePanel, project: ProjectSettings) -> None:
     state = panel._app_state
     combo = panel.ui.campaign_combo
     combo.setCurrentIndex(combo.findData("beta"))
@@ -510,10 +510,10 @@ def test_the_chosen_campaign_follows_a_rename(panel: ExaminePanel, project: Proj
     assert combo.currentData() == "gamma"
     assert panel._model.rowCount() == 3
     state.flush()
-    assert Project.load(project.folder).examine_view.campaign == "gamma"
+    assert ProjectSettings.load(project.folder).examine_view.campaign == "gamma"
 
 
-def test_deleting_the_chosen_campaign_forgets_it(panel: ExaminePanel, project: Project) -> None:
+def test_deleting_the_chosen_campaign_forgets_it(panel: ExaminePanel, project: ProjectSettings) -> None:
     state = panel._app_state
     combo = panel.ui.campaign_combo
     combo.setCurrentIndex(combo.findData("beta"))
@@ -524,21 +524,21 @@ def test_deleting_the_chosen_campaign_forgets_it(panel: ExaminePanel, project: P
 
     assert combo.currentIndex() == 0
     state.flush()
-    assert Project.load(project.folder).examine_view.campaign is None
+    assert ProjectSettings.load(project.folder).examine_view.campaign is None
 
 
 def test_a_saved_campaign_that_no_longer_exists_shows_all_campaigns(
-    qtbot, project: Project, load_project
+    qtbot, project: ProjectSettings, load_project
 ) -> None:
     replace(project, examine_view=ExamineView(campaign="gone")).save()
     panel = _new_panel(qtbot, load_project, project.folder)
     assert panel.ui.campaign_combo.currentIndex() == 0
     assert panel._model.rowCount() == 6
     panel._app_state.flush()
-    assert Project.load(project.folder).examine_view.campaign == "gone"
+    assert ProjectSettings.load(project.folder).examine_view.campaign == "gone"
 
 
-def test_a_saved_operator_the_column_does_not_offer_is_skipped(qtbot, project: Project, load_project) -> None:
+def test_a_saved_operator_the_column_does_not_offer_is_skipped(qtbot, project: ProjectSettings, load_project) -> None:
     view = ExamineView(TableViewState(filters=(ColumnFilter("ARU", FilterOp.DATE_RANGE, "x"),)))
     replace(project, examine_view=view).save()
     panel = _new_panel(qtbot, load_project, project.folder)
@@ -546,7 +546,7 @@ def test_a_saved_operator_the_column_does_not_offer_is_skipped(qtbot, project: P
     assert panel._model.rowCount() == 6
 
 
-def test_a_saved_count_beyond_the_spin_box_is_clamped(qtbot, project: Project, load_project) -> None:
+def test_a_saved_count_beyond_the_spin_box_is_clamped(qtbot, project: ProjectSettings, load_project) -> None:
     replace(project, examine_view=ExamineView(best=BestDetections(count=10**12))).save()
     panel = _new_panel(qtbot, load_project, project.folder)
     spin = panel.ui.best_box.ui.max_per_spin
@@ -704,7 +704,7 @@ def test_autosave_preserves_unedited_rows(qtbot, panel: ExaminePanel, project) -
     assert len(rows_after) == 4, "auto-save dropped unedited rows"
 
 
-def _mark_first_row_true(panel: ExaminePanel, project: Project) -> Path:
+def _mark_first_row_true(panel: ExaminePanel, project: ProjectSettings) -> Path:
     """Set Verified on the first row, leaving the save pending. Returns its CSV."""
     detection = panel._model.detection_at(0)
     assert detection is not None
@@ -837,7 +837,7 @@ def test_single_click_on_comment_accepts_typing_until_return(qtbot, panel: Exami
     QCoreApplication.processEvents()
 
 
-def test_padding_spinboxes_init_from_project(qtbot, project: Project, load_project) -> None:
+def test_padding_spinboxes_init_from_project(qtbot, project: ProjectSettings, load_project) -> None:
     """Loading a project populates the padding spinboxes from its TOML values."""
     # Bake non-zero padding into the project file.
     p = replace(project, snippet_padding_before=1.5, snippet_padding_after=2.0)
@@ -852,13 +852,13 @@ def test_padding_spinboxes_init_from_project(qtbot, project: Project, load_proje
     assert panel.pad_after_spin.value() == pytest.approx(2.0)
 
 
-def test_changing_padding_persists_to_project_toml(panel: ExaminePanel, project: Project) -> None:
+def test_changing_padding_persists_to_project_toml(panel: ExaminePanel, project: ProjectSettings) -> None:
     """Editing a padding spinbox writes the new value back to pam-analyzer.toml."""
     panel.pad_before_spin.setValue(3.5)
     panel.pad_after_spin.setValue(0.5)
     panel._app_state.flush()
 
-    reloaded = Project.load(project.folder)
+    reloaded = ProjectSettings.load(project.folder)
     assert reloaded.snippet_padding_before == pytest.approx(3.5)
     assert reloaded.snippet_padding_after == pytest.approx(0.5)
 
@@ -882,7 +882,7 @@ def test_project_toml_without_padding_loads_with_zero(
 
 
 def test_hidden_columns_are_saved_per_project(
-    qtbot, panel: ExaminePanel, project: Project, tmp_path: Path, load_project
+    qtbot, panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, load_project
 ) -> None:
     rank_col = COLUMNS_BY_NAME["Rank"]
     panel.ui.detections_table.table().setColumnVisible(rank_col, False)
@@ -891,14 +891,14 @@ def test_hidden_columns_are_saved_per_project(
     reopened = _new_panel(qtbot, load_project, project.folder)
     assert reopened.ui.detections_table._table.isColumnHidden(rank_col)
 
-    other = Project.create(tmp_path / "other")
+    other = ProjectSettings.create(tmp_path / "other")
     load_project(reopened._app_state, other.folder)
     QCoreApplication.processEvents()
     assert not reopened.ui.detections_table._table.isColumnHidden(rank_col)
 
 
 def test_a_project_without_hidden_columns_uses_those_an_older_version_saved(
-    qtbot, project: Project, load_project
+    qtbot, project: ProjectSettings, load_project
 ) -> None:
     settings = AppSettings()
     settings._settings.setValue("examine/hidden_columns", ["Rank"])
@@ -992,7 +992,7 @@ def test_export_csv_skips_hidden_columns(panel: ExaminePanel, tmp_path: Path, mo
     assert "Campaign" in header.split(",")
 
 
-def test_export_snippets_uses_padding(panel: ExaminePanel, project: Project, tmp_path: Path, monkeypatch) -> None:
+def test_export_snippets_uses_padding(panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch) -> None:
     """Export snippets must call the extractor with start/end padded by the
     project's snippet_padding_before/_after."""
     # Set padding to a known non-zero value via the in-memory project.
@@ -1021,7 +1021,7 @@ def test_export_snippets_uses_padding(panel: ExaminePanel, project: Project, tmp
     assert dst.suffix == ".flac"
 
 
-def _prepare_snippet_export(panel: ExaminePanel, project: Project, tmp_path: Path, monkeypatch) -> Path:
+def _prepare_snippet_export(panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch) -> Path:
     """Point the folder dialog at a fresh folder and create the audio files the rows reference."""
     folder = tmp_path / "snips"
     folder.mkdir()
@@ -1037,7 +1037,7 @@ def _prepare_snippet_export(panel: ExaminePanel, project: Project, tmp_path: Pat
 
 
 def test_export_snippets_toasts_success(
-    panel: ExaminePanel, project: Project, tmp_path: Path, monkeypatch, toasts
+    panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
 ) -> None:
     folder = _prepare_snippet_export(panel, project, tmp_path, monkeypatch)
     monkeypatch.setattr("pam_analyzer.ui.panels.examine_panel.extract_snippet", lambda *_a: None)
@@ -1053,7 +1053,7 @@ def test_export_snippets_toasts_success(
 
 
 def test_export_snippets_toasts_warning_on_partial_failure(
-    panel: ExaminePanel, project: Project, tmp_path: Path, monkeypatch, toasts
+    panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
 ) -> None:
     _prepare_snippet_export(panel, project, tmp_path, monkeypatch)
     calls = 0
@@ -1076,7 +1076,7 @@ def test_export_snippets_toasts_warning_on_partial_failure(
 
 
 def test_export_snippets_cancel_stops_the_loop(
-    panel: ExaminePanel, project: Project, tmp_path: Path, monkeypatch, toasts
+    panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
 ) -> None:
     _prepare_snippet_export(panel, project, tmp_path, monkeypatch)
     calls = 0
@@ -1114,7 +1114,7 @@ def test_combo_delegate_species_choices_reflect_data(panel: ExaminePanel) -> Non
 
 
 def test_filter_inputs_visible_when_mounted_in_hidden_tab(
-    qtbot, project: Project, load_project
+    qtbot, project: ProjectSettings, load_project
 ) -> None:
     """All filter inputs must be visible after switching to a tab that was hidden at setModel time."""
     state = AppState()
@@ -1571,14 +1571,14 @@ def test_copy_shortcut_copies_the_selected_rows(qtbot, panel: ExaminePanel, monk
     QCoreApplication.processEvents()
 
 
-def test_context_menu_copies_the_audio_file_path(panel: ExaminePanel, project: Project, monkeypatch) -> None:
+def test_context_menu_copies_the_audio_file_path(panel: ExaminePanel, project: ProjectSettings, monkeypatch) -> None:
     _quiet(panel, monkeypatch)
     _select_rows(panel, [0])
     _menu_action(_row_menu(panel, 0, "ARU"), "Copy File Path").trigger()
     assert _clipboard() == str(project.folder / _detection(panel, 0).file)
 
 
-def test_context_menu_opens_the_audio_file_folder(panel: ExaminePanel, project: Project, monkeypatch) -> None:
+def test_context_menu_opens_the_audio_file_folder(panel: ExaminePanel, project: ProjectSettings, monkeypatch) -> None:
     _quiet(panel, monkeypatch)
     opened: list[Path] = []
     monkeypatch.setattr("pam_analyzer.ui.detection_table.open_in_file_manager", opened.append)
@@ -1682,7 +1682,7 @@ def test_verified_shortcut_marks_all_selected_rows(panel: ExaminePanel, monkeypa
 
 
 def test_context_menu_exports_only_the_selected_rows_as_snippets(
-    panel: ExaminePanel, project: Project, tmp_path: Path, monkeypatch, toasts
+    panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
 ) -> None:
     _quiet(panel, monkeypatch)
     _prepare_snippet_export(panel, project, tmp_path, monkeypatch)

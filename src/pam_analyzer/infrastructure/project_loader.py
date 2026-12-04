@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..domain import AnalysisInventory, AudioInventory, Campaign, Project
+from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
 from .analysis_inventory_discovery import discover_analysis_inventory
 from .audio_inventory_discovery import discover_audio_structure
 
@@ -19,7 +19,7 @@ _log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ProjectLoadResult:
-    project: Project
+    project: ProjectSettings
     campaigns: list[Campaign]
     audio_inventory: AudioInventory
     analysis_inventory: AnalysisInventory | None
@@ -45,7 +45,7 @@ def load_project(folder: Path) -> ProjectLoadResult:
     t0 = time.perf_counter() if dbg else 0.0
 
     t = t0
-    project = Project.load(folder)
+    project = ProjectSettings.load(folder)
     if dbg:
         t, prev = time.perf_counter(), t
         _log.debug("load_project: load project %.2fs", t - prev)

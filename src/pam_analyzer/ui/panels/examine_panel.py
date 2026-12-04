@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from ...domain import (
     Campaign,
     ExamineView,
-    Project,
+    ProjectSettings,
     SortColumn,
     TableViewState,
     snippet_filename,
@@ -179,7 +179,7 @@ class ExaminePanel(QWidget):
 
     # state observers
 
-    def _on_project_changed(self, project: Project | None) -> None:
+    def _on_project_changed(self, project: ProjectSettings | None) -> None:
         folder = project.folder if project is not None else None
         if folder != self._project_folder:
             # At once rather than with the deferred reload. Until then a pending

@@ -24,8 +24,8 @@ class _ProjectToml:
     The min-confidence and overlap keys keep their historical
     birdnet_ prefix. Matching the key names older builds (and the legacy
     .pamproj format) already wrote means no on-disk migration is needed. The
-    domain Project drops the prefix. The translation happens in
-    Project.from_table and Project.save.
+    domain ProjectSettings drops the prefix. The translation happens in
+    ProjectSettings.from_table and ProjectSettings.save.
     """
 
     sdcard_name_pattern: str = "^(MSD-|2MM)"
@@ -38,7 +38,7 @@ class _ProjectToml:
 
 
 @dataclass(frozen=True, slots=True)
-class Project:
+class ProjectSettings:
     """Project settings persisted as pam-analyzer.toml inside the project folder.
 
     The folder is the project: it holds the settings file and one subfolder
@@ -59,7 +59,7 @@ class Project:
     def name(self) -> str:
         return self.folder.name
 
-    def follow_campaign(self, old_name: str, new_name: str | None) -> Project:
+    def follow_campaign(self, old_name: str, new_name: str | None) -> ProjectSettings:
         """This project after campaign old_name was renamed to new_name, or deleted if None.
 
         Settings that name the campaign name new_name instead.
@@ -81,8 +81,8 @@ class Project:
         )
 
     @classmethod
-    def from_table(cls, folder: Path, table: dict) -> Project:
-        """Build a Project from a [project] TOML table, dropping unknown keys.
+    def from_table(cls, folder: Path, table: dict) -> ProjectSettings:
+        """Build a ProjectSettings from a [project] TOML table, dropping unknown keys.
 
         Shared with the legacy .pamproj migration, whose settings keys are a
         superset of the current schema, so a new setting only needs to be added
@@ -102,7 +102,7 @@ class Project:
         )
 
     @classmethod
-    def load(cls, folder: Path) -> Project:
+    def load(cls, folder: Path) -> ProjectSettings:
         with open(paths.project_toml(folder), "rb") as f:
             data = tomllib.load(f)
         project = cls.from_table(folder, data.get("project", {}))
@@ -135,7 +135,7 @@ class Project:
             tmp.unlink(missing_ok=True)
 
     @classmethod
-    def create(cls, folder: Path) -> Project:
+    def create(cls, folder: Path) -> ProjectSettings:
         """Initialize folder as a project by writing a default pam-analyzer.toml."""
         project = cls(folder=folder)
         project.save()

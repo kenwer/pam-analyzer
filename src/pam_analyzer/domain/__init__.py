@@ -36,7 +36,7 @@ from .inventory import (
     CardInventory,
     WeekInventory,
 )
-from .project import Project
+from .project_settings import ProjectSettings
 from .snippet_names import snippet_filename, unique_snippet_filename
 from .species_filter import ResolvedSpeciesFilter, SpeciesFilter
 from .table_view_state import SortColumn, TableViewState
@@ -83,7 +83,7 @@ __all__ = [
     "LatLon",
     "ModelInfo",
     "SpreadKey",
-    "Project",
+    "ProjectSettings",
     "ResolvedSpeciesFilter",
     "AnalysisRunResult",
     "RunStatus",

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from pam_analyzer.domain import AnalysisRunResult, Campaign, Project, RunStatus
+from pam_analyzer.domain import AnalysisRunResult, Campaign, ProjectSettings, RunStatus
 from scripts import run_analysis
 from scripts.run_analysis import _select_campaigns
 
@@ -40,7 +40,7 @@ def test_exit_code_follows_how_the_run_ended(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: RunStatus, exit_code: int
 ) -> None:
     """The runner reports a cancel or a failure in its result, never by raising."""
-    Project.create(tmp_path)
+    ProjectSettings.create(tmp_path)
     (tmp_path / "c1").mkdir()
     Campaign(name="c1", folder=tmp_path / "c1").save()
     monkeypatch.setattr(_EndingRunner, "status", status)

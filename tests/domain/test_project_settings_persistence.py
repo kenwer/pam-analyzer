@@ -9,7 +9,7 @@ from pam_analyzer.domain import (
     BestDetections,
     ColumnFilter,
     ExamineView,
-    Project,
+    ProjectSettings,
     SortColumn,
     SpreadKey,
     TableViewState,
@@ -19,7 +19,7 @@ from pam_analyzer.domain.filter_ops import FilterOp
 
 
 def test_round_trip_preserves_all_fields(tmp_path: Path) -> None:
-    project = Project(
+    project = ProjectSettings(
         folder=tmp_path / "demo",
         sdcard_name_pattern="^FIELD-",
         min_conf=0.42,
@@ -38,14 +38,14 @@ def test_round_trip_preserves_all_fields(tmp_path: Path) -> None:
         ),
     )
     project.save()
-    loaded = Project.load(project.folder)
+    loaded = ProjectSettings.load(project.folder)
     assert loaded == project
     assert loaded.name == "demo"
 
 
 def test_load_falls_back_to_defaults_for_missing_keys(tmp_path: Path) -> None:
     paths.project_toml(tmp_path).write_text('[project]\nsdcard_name_pattern = "^X-"\n')
-    project = Project.load(tmp_path)
+    project = ProjectSettings.load(tmp_path)
     assert project.sdcard_name_pattern == "^X-"
     assert project.min_conf == DEFAULT_MIN_CONF
     assert project.analysis_model == DEFAULT_ANALYSIS_MODEL
@@ -58,7 +58,7 @@ def test_load_ignores_legacy_path_keys(tmp_path: Path) -> None:
         'detections_output_path = "/elsewhere"\n'
         "birdnet_min_conf = 0.4\n"
     )
-    project = Project.load(tmp_path)
+    project = ProjectSettings.load(tmp_path)
     assert project.folder == tmp_path
     assert project.min_conf == 0.4
 
@@ -66,7 +66,7 @@ def test_load_ignores_legacy_path_keys(tmp_path: Path) -> None:
 def test_save_writes_birdnet_prefixed_keys(tmp_path: Path) -> None:
     """Lock the on-disk format: the file uses birdnet_ keys, not the plain
     domain field names, so existing project files stay readable."""
-    project = Project(folder=tmp_path / "p", min_conf=0.3, overlap=0.7)
+    project = ProjectSettings(folder=tmp_path / "p", min_conf=0.3, overlap=0.7)
     project.save()
     with open(paths.project_toml(project.folder), "rb") as f:
         table = tomllib.load(f)["project"]
@@ -77,7 +77,7 @@ def test_save_writes_birdnet_prefixed_keys(tmp_path: Path) -> None:
 
 def test_a_project_file_with_extra_languages_still_loads_and_drops_them_on_save(tmp_path: Path) -> None:
     paths.project_toml(tmp_path).write_text('[project]\nbirdnet_locales = ["de"]\npreferred_species_lang = "fr"\n')
-    project = Project.load(tmp_path)
+    project = ProjectSettings.load(tmp_path)
     assert project.preferred_species_lang == "fr"
     project.save()
     with open(paths.project_toml(tmp_path), "rb") as f:
@@ -88,7 +88,7 @@ def test_a_project_file_naming_the_old_axis_setting_still_loads(tmp_path):
     """from_table filters to known keys, so a stale analysis_taxonomy is
     ignored rather than raising. No migration code is needed.
     """
-    project = Project.from_table(
+    project = ProjectSettings.from_table(
         tmp_path,
         {"analysis_taxonomy": "BirdNET-2.4", "analysis_model": "BirdNET-2.4"},
     )
@@ -98,15 +98,15 @@ def test_a_project_file_naming_the_old_axis_setting_still_loads(tmp_path):
 
 
 def test_a_project_saved_on_the_v3_preview_opens_on_the_final_v3(tmp_path):
-    project = Project.from_table(tmp_path, {"analysis_model": "BirdNET-3.0-preview3.1"})
+    project = ProjectSettings.from_table(tmp_path, {"analysis_model": "BirdNET-3.0-preview3.1"})
 
     assert project.analysis_model == "BirdNET-3.0"
 
 
 def test_a_project_without_an_examine_table_gets_the_default_view(tmp_path: Path) -> None:
-    project = Project.create(tmp_path / "p")
+    project = ProjectSettings.create(tmp_path / "p")
     assert "examine" not in paths.project_toml(project.folder).read_text()
-    assert Project.load(project.folder).examine_view == ExamineView()
+    assert ProjectSettings.load(project.folder).examine_view == ExamineView()
 
 
 def test_invalid_examine_values_do_not_keep_a_project_from_opening(tmp_path: Path) -> None:
@@ -116,7 +116,7 @@ def test_invalid_examine_values_do_not_keep_a_project_from_opening(tmp_path: Pat
         "sort = 3\n"
         'filters = [{ column = "ARU", op = "no_such_op" }, { op = "blank" }, 4, { column = "ARU", op = "blank" }]\n'
     )
-    assert Project.load(tmp_path).examine_view == ExamineView(
+    assert ProjectSettings.load(tmp_path).examine_view == ExamineView(
         table=TableViewState(
             filters=(ColumnFilter("ARU", FilterOp.BLANK),),
             hidden_columns=frozenset({"Rank"}),
@@ -126,7 +126,7 @@ def test_invalid_examine_values_do_not_keep_a_project_from_opening(tmp_path: Pat
 
 
 def test_a_failed_save_keeps_the_previous_file(tmp_path: Path, monkeypatch) -> None:
-    project = Project.create(tmp_path / "p")
+    project = ProjectSettings.create(tmp_path / "p")
     before = paths.project_toml(project.folder).read_bytes()
 
     def fail(path: Path, _data: bytes) -> int:

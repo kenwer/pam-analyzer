@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from pam_analyzer.domain import Campaign, FilterMode, Project
+from pam_analyzer.domain import Campaign, FilterMode, ProjectSettings
 from pam_analyzer.infrastructure import resolve_audio_sizes
 from pam_analyzer.ui.app_state import AppState
 from tests.conftest import campaign_of, stop_worker_threads
@@ -27,7 +27,7 @@ def project_folder(tmp_path: Path) -> Path:
     card = folder / "alpha" / "MSD-X" / "week_01"
     card.mkdir(parents=True)
     (card / "20240101_120000.WAV").write_bytes(b"\x00" * 4096)
-    Project(folder=folder).save()
+    ProjectSettings(folder=folder).save()
     return folder
 
 

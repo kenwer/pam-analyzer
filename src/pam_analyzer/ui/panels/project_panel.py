@@ -8,7 +8,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QWidget
 
-from ...domain import DEFAULT_MIN_CONF, DEFAULT_SPECIES_LANG, MAX_OVERLAP_S, Project, paths
+from ...domain import DEFAULT_MIN_CONF, DEFAULT_SPECIES_LANG, MAX_OVERLAP_S, ProjectSettings, paths
 from ...infrastructure.birdnet_taxonomy import normalize_lang_code
 from ..app_state import AppState
 from ..links import link
@@ -66,7 +66,7 @@ class ProjectPanel(QWidget):
 
     # rendering
 
-    def _render(self, project: Project | None) -> None:
+    def _render(self, project: ProjectSettings | None) -> None:
         self._loading = True
         try:
             enabled = project is not None

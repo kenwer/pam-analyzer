@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pam_analyzer.domain import DEFAULT_SPECIES_LANG, Project
+from pam_analyzer.domain import DEFAULT_SPECIES_LANG, ProjectSettings
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.panels.project_panel import ProjectPanel
 
@@ -19,8 +19,8 @@ def state() -> AppState:
 
 
 @pytest.fixture
-def loaded_project(tmp_path: Path) -> Project:
-    proj = Project(folder=tmp_path / "proj")
+def loaded_project(tmp_path: Path) -> ProjectSettings:
+    proj = ProjectSettings(folder=tmp_path / "proj")
     proj.save()
     return proj
 
@@ -39,7 +39,7 @@ def test_settings_disabled_without_project(qtbot, state: AppState):
 
 
 def test_controls_reflect_loaded_project(qtbot, state: AppState, tmp_path: Path, load_project):
-    proj = Project(folder=tmp_path / "p", min_conf=0.6, overlap=1.2)
+    proj = ProjectSettings(folder=tmp_path / "p", min_conf=0.6, overlap=1.2)
     proj.save()
     p = _panel(qtbot, state)
     load_project(state, proj.folder)
@@ -50,7 +50,7 @@ def test_controls_reflect_loaded_project(qtbot, state: AppState, tmp_path: Path,
 
 
 def test_slider_autosave_persists_to_project(
-    qtbot, state: AppState, loaded_project: Project, load_project
+    qtbot, state: AppState, loaded_project: ProjectSettings, load_project
 ):
     p = _panel(qtbot, state)
     load_project(state, loaded_project.folder)
@@ -60,13 +60,13 @@ def test_slider_autosave_persists_to_project(
     assert abs(state.project.min_conf - 0.60) < 1e-9
     # Persisted to disk, not just held in memory.
     state.flush()
-    assert abs(Project.load(loaded_project.folder).min_conf - 0.60) < 1e-9
+    assert abs(ProjectSettings.load(loaded_project.folder).min_conf - 0.60) < 1e-9
 
 
 def test_main_combo_uses_model_locales(qtbot, state: AppState, tmp_path: Path, load_project):
     """The combo offers the model locale list: no bare 'en', and a legacy
     stored 'en' displays as its canonical 'en_us'."""
-    proj = Project(folder=tmp_path / "p", preferred_species_lang="en")
+    proj = ProjectSettings(folder=tmp_path / "p", preferred_species_lang="en")
     proj.save()
     p = _panel(qtbot, state)
     load_project(state, proj.folder)
@@ -79,7 +79,7 @@ def test_main_combo_uses_model_locales(qtbot, state: AppState, tmp_path: Path, l
 
 
 def test_overlap_slider_capped_at_max(
-    qtbot, state: AppState, loaded_project: Project, load_project
+    qtbot, state: AppState, loaded_project: ProjectSettings, load_project
 ):
     """The conservative cross-model cap (2.9 s) bounds the slider."""
     p = _panel(qtbot, state)
@@ -105,12 +105,12 @@ def test_unsupported_main_language_is_corrected_on_disk_not_just_on_screen(
     Saved rather than only displayed: leaving the combo saying en_us while
     the next run wrote Italian names would make the panel lie about the CSV.
     """
-    proj = Project(folder=tmp_path / "p", preferred_species_lang="it")
+    proj = ProjectSettings(folder=tmp_path / "p", preferred_species_lang="it")
     proj.save()
     p = _panel(qtbot, state)
     load_project(state, proj.folder)
 
     assert p.ui.species_lang_combo.currentText() == DEFAULT_SPECIES_LANG
     state.flush()
-    assert Project.load(proj.folder).preferred_species_lang == DEFAULT_SPECIES_LANG
+    assert ProjectSettings.load(proj.folder).preferred_species_lang == DEFAULT_SPECIES_LANG
 

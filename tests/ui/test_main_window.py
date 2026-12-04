@@ -9,7 +9,7 @@ import shiboken6
 from PySide6.QtCore import SIGNAL, QCoreApplication, Qt
 from PySide6.QtGui import QGuiApplication, QKeySequence, QSessionManager
 
-from pam_analyzer.domain import AnalysisRunResult, Campaign, FilterMode, Project, RunStatus, paths
+from pam_analyzer.domain import AnalysisRunResult, Campaign, FilterMode, ProjectSettings, RunStatus, paths
 from pam_analyzer.infrastructure.http_download import DownloadCancelled
 from pam_analyzer.ui import main_window
 from pam_analyzer.ui.main_window import MainWindow
@@ -217,7 +217,7 @@ def _window_downloading(qtbot, tmp_path: Path, load_project) -> RecordingWindow:
     runner = _DownloadUntilCancelled()
     w = make_main_window(runner)
     qtbot.addWidget(w)
-    Project(folder=tmp_path).save()
+    ProjectSettings(folder=tmp_path).save()
     load_project(w._app_state, tmp_path)
     w._model_downloads.start(runner)
     w.show()
@@ -249,7 +249,7 @@ def _window_running_analysis(qtbot, tmp_path: Path, load_project, runner: FakeRu
     w = make_main_window(runner)
     qtbot.addWidget(w)
     Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST).create()
-    Project(folder=tmp_path).save()
+    ProjectSettings(folder=tmp_path).save()
     load_project(w._app_state, tmp_path)
     w._birdnet_panel._start_run()
     qtbot.waitUntil(lambda: (thread := w._birdnet_panel._thread) is not None and thread.isRunning())
@@ -363,7 +363,7 @@ def test_closing_does_not_wait_for_an_audio_size_pass(
     week = tmp_path / "alpha" / "MSD-X" / "week_01"
     week.mkdir(parents=True)
     (week / "20240101_120000.WAV").write_bytes(b"\x00" * 4096)
-    Project(folder=tmp_path).save()
+    ProjectSettings(folder=tmp_path).save()
     load_project(window._app_state, tmp_path)  # starts the size pass
     window.show()
     assert window.running_threads()
@@ -423,21 +423,21 @@ def test_quit_is_the_last_action_of_the_file_menu(window: MainWindow) -> None:
 
 
 @pytest.fixture
-def saved_project(tmp_path: Path) -> Project:
-    return Project.create(tmp_path / "saved")
+def saved_project(tmp_path: Path) -> ProjectSettings:
+    return ProjectSettings.create(tmp_path / "saved")
 
 
 @pytest.fixture
-def edited_window(window: RecordingWindow, saved_project: Project, load_project) -> RecordingWindow:
+def edited_window(window: RecordingWindow, saved_project: ProjectSettings, load_project) -> RecordingWindow:
     """A window whose open project has a change that is not yet written."""
     load_project(window._app_state, saved_project.folder)
     window._app_state.save_project_fields(min_conf=0.42)
-    assert Project.load(saved_project.folder).min_conf != 0.42
+    assert ProjectSettings.load(saved_project.folder).min_conf != 0.42
     return window
 
 
 def test_reopening_the_open_project_keeps_its_pending_changes(
-    qtbot, edited_window: RecordingWindow, saved_project: Project
+    qtbot, edited_window: RecordingWindow, saved_project: ProjectSettings
 ) -> None:
     edited_window._open_folder(saved_project.folder, confirm_create=False)
     qtbot.waitUntil(lambda: edited_window._project_load_thread is None)
@@ -445,9 +445,9 @@ def test_reopening_the_open_project_keeps_its_pending_changes(
     assert edited_window._app_state.project.min_conf == 0.42
 
 
-def test_quitting_writes_the_pending_project_changes(edited_window: RecordingWindow, saved_project: Project) -> None:
+def test_quitting_writes_the_pending_project_changes(edited_window: RecordingWindow, saved_project: ProjectSettings) -> None:
     edited_window.close()
-    assert Project.load(saved_project.folder).min_conf == 0.42
+    assert ProjectSettings.load(saved_project.folder).min_conf == 0.42
 
 
 @pytest.mark.usefixtures("short_save_delays")
@@ -461,7 +461,7 @@ def test_a_failed_save_when_quitting_shows_no_error(
 
 
 def test_the_end_of_the_os_session_writes_the_pending_project_changes(
-    qtbot, saved_project: Project, load_project
+    qtbot, saved_project: ProjectSettings, load_project
 ) -> None:
     app = QCoreApplication.instance()
     assert isinstance(app, QGuiApplication)
@@ -475,13 +475,13 @@ def test_the_end_of_the_os_session_writes_the_pending_project_changes(
     load_project(window._app_state, saved_project.folder)
     window._app_state.save_project_fields(min_conf=0.42)
     window._on_commit_data_request(cast(QSessionManager, None))
-    assert Project.load(saved_project.folder).min_conf == 0.42
+    assert ProjectSettings.load(saved_project.folder).min_conf == 0.42
 
 
 def test_leaving_the_app_writes_the_pending_project_changes(
-    edited_window: RecordingWindow, saved_project: Project
+    edited_window: RecordingWindow, saved_project: ProjectSettings
 ) -> None:
     app = QCoreApplication.instance()
     assert isinstance(app, QGuiApplication)
     app.applicationStateChanged.emit(Qt.ApplicationState.ApplicationInactive)
-    assert Project.load(saved_project.folder).min_conf == 0.42
+    assert ProjectSettings.load(saved_project.folder).min_conf == 0.42

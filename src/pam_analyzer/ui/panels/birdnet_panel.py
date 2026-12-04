@@ -27,7 +27,7 @@ from ...domain import (
     Campaign,
     FilterMode,
     ModelInfo,
-    Project,
+    ProjectSettings,
     RunStatus,
 )
 from ...domain import detection_schema as schema
@@ -183,7 +183,7 @@ class BirdNetPanel(QWidget):
         self._select_runner(key)
         self._app_state.save_project_fields(analysis_model=key)
 
-    def _render_project(self, project: Project | None) -> None:
+    def _render_project(self, project: ProjectSettings | None) -> None:
         if project is None:
             self.ui.campaign_combo.clear()
             self._set_campaign_caption("")
@@ -193,7 +193,7 @@ class BirdNetPanel(QWidget):
         self._restore_model_from_project(project)
         self._rebuild_campaign_combo(self._app_state.campaigns)
 
-    def _restore_model_from_project(self, project: Project) -> None:
+    def _restore_model_from_project(self, project: ProjectSettings) -> None:
         """Select the model the project was last saved with, if still available.
 
         A project saved with a model that no longer ships (renamed, removed)

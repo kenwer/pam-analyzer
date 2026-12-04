@@ -17,7 +17,7 @@ from ..domain import (
     CardImportResult,
     FilterMode,
     LatLon,
-    Project,
+    ProjectSettings,
 )
 from ..infrastructure import discover_analysis_inventory
 from ..workers import AudioInventoryRefresher
@@ -31,16 +31,16 @@ class AppState(QObject):
     """The open project and the state derived from it, shared by every panel.
 
     AppState owns everything the user edits and decides when it is saved: the
-    open Project and the ReviewSession of the detections under review. Panels
+    open ProjectSettings and the ReviewSession of the detections under review. Panels
     change the project only through update_project or save_project_fields,
-    never with Project.save(). Both write the change once edits pause.
+    never with ProjectSettings.save(). Both write the change once edits pause.
 
     AppState saves pending changes before another project replaces the open
     one and before a campaign folder is renamed or deleted. The window calls
     flush before it loads a project or loses focus, and flush_before_quitting.
     """
 
-    projectChanged = Signal(object)  # Project | None
+    projectChanged = Signal(object)  # ProjectSettings | None
     campaignsChanged = Signal(list)  # list[Campaign]
     statusMessage = Signal(str)
     errorOccurred = Signal(str)
@@ -60,7 +60,7 @@ class AppState(QObject):
         audio_refresher: AudioInventoryRefresher | None = None,
     ) -> None:
         super().__init__(parent)
-        self._project: Project | None = None
+        self._project: ProjectSettings | None = None
         self._campaigns: list[Campaign] = []
         self._analysis_inventory: AnalysisInventory | None = None
         self._import_results: list[CardImportResult] = []
@@ -75,7 +75,7 @@ class AppState(QObject):
         self._review.errorOccurred.connect(self.errorOccurred)
 
     @property
-    def project(self) -> Project | None:
+    def project(self) -> ProjectSettings | None:
         return self._project
 
     @property
@@ -96,7 +96,7 @@ class AppState(QObject):
 
     def apply_loaded_project(
         self,
-        project: Project,
+        project: ProjectSettings,
         campaigns: list[Campaign],
         audio_inventory: AudioInventory,
         analysis_inventory: AnalysisInventory | None,
@@ -127,7 +127,7 @@ class AppState(QObject):
 
     def create_project(self, folder: Path) -> None:
         try:
-            project = Project.create(folder)
+            project = ProjectSettings.create(folder)
         except Exception as exc:
             self.errorOccurred.emit(f"Failed to create {folder.name}: {exc}")
             return
@@ -135,7 +135,7 @@ class AppState(QObject):
         self.refresh_campaigns()
         self.statusMessage.emit(f"Created {project.name}")
 
-    def update_project(self, project: Project) -> None:
+    def update_project(self, project: ProjectSettings) -> None:
         """Apply a user edit of the open project and broadcast projectChanged.
 
         Deliberately does not go through _apply_project: that clears
@@ -154,7 +154,7 @@ class AppState(QObject):
         self.refresh_campaigns()
 
     def save_project_fields(self, **fields: object) -> None:
-        """Apply partial Project edits and schedule a write, without a projectChanged broadcast.
+        """Apply partial ProjectSettings edits and schedule a write, without a projectChanged broadcast.
 
         Used by settings editors (analysis model, min confidence, overlap,
         playback padding, the Examine view) that update their own widgets, so
@@ -343,7 +343,7 @@ class AppState(QObject):
         _log.debug("refresh_campaigns: %s", [c.name for c in campaigns])
         self._apply_campaigns(campaigns)
 
-    def _apply_project(self, project: Project | None) -> None:
+    def _apply_project(self, project: ProjectSettings | None) -> None:
         # Before the replacement, else the old project's pending changes are lost.
         self._saver.flush(wait=True)
         self._saver.discard()
@@ -368,7 +368,7 @@ class AppState(QObject):
         self._campaigns = campaigns
         self.campaignsChanged.emit(list(campaigns))
 
-    def _edit_project(self, project: Project) -> bool:
+    def _edit_project(self, project: ProjectSettings) -> bool:
         """Take project as the open project and schedule its write. False if nothing changed."""
         if self._project is None or project == self._project:
             return False

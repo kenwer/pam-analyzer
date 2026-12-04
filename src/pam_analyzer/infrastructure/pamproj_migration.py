@@ -25,7 +25,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..domain import Project, paths
+from ..domain import ProjectSettings, paths
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ class LegacyProject:
     pamproj_path: Path
     audio_root: Path
     output_base: Path
-    project: Project  # new-style entity: folder=audio_root, settings carried over
+    project: ProjectSettings  # new-style entity: folder=audio_root, settings carried over
 
 
 @dataclass(frozen=True)
@@ -96,8 +96,8 @@ def load_legacy(pamproj_path: Path, *, audio_root: Path | None = None) -> Legacy
     output_base = Path(out_raw) if out_raw else audio_root / f"{pamproj_path.stem}-detections"
 
     # The settings subset of the legacy schema is identical to the current
-    # one; Project.from_table drops the legacy path keys and fills defaults.
-    project = Project.from_table(audio_root, table)
+    # one; ProjectSettings.from_table drops the legacy path keys and fills defaults.
+    project = ProjectSettings.from_table(audio_root, table)
     return LegacyProject(
         pamproj_path=pamproj_path,
         audio_root=audio_root,

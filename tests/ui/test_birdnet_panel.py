@@ -16,7 +16,7 @@ from pam_analyzer.domain import (
     DetectionStore,
     FilterMode,
     LatLon,
-    Project,
+    ProjectSettings,
     RunStatus,
 )
 from pam_analyzer.infrastructure.http_download import DownloadCancelled, DownloadError
@@ -115,7 +115,7 @@ def project_and_campaigns(tmp_path: Path):
     ]
     for c in campaigns:
         c.create()
-    proj = Project(folder=project_folder)
+    proj = ProjectSettings(folder=project_folder)
     proj.save()
     return proj, campaigns
 
@@ -426,7 +426,7 @@ def test_cancelled_before_any_csv_returns_to_idle(panel: BirdNetPanel, state: Ap
 def test_loads_previous_results_from_disk(qtbot, tmp_path: Path, load_project):
     """Opening a project that already has detection CSVs should surface them
     in the BirdNET panel without the user re-running analysis."""
-    proj = Project(folder=tmp_path / "loaded")
+    proj = ProjectSettings(folder=tmp_path / "loaded")
     proj.save()
 
     campaign_dir = proj.folder / "alpha"
@@ -460,7 +460,7 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, tmp_path: Path, l
     has to keep reading them. The Model column and the filename suffix are
     what tell the user which model each row came from.
     """
-    proj = Project(folder=tmp_path / "dual")
+    proj = ProjectSettings(folder=tmp_path / "dual")
     proj.save()
 
     campaign_dir = proj.folder / "alpha"
@@ -490,7 +490,7 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, tmp_path: Path, load_p
     the upgrade path, where a campaign carries detections from BirdNET 2.4
     and Perch 2.0 that the app can still read but can no longer produce.
     """
-    proj = Project(folder=tmp_path / "seq")
+    proj = ProjectSettings(folder=tmp_path / "seq")
     proj.save()
     campaign_dir = proj.folder / "alpha"
     campaign_dir.mkdir(parents=True)
@@ -547,7 +547,7 @@ def test_project_switch_clears_stale_results(panel: BirdNetPanel, state: AppStat
     assert state.analysis_inventory is not None
 
     # Build a second project on disk and switch to it.
-    other = Project(folder=tmp_path / "other")
+    other = ProjectSettings(folder=tmp_path / "other")
     other.save()
     load_project(state, other.folder)
 
@@ -580,7 +580,7 @@ def test_selecting_a_model_switches_runner_and_persists(panel: BirdNetPanel, pro
     assert panel._runner.model_key == ALT_MODEL_KEY
     assert panel.ui.run_button.text() == f"Run {ALT_MODEL_KEY}"
     panel._app_state.flush()
-    assert Project.load(proj.folder).analysis_model == ALT_MODEL_KEY
+    assert ProjectSettings.load(proj.folder).analysis_model == ALT_MODEL_KEY
 
 
 def test_project_saved_with_an_unknown_model_falls_back(qtbot, tmp_path, load_project):
@@ -591,7 +591,7 @@ def test_project_saved_with_an_unknown_model_falls_back(qtbot, tmp_path, load_pr
     """
     folder = tmp_path / "retired"
     folder.mkdir()
-    Project(folder=folder, analysis_model="Perch-2.0").save()
+    ProjectSettings(folder=folder, analysis_model="Perch-2.0").save()
 
     state = AppState()
     p = _make_panel(state)
@@ -599,7 +599,7 @@ def test_project_saved_with_an_unknown_model_falls_back(qtbot, tmp_path, load_pr
     load_project(state, folder)
 
     assert p._runner.model_key == DEFAULT_MODEL_KEY
-    assert Project.load(folder).analysis_model == "Perch-2.0"
+    assert ProjectSettings.load(folder).analysis_model == "Perch-2.0"
 
 
 def _snap(phase: str, done: int, total: int, detail: str | None = None) -> AnalysisProgressSnapshot:

@@ -22,7 +22,7 @@ from pam_analyzer.domain import (
     CampaignRunResult,
     CancelledError,
     FilterMode,
-    Project,
+    ProjectSettings,
     RunStatus,
 )
 from pam_analyzer.infrastructure.http_download import DownloadCancelled, DownloadError
@@ -68,7 +68,7 @@ class FakeRunner:
 
 
 def _worker(runner: FakeRunner, tmp_path: Path, *, preferred_lang: str = "en") -> AnalysisWorker:
-    project = Project(folder=tmp_path, preferred_species_lang=preferred_lang)
+    project = ProjectSettings(folder=tmp_path, preferred_species_lang=preferred_lang)
     campaigns = [Campaign(name="X", folder=tmp_path / "X", species_filter_mode=FilterMode.LOCATION)]
     return AnalysisWorker(runner, project, campaigns, AnalysisSettings())
 

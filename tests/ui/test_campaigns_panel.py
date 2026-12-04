@@ -13,7 +13,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
-from pam_analyzer.domain import AudioInventory, Campaign, FilterMode, LatLon, Project
+from pam_analyzer.domain import AudioInventory, Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import DetectedCard, ImportSource
 from pam_analyzer.infrastructure import AudioImporter
 from pam_analyzer.ui.app_state import AppState
@@ -41,7 +41,7 @@ class _NeverResolvingRefresher(AudioInventoryRefresher):
 
 
 @pytest.fixture
-def project_with_campaign(tmp_path: Path) -> tuple[Project, Campaign]:
+def project_with_campaign(tmp_path: Path) -> tuple[ProjectSettings, Campaign]:
     project_folder = tmp_path / "proj"
     project_folder.mkdir()
     campaign = Campaign(
@@ -51,7 +51,7 @@ def project_with_campaign(tmp_path: Path) -> tuple[Project, Campaign]:
         location=LatLon(48.0, 11.0),
     )
     campaign.create()
-    proj = Project(folder=project_folder)
+    proj = ProjectSettings(folder=project_folder)
     proj.save()
     return proj, campaign
 
@@ -343,7 +343,7 @@ def test_campaign_switch_while_watching_prompts(
     assert not panel.is_busy()
 
 
-def _add_campaign(proj: Project, name: str) -> Campaign:
+def _add_campaign(proj: ProjectSettings, name: str) -> Campaign:
     campaign = Campaign(
         name=name,
         folder=proj.folder / name,
@@ -463,7 +463,7 @@ def test_inventory_clears_when_project_switches(
     state.refresh_audio_inventory()
     _wait_campaign_files(qtbot, state, "alpha", 1)
 
-    other = Project(folder=tmp_path / "other")
+    other = ProjectSettings(folder=tmp_path / "other")
     other.save()
     load_project(state, other.folder)
 
@@ -725,8 +725,8 @@ def test_loading_another_project_shows_overview(
 
     other = tmp_path / "other"
     other.mkdir()
-    Project(folder=other).save()
-    _add_campaign(Project(folder=other), "gamma")
+    ProjectSettings(folder=other).save()
+    _add_campaign(ProjectSettings(folder=other), "gamma")
     load_project(state, other)
 
     assert panel._model.item(0).text() == "gamma"

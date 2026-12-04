@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..domain import AnalysisRunner, Project, logging_setup, paths, shared_locales
+from ..domain import AnalysisRunner, ProjectSettings, logging_setup, paths, shared_locales
 from ..domain.audio_import import ImportSource
 from ..infrastructure import (
     AudioRootNotFound,
@@ -597,7 +597,7 @@ class MainWindow(QMainWindow):
 
     # state reactions
 
-    def _on_project_changed(self, project: Project | None) -> None:
+    def _on_project_changed(self, project: ProjectSettings | None) -> None:
         self._refresh_action_state(project)
         if project is None:
             self.setWindowTitle(f"PAM Analyzer {__version__}")

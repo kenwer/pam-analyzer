@@ -30,7 +30,7 @@ from pam_analyzer.domain import (
     AnalysisProgressSnapshot,
     AnalysisRunResult,
     Campaign,
-    Project,
+    ProjectSettings,
     RunStatus,
     detection_schema,
     paths,
@@ -161,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
             paths.PROJECT_FILENAME,
         )
         return 1
-    project = Project.load(project_folder)
+    project = ProjectSettings.load(project_folder)
 
     # Same runner class the GUI uses, which is what keeps output identical.
     runner = Birdnet30Runner()
