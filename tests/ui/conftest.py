@@ -12,6 +12,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QSettings, Qt, QThread
 from PySide6.QtGui import QCloseEvent
 
+from pam_analyzer.app.services import Services
 from pam_analyzer.domain import ProjectSettings
 from pam_analyzer.infrastructure import AudioImporter, ProjectLoadResult
 from pam_analyzer.ui import auto_saver
@@ -33,12 +34,16 @@ class RecordingWindow(MainWindow):
         self.closed = event.isAccepted()
 
 
-def make_main_window(runner: FakeRunner | None = None, importer: AudioImporter | None = None) -> RecordingWindow:
+def make_main_window(
+    services: Services, runner: FakeRunner | None = None, importer: AudioImporter | None = None
+) -> RecordingWindow:
     return RecordingWindow(
         AppState(),
         {DEFAULT_MODEL_KEY: runner or FakeRunner()},
         ImportOrchestrator(importer or AudioImporter(), FakeScanner()),
         AppSettings(),
+        services.tasks,
+        services.notifier,
     )
 
 

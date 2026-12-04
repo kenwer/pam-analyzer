@@ -4,7 +4,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Slot
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -37,6 +37,7 @@ from ..infrastructure import (
     migrate,
     models_folder,
 )
+from ..runtime import Notifier, TaskRunner, TaskScope
 from ..workers import ImportOrchestrator, ProjectLoadWorker, ReadOnlyThread
 from .app_state import AppState
 from .dialogs.about_dialog import show_about_dialog
@@ -54,6 +55,7 @@ from .ui_main_window import Ui_MainWindow
 _log = logging.getLogger(__name__)
 
 _CLOSE_TIMEOUT_S = 10.0  # then main() exits without Qt teardown
+_LEAVE_TIMEOUT_S = 5.0  # a hung network mount delays a project switch by at most this
 
 LOG_LEVEL_NAMES = ("Debug", "Info", "Warning", "Error", "Critical")
 
@@ -65,6 +67,8 @@ class MainWindow(QMainWindow):
         analysis_runners: Mapping[str, AnalysisRunner],
         import_orchestrator: ImportOrchestrator,
         settings: AppSettings,
+        tasks: TaskRunner,
+        notifier: Notifier,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -78,6 +82,8 @@ class MainWindow(QMainWindow):
         import_orchestrator.setParent(self)
         self._import_orchestrator = import_orchestrator
         self._settings = settings
+        self._tasks = tasks
+        self._notifier = notifier
         self._analysis_running = False
         self._import_running = False
 
@@ -201,6 +207,9 @@ class MainWindow(QMainWindow):
     def _wire_state(self) -> None:
         self._app_state.statusMessage.connect(lambda msg: self.ui.status_bar.showMessage(msg, 5000))
         self._app_state.errorOccurred.connect(lambda msg: show_error_toast(self, "Error", msg, duration=0))
+        self._notifier.message.connect(self._show_message)
+        self._notifier.error.connect(self._show_error)
+        self._tasks.activitiesChanged.connect(self._update_tab_lock)
         self._app_state.projectChanged.connect(self._on_project_changed)
         self._app_state.analysisStarted.connect(self._on_analysis_started)
         self._app_state.analysisFinished.connect(self._on_analysis_finished)
@@ -210,6 +219,14 @@ class MainWindow(QMainWindow):
             # Qt 6 sends no closeEvent when the OS session ends, only commitDataRequest.
             app.commitDataRequest.connect(self._on_commit_data_request)
             app.applicationStateChanged.connect(self._on_application_state_changed)
+
+    @Slot(str)
+    def _show_message(self, text: str) -> None:
+        self.ui.status_bar.showMessage(text, 5000)
+
+    @Slot(str, str)
+    def _show_error(self, title: str, text: str) -> None:
+        show_error_toast(self, title, text, duration=0)
 
     def _on_analysis_started(self, model_key: str) -> None:
         self._analysis_running = True
@@ -236,8 +253,9 @@ class MainWindow(QMainWindow):
         self._update_tab_lock()
         self.ui.status_bar.clearMessage()
 
+    @Slot()
     def _update_tab_lock(self) -> None:
-        locked = self._analysis_running or self._import_running
+        locked = self._analysis_running or self._import_running or bool(self._tasks.exclusive_activity)
         tab_bar = self.ui.tab_widget.tabBar()
         current = self.ui.tab_widget.currentIndex()
         for i in range(self.ui.tab_widget.count()):
@@ -638,30 +656,39 @@ class MainWindow(QMainWindow):
         return [t for t in self.findChildren(QThread) if t.isRunning()]
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Hide at once, then close once every writing worker thread has finished.
+        """Hide at once, then close once every writing task and worker thread has finished.
 
-        Every worker thread parented under the window is interrupted and the close
-        is retried until none runs or the deadline passes. A ReadOnlyThread is not
-        waited for, main() exits past it. The spectrogram's unparented render
-        thread stops later, when main() deletes the window.
+        TaskRunner's scopes are drained and its writers waited for once,
+        blocking, as a pool task needs no event loop to return. Every worker
+        thread parented under the window is interrupted and the close is
+        retried until none runs or the deadline passes. Read-only tasks and a
+        ReadOnlyThread are not waited for, main() exits past them. The
+        spectrogram's unparented render thread stops later, when main()
+        deletes the window.
         """
-        if self._close_deadline is None:
-            busy = self._busy_labels() + self._model_downloads.labels()
+        first_attempt = self._close_deadline is None
+        if first_attempt:
+            busy = [*self._tasks.activity_labels(), *self._busy_labels(), *self._model_downloads.labels()]
             if busy and not self._confirm_stop(busy, "Quit", "Quitting"):
                 event.ignore()
                 return
             self._settings.window_geometry = self.saveGeometry()
             self._app_state.flush_before_quitting()
             self._close_deadline = time.monotonic() + _CLOSE_TIMEOUT_S
+            self._tasks.drain()
+        deadline = self._close_deadline
+        assert deadline is not None
         self._import_orchestrator.stop_watching()  # else a finishing card starts the next one
         running = self.running_threads()
         for thread in running:
             thread.requestInterruption()  # stops a busy run()
             thread.quit()  # stops an idle event loop
-        writing = [t for t in running if not isinstance(t, ReadOnlyThread)]
-        if writing and time.monotonic() < self._close_deadline:
-            event.ignore()
+        if first_attempt:
             self.hide()
+            self._tasks.wait_for_writers(None, max(0.0, deadline - time.monotonic()))
+        writing = [t for t in running if not isinstance(t, ReadOnlyThread) and t.isRunning()]
+        if writing and time.monotonic() < deadline:
+            event.ignore()
             QTimer.singleShot(100, self, self.close)  # dropped if the window is deleted
             return
         if writing:
@@ -675,12 +702,11 @@ class MainWindow(QMainWindow):
         return [label for panel in (self._birdnet_panel, self._campaigns_panel) if (label := panel.busy_label())]
 
     def _confirm_cancel_running(self) -> bool:
-        busy = self._busy_labels()
-        if not busy:
-            return True
-        if not self._confirm_stop(busy, "Switch projects", "Switching projects"):
+        panels_busy = self._busy_labels()
+        busy = [*self._tasks.activity_labels(TaskScope.PROJECT), *panels_busy]
+        if busy and not self._confirm_stop(busy, "Switch projects", "Switching projects"):
             return False
-        self._cancel_all_workers()
+        self._cancel_all_workers(stop_panels=bool(panels_busy))
         return True
 
     def _confirm_stop(self, busy: list[str], action: str, doing: str) -> bool:
@@ -700,12 +726,17 @@ class MainWindow(QMainWindow):
         box.exec()
         return box.clickedButton() is action_btn
 
-    def _cancel_all_workers(self) -> None:
+    def _cancel_all_workers(self, *, stop_panels: bool) -> None:
+        """Stop the open project's work. Model installs belong to no project and keep running."""
         self.ui.status_bar.showMessage("Cancelling background tasks…", 0)
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            self._birdnet_panel.request_shutdown()
-            self._campaigns_panel.request_shutdown()
+            self._tasks.drain(TaskScope.PROJECT)
+            if stop_panels:
+                self._birdnet_panel.request_shutdown()
+                self._campaigns_panel.request_shutdown()
+            self._tasks.wait_for_writers(TaskScope.PROJECT, _LEAVE_TIMEOUT_S)
+            self._tasks.resume(TaskScope.PROJECT)
         finally:
             QApplication.restoreOverrideCursor()
             self.ui.status_bar.clearMessage()

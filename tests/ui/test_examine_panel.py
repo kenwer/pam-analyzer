@@ -756,8 +756,8 @@ def test_closing_the_project_saves_a_pending_edit(panel: ExaminePanel, project) 
     assert "true" in csv_path.read_text(encoding="utf-8")
 
 
-def test_quitting_saves_a_pending_edit(qtbot, project, load_project) -> None:
-    window = make_main_window()
+def test_quitting_saves_a_pending_edit(qtbot, services, project, load_project) -> None:
+    window = make_main_window(services)
     qtbot.addWidget(window)
     load_project(window._app_state, project.folder)
     QCoreApplication.processEvents()

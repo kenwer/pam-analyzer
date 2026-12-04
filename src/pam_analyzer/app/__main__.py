@@ -65,23 +65,29 @@ from ..ui.main_window import MainWindow  # noqa: E402
 from ..ui.settings import AppSettings  # noqa: E402
 from ..ui.update_controller import UpdateController  # noqa: E402
 from ..workers import ImportOrchestrator  # noqa: E402
+from .services import Services  # noqa: E402
 
 _STARTUP.mark("ui imports")
 
 
-def build_main_window(settings: AppSettings) -> MainWindow:
+def build_main_window(settings: AppSettings) -> tuple[MainWindow, Services]:
+    """Construct the services and the window and wire them together. The caller owns both."""
+    services = Services()
     analysis_runners = {r.model_key: r for r in (Birdnet24Runner(), Birdnet30Runner(), PerchRunner())} # Insertion order is the combo order
     sdcard_scanner = PsutilSdCardScanner()
     audio_importer = AudioImporter()
     import_orchestrator = ImportOrchestrator(audio_importer, sdcard_scanner)
 
     app_state = AppState()
-    return MainWindow(
+    window = MainWindow(
         app_state,
         analysis_runners,
         import_orchestrator,
         settings,
+        services.tasks,
+        services.notifier,
     )
+    return window, services
 
 
 STARTUP_CHECK_TEXT = "Check for Updates at Startup"
@@ -136,7 +142,7 @@ def main() -> int:
     app.setOrganizationName("PAM Analyzer")
     app.setWindowIcon(QIcon(":/icons/icon.svg"))
     _STARTUP.mark("qt app")
-    window = build_main_window(settings)
+    window, services = build_main_window(settings)
     _STARTUP.mark("main window")
 
     if "__compiled__" in globals():
@@ -164,14 +170,17 @@ def main() -> int:
     exit_code = app.exec()
     # Only reached once the close went through, so a declined quit applies nothing
     updater.apply_pending_update()
-    if window.running_threads():
+    # A counter, not a property updated by signals, as queued signals are no longer delivered here
+    if services.tasks.running_count() > 0 or window.running_threads():
         settings.sync()  # os._exit skips the QSettings destructor that would write it
         logging.shutdown()
-        os._exit(exit_code)  # Skip all Qt teardown: deleting a running QThread aborts
+        os._exit(exit_code)  # Skip all Qt teardown: deleting a running QThread or the task pool blocks or aborts
     # Signal-connected lambdas keep the window referenced from C++, where gc
     # cannot see them. Deleting it fires each widget's destroyed signal, which
-    # stops threads like the spectrogram renderer.
+    # stops threads like the spectrogram renderer. Views go first, as they
+    # hold connections to the services.
     shiboken6.delete(window)
+    shiboken6.delete(services)
     # Explicit rather than `del app` as a lingering reference would leave it to PySide6's
     # atexit hook, which destroys it after Qt internals are freed and segfaults.
     shiboken6.delete(app)

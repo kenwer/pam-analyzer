@@ -7,15 +7,17 @@ headless CI works the same as a developer laptop.
 import gc
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
 import pytest
+import shiboken6
 import soundfile as sf
 from PySide6.QtCore import QCoreApplication, QObject, QThread
 from PySide6.QtQuickWidgets import QQuickWidget
 
+from pam_analyzer.app.services import Services
 from pam_analyzer.domain import (
     AnalysisProgress,
     AnalysisRunResult,
@@ -38,6 +40,7 @@ from pam_analyzer.infrastructure.birdnet_2_4_runner import MODEL_KEY as MODEL_KE
 from pam_analyzer.infrastructure.birdnet_3_0_runner import MODEL_KEY as MODEL_KEY_V3_0
 from pam_analyzer.infrastructure.update.feed import Update
 from pam_analyzer.infrastructure.update.install import LinuxAppInstall
+from pam_analyzer.runtime import TaskRunner
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # Models come from `poe prewarm`, so a lib download during tests means a file it
@@ -163,6 +166,34 @@ def stop_worker_threads(owner: QObject) -> None:
         thread.requestInterruption()  # stops a busy run()
         thread.quit()  # stops an idle event loop
         thread.wait()
+
+
+# How long the services fixture gives cancelled read-only tasks to return
+TASK_TEARDOWN_TIMEOUT_S = 5.0
+
+
+@pytest.fixture
+def services(qapp) -> Iterator[Services]:
+    """A Services of the test's own, so its TaskRunner and private pool.
+
+    Teardown drains every scope and waits for the tasks. A test that leaves
+    one running fails here rather than as a flake in a later test.
+    """
+    owned = Services()
+    yield owned
+    runners = owned.findChildren(TaskRunner)
+    for runner in runners:
+        runner.drain()
+    deadline = time.monotonic() + TASK_TEARDOWN_TIMEOUT_S
+    for runner in runners:
+        assert runner.wait_for_writers(None, max(0.0, deadline - time.monotonic())), "a writing task never returned"
+    while any(runner.running_count() for runner in runners) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    left = sum(runner.running_count() for runner in runners)
+    if left:
+        # Not deleted: deleting the pool would block until the task returns
+        pytest.fail(f"{left} tasks still running at teardown")
+    shiboken6.delete(owned)
 
 
 def _drain_qt_events() -> None:

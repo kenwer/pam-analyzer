@@ -1,6 +1,7 @@
 """pytest-qt tests for MainWindow behaviour that spans several panels."""
 
 import threading
+import time
 from pathlib import Path
 from typing import cast
 
@@ -9,8 +10,10 @@ import shiboken6
 from PySide6.QtCore import SIGNAL, QCoreApplication, Qt
 from PySide6.QtGui import QGuiApplication, QKeySequence, QSessionManager
 
+from pam_analyzer.app.services import Services
 from pam_analyzer.domain import AnalysisRunResult, Campaign, FilterMode, ProjectSettings, RunStatus, paths
 from pam_analyzer.infrastructure.http_download import DownloadCancelled
+from pam_analyzer.runtime import TaskContext, TaskScope
 from pam_analyzer.ui import main_window
 from pam_analyzer.ui.main_window import MainWindow
 from pam_analyzer.widgets.spectrogram_widget import SpectrogramWidget
@@ -27,8 +30,8 @@ from tests.ui.conftest import FlakySave, RecordingWindow, make_main_window
 
 
 @pytest.fixture
-def window(qtbot) -> RecordingWindow:
-    w = make_main_window()
+def window(qtbot, services) -> RecordingWindow:
+    w = make_main_window(services)
     qtbot.addWidget(w)
     return w
 
@@ -213,9 +216,9 @@ class _DownloadUntilCancelled(FakeRunner):
         raise DownloadCancelled
 
 
-def _window_downloading(qtbot, tmp_path: Path, load_project) -> RecordingWindow:
+def _window_downloading(qtbot, services, tmp_path: Path, load_project) -> RecordingWindow:
     runner = _DownloadUntilCancelled()
-    w = make_main_window(runner)
+    w = make_main_window(services, runner)
     qtbot.addWidget(w)
     ProjectSettings(folder=tmp_path).save()
     load_project(w._app_state, tmp_path)
@@ -224,8 +227,8 @@ def _window_downloading(qtbot, tmp_path: Path, load_project) -> RecordingWindow:
     return w
 
 
-def test_quitting_asks_before_stopping_a_model_download(qtbot, tmp_path: Path, load_project, confirm_stop) -> None:
-    w = _window_downloading(qtbot, tmp_path, load_project)
+def test_quitting_asks_before_stopping_a_model_download(qtbot, services, tmp_path: Path, load_project, confirm_stop) -> None:
+    w = _window_downloading(qtbot, services, tmp_path, load_project)
 
     w.close()
 
@@ -233,9 +236,9 @@ def test_quitting_asks_before_stopping_a_model_download(qtbot, tmp_path: Path, l
     assert confirm_stop == [[f"{FAKE_MODEL_INFO.name} model download"]]
 
 
-def test_switching_projects_leaves_a_model_download_running(qtbot, tmp_path: Path, load_project, confirm_stop) -> None:
+def test_switching_projects_leaves_a_model_download_running(qtbot, services, tmp_path: Path, load_project, confirm_stop) -> None:
     """Models belong to no project, so a switch neither asks nor stops the download."""
-    w = _window_downloading(qtbot, tmp_path, load_project)
+    w = _window_downloading(qtbot, services, tmp_path, load_project)
 
     assert w._confirm_cancel_running()
 
@@ -245,8 +248,8 @@ def test_switching_projects_leaves_a_model_download_running(qtbot, tmp_path: Pat
     qtbot.waitUntil(lambda: not w._model_downloads.labels())
 
 
-def _window_running_analysis(qtbot, tmp_path: Path, load_project, runner: FakeRunner) -> RecordingWindow:
-    w = make_main_window(runner)
+def _window_running_analysis(qtbot, services, tmp_path: Path, load_project, runner: FakeRunner) -> RecordingWindow:
+    w = make_main_window(services, runner)
     qtbot.addWidget(w)
     Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST).create()
     ProjectSettings(folder=tmp_path).save()
@@ -258,10 +261,10 @@ def _window_running_analysis(qtbot, tmp_path: Path, load_project, runner: FakeRu
 
 
 @pytest.fixture
-def stuck_analysis(qtbot, tmp_path: Path, load_project, confirm_stop):
+def stuck_analysis(qtbot, services, tmp_path: Path, load_project, confirm_stop):
     """A window whose analysis keeps running after the close interrupts it, until released."""
     runner = _StuckRunner()
-    w = _window_running_analysis(qtbot, tmp_path, load_project, runner)
+    w = _window_running_analysis(qtbot, services, tmp_path, load_project, runner)
     thread = w._birdnet_panel._thread
     assert thread is not None
     yield w, runner.release
@@ -292,9 +295,9 @@ def test_close_gives_up_on_a_stuck_analysis_after_the_deadline(stuck_analysis, q
     assert w.running_threads()
 
 
-def test_closing_cancels_a_running_analysis(qtbot, tmp_path: Path, load_project, confirm_stop) -> None:
+def test_closing_cancels_a_running_analysis(qtbot, services, tmp_path: Path, load_project, confirm_stop) -> None:
     runner = _RunnerUntilCancelled()
-    w = _window_running_analysis(qtbot, tmp_path, load_project, runner)
+    w = _window_running_analysis(qtbot, services, tmp_path, load_project, runner)
 
     assert not w.close()
 
@@ -304,9 +307,9 @@ def test_closing_cancels_a_running_analysis(qtbot, tmp_path: Path, load_project,
 
 
 def test_declining_the_quit_prompt_keeps_the_analysis_running(
-    qtbot, tmp_path: Path, load_project, monkeypatch
+    qtbot, services, tmp_path: Path, load_project, monkeypatch
 ) -> None:
-    w = _window_running_analysis(qtbot, tmp_path, load_project, _RunnerUntilCancelled())
+    w = _window_running_analysis(qtbot, services, tmp_path, load_project, _RunnerUntilCancelled())
     monkeypatch.setattr(MainWindow, "_confirm_stop", lambda *_a: False)
 
     assert not w.close()
@@ -374,9 +377,9 @@ def test_closing_does_not_wait_for_an_audio_size_pass(
     qtbot.waitUntil(lambda: not window.running_threads())  # the close still interrupted it
 
 
-def test_closing_during_a_folder_import_does_not_start_the_next_card(qtbot, tmp_path: Path, confirm_stop) -> None:
+def test_closing_during_a_folder_import_does_not_start_the_next_card(qtbot, services, tmp_path: Path, confirm_stop) -> None:
     importer = ImporterUntilCancelled()
-    w = make_main_window(importer=importer)
+    w = make_main_window(services, importer=importer)
     qtbot.addWidget(w)
     campaign = Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST)
     campaign.create()
@@ -392,10 +395,10 @@ def test_closing_during_a_folder_import_does_not_start_the_next_card(qtbot, tmp_
     assert importer.imported == ["CardA"]
 
 
-def test_deleting_a_closed_window_stops_the_spectrogram_render_thread(qtbot) -> None:
+def test_deleting_a_closed_window_stops_the_spectrogram_render_thread(qtbot, services) -> None:
     # Not qtbot.addWidget: the window's C++ side is deleted here, so qtbot's own
     # close at teardown would hit a deleted object.
-    w = make_main_window()
+    w = make_main_window(services)
     spectrogram = w.findChild(SpectrogramWidget)
     assert spectrogram is not None
     render_thread = spectrogram._thread
@@ -461,7 +464,7 @@ def test_a_failed_save_when_quitting_shows_no_error(
 
 
 def test_the_end_of_the_os_session_writes_the_pending_project_changes(
-    qtbot, saved_project: ProjectSettings, load_project
+    qtbot, services, saved_project: ProjectSettings, load_project
 ) -> None:
     app = QCoreApplication.instance()
     assert isinstance(app, QGuiApplication)
@@ -469,7 +472,7 @@ def test_the_end_of_the_os_session_writes_the_pending_project_changes(
     # the test counts the connection and calls the handler it leads to.
     commit_data = SIGNAL("commitDataRequest(QSessionManager&)")
     before = app.receivers(commit_data)
-    window = make_main_window()
+    window = make_main_window(services)
     qtbot.addWidget(window)
     assert app.receivers(commit_data) == before + 1
     load_project(window._app_state, saved_project.folder)
@@ -485,3 +488,88 @@ def test_leaving_the_app_writes_the_pending_project_changes(
     assert isinstance(app, QGuiApplication)
     app.applicationStateChanged.emit(Qt.ApplicationState.ApplicationInactive)
     assert ProjectSettings.load(saved_project.folder).min_conf == 0.42
+
+
+def test_the_quit_prompt_lists_the_task_runner_activities(
+    window: RecordingWindow, services: Services, qtbot, confirm_stop
+) -> None:
+    services.tasks.begin_activity("model install", scope=TaskScope.APP, exclusive=False)
+    window.show()
+
+    window.close()
+
+    qtbot.waitUntil(lambda: window.closed)
+    assert confirm_stop == [["model install"]]
+
+
+def test_declining_the_quit_prompt_keeps_the_tasks_running(
+    window: RecordingWindow, services: Services, monkeypatch
+) -> None:
+    services.tasks.begin_activity("analysis", scope=TaskScope.PROJECT, exclusive=True)
+    monkeypatch.setattr(MainWindow, "_confirm_stop", lambda *_a: False)
+    window.show()
+
+    assert not window.close()
+
+    assert window.isVisible()
+    assert services.tasks.start(lambda _ctx: None, writes=False) is not None
+
+
+def test_invariant_6_quitting_waits_for_a_writing_task(
+    window: RecordingWindow, services: Services, qtbot, confirm_stop
+) -> None:
+    started = threading.Event()
+    written = threading.Event()
+
+    def write(_ctx: TaskContext) -> None:
+        started.set()
+        time.sleep(0.05)  # cancelled, but a writer finishes its write
+        written.set()
+
+    services.tasks.start(write, writes=True)
+    assert started.wait(5)
+    window.show()
+
+    window.close()
+
+    assert written.is_set()  # the close blocked until the writer returned
+    qtbot.waitUntil(lambda: window.closed)
+    assert services.tasks.running_count() == 0
+
+
+def test_switching_projects_drains_the_project_tasks_and_asks_only_about_project_activities(
+    window: RecordingWindow, services: Services, qtbot, confirm_stop
+) -> None:
+    tasks = services.tasks
+    tasks.begin_activity("model install", scope=TaskScope.APP, exclusive=False)
+    tasks.begin_activity("SD-card watcher", scope=TaskScope.PROJECT, exclusive=True)
+    drained: list[TaskScope] = []
+    tasks.draining.connect(drained.append)
+
+    assert window._confirm_cancel_running()
+
+    assert confirm_stop == [["SD-card watcher"]]
+    assert drained == [TaskScope.PROJECT]
+    assert tasks.start(lambda _ctx: None, writes=False) is not None  # resumed
+
+
+def test_the_tabs_lock_while_an_exclusive_activity_runs(window: RecordingWindow, services: Services) -> None:
+    tab_bar = window.ui.tab_widget.tabBar()
+    activity = services.tasks.begin_activity("analysis", scope=TaskScope.PROJECT, exclusive=True)
+    assert activity is not None
+    current = window.ui.tab_widget.currentIndex()
+    assert [tab_bar.isTabEnabled(i) for i in range(tab_bar.count())] == [i == current for i in range(tab_bar.count())]
+
+    activity.end()
+
+    assert all(tab_bar.isTabEnabled(i) for i in range(tab_bar.count()))
+
+
+def test_notifier_messages_reach_the_status_bar_and_errors_a_toast(
+    window: RecordingWindow, services: Services, toasts
+) -> None:
+    services.notifier.post_message("Saved 3 edited detections.")
+    assert window.ui.status_bar.currentMessage() == "Saved 3 edited detections."
+
+    services.notifier.post_error("Could not save", "disk full")
+    assert toasts[-1][:3] == ("error", "Could not save", "disk full")

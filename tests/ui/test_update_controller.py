@@ -25,8 +25,8 @@ from tests.ui.conftest import make_main_window
 
 
 @pytest.fixture
-def window(qtbot):
-    win = make_main_window()
+def window(qtbot, services):
+    win = make_main_window(services)
     qtbot.addWidget(win)
     yield win
     stop_worker_threads(win)
