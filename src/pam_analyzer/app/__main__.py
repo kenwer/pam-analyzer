@@ -17,7 +17,7 @@ os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 # PySide6 before ..domain pulls in polars, or the frozen build recurses in PySide's import hook
 import shiboken6  # noqa: E402
 from PySide6.QtCore import QTimer  # noqa: E402
-from PySide6.QtGui import QAction, QIcon  # noqa: E402
+from PySide6.QtGui import QIcon  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 _STARTUP.mark("qt imports")
@@ -59,21 +59,28 @@ from ..infrastructure.update.install import detect_install  # noqa: E402
 
 _STARTUP.mark("infrastructure imports")
 
+from ..orchestrators import UpdateSource  # noqa: E402
 from ..ui import resources_rc  # noqa: F401, E402  registers :/icons/* resources
 from ..ui.app_state import AppState  # noqa: E402
 from ..ui.main_window import MainWindow  # noqa: E402
 from ..ui.settings import AppSettings  # noqa: E402
-from ..ui.update_controller import UpdateController  # noqa: E402
 from ..workers import ImportOrchestrator  # noqa: E402
 from .services import Services  # noqa: E402
 
 _STARTUP.mark("ui imports")
 
 
-def build_main_window(settings: AppSettings) -> tuple[MainWindow, Services]:
+def update_source(compiled: bool) -> UpdateSource:
+    """Where the in-app updater looks. A source run gets no install, so it only reports new versions."""
+    install = detect_install(sys.platform, Path(sys.executable), os.environ) if compiled else None
+    feed_url = os.environ.get("PAM_UPDATE_FEED_URL", DEFAULT_FEED_URL)
+    return UpdateSource(__version__, install, feed_url, release_asset_name())
+
+
+def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[MainWindow, Services]:
     """Construct the services and the window and wire them together. The caller owns both."""
     analysis_runners = {r.model_key: r for r in (Birdnet24Runner(), Birdnet30Runner(), PerchRunner())} # Insertion order is the combo order
-    services = Services(analysis_runners)
+    services = Services(analysis_runners, update_source(compiled))
     sdcard_scanner = PsutilSdCardScanner()
     audio_importer = AudioImporter()
     import_orchestrator = ImportOrchestrator(audio_importer, sdcard_scanner)
@@ -88,38 +95,10 @@ def build_main_window(settings: AppSettings) -> tuple[MainWindow, Services]:
         services.notifier,
         services.project,
         services.model_install,
+        services.app_update,
     )
     services.project.bind(app_state)
     return window, services
-
-
-STARTUP_CHECK_TEXT = "Check for Updates at Startup"
-
-
-def attach_updater(window: MainWindow, settings: AppSettings, compiled: bool) -> UpdateController:
-    """Give window the in-app updater and the switch for its startup check.
-
-    A source run gets no install, so it only reports new versions.
-    """
-    install = detect_install(sys.platform, Path(sys.executable), os.environ) if compiled else None
-    feed_url = os.environ.get("PAM_UPDATE_FEED_URL", DEFAULT_FEED_URL)
-    updater = UpdateController(window, __version__, install, feed_url, release_asset_name())
-    debug = window.ui.menu_debug.menuAction()
-    window.ui.menu_help.insertAction(debug, updater.action)
-
-    startup_check = QAction(STARTUP_CHECK_TEXT, window)
-    startup_check.setCheckable(True)
-    startup_check.setChecked(settings.check_updates_at_startup)
-
-    def store(checked: bool) -> None:
-        settings.check_updates_at_startup = checked
-
-    # triggered, not toggled, so the setChecked above writes nothing back
-    startup_check.triggered.connect(store)
-    window.ui.menu_help.insertAction(debug, startup_check)
-    window.ui.menu_help.insertSeparator(debug)
-    window.ui.status_bar.addPermanentWidget(updater.status_button)
-    return updater
 
 
 def main() -> int:
@@ -145,7 +124,7 @@ def main() -> int:
     app.setOrganizationName("PAM Analyzer")
     app.setWindowIcon(QIcon(":/icons/icon.svg"))
     _STARTUP.mark("qt app")
-    window, services = build_main_window(settings)
+    window, services = build_main_window(settings, compiled="__compiled__" in globals())
     _STARTUP.mark("main window")
 
     if "__compiled__" in globals():
@@ -153,9 +132,6 @@ def main() -> int:
         threading.Thread(
             target=remove_legacy_cache, args=(legacy_cache_dir(),), name="legacy-cache-cleanup", daemon=True
         ).start()
-
-    updater = attach_updater(window, settings, compiled="__compiled__" in globals())
-    _STARTUP.mark("updater")
 
     window.show()
     _STARTUP.mark("show")
@@ -169,10 +145,10 @@ def main() -> int:
     # the update check so a slow feed does not land in the measurement.
     QTimer.singleShot(0, log_startup)
     if settings.check_updates_at_startup:
-        QTimer.singleShot(0, updater.check)
+        QTimer.singleShot(0, services.app_update.check)
     exit_code = app.exec()
     # Only reached once the close went through, so a declined quit applies nothing
-    updater.apply_pending_update()
+    services.app_update.apply_pending_update()
     # A counter, not a property updated by signals, as queued signals are no longer delivered here
     if services.tasks.running_count() > 0 or window.running_threads():
         settings.sync()  # os._exit skips the QSettings destructor that would write it

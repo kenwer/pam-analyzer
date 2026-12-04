@@ -41,6 +41,7 @@ from pam_analyzer.infrastructure.birdnet_2_4_runner import MODEL_KEY as MODEL_KE
 from pam_analyzer.infrastructure.birdnet_3_0_runner import MODEL_KEY as MODEL_KEY_V3_0
 from pam_analyzer.infrastructure.update.feed import Update
 from pam_analyzer.infrastructure.update.install import LinuxAppInstall
+from pam_analyzer.orchestrators import UpdateSource
 from pam_analyzer.runtime import TaskRunner
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -179,14 +180,26 @@ def analysis_runners() -> Mapping[str, AnalysisRunner]:
     return {DEFAULT_MODEL_KEY: FakeRunner()}
 
 
+# An updater with no install, so it can only report new versions
+SOURCE_RUN_UPDATES = UpdateSource("0.8.0", None, "https://feed", "a.AppImage")
+
+
 @pytest.fixture
-def services(qapp, analysis_runners: Mapping[str, AnalysisRunner]) -> Iterator[Services]:
+def update_source() -> UpdateSource:
+    """Where the services fixture's updater looks. Override it for an install."""
+    return SOURCE_RUN_UPDATES
+
+
+@pytest.fixture
+def services(
+    qapp, analysis_runners: Mapping[str, AnalysisRunner], update_source: UpdateSource
+) -> Iterator[Services]:
     """A Services of the test's own, so its TaskRunner and private pool.
 
     Teardown drains every scope and waits for the tasks. A test that leaves
     one running fails here rather than as a flake in a later test.
     """
-    owned = Services(analysis_runners)
+    owned = Services(analysis_runners, update_source)
     yield owned
     runners = owned.findChildren(TaskRunner)
     for runner in runners:

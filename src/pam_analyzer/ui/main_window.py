@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QMainWindow,
     QMessageBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -37,26 +38,29 @@ from ..infrastructure import (
     migrate,
     models_folder,
 )
-from ..orchestrators import ModelInstallOrchestrator
+from ..orchestrators import AppUpdateOrchestrator, ModelInstallOrchestrator, UpdateState
 from ..runtime import Notifier, TaskRunner, TaskScope
 from ..session import Project
 from ..workers import ImportOrchestrator, ReadOnlyThread
 from .app_state import AppState
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
+from .dialogs.update_dialog import UpdateDialog
 from .panels.birdnet_panel import BirdNetPanel
 from .panels.campaigns_panel import CampaignsPanel
 from .panels.examine_panel import ExaminePanel
 from .panels.project_panel import ProjectPanel
 from .panels.welcome_panel import WelcomePanel
 from .settings import AppSettings
-from .toasts import show_error_toast, show_warning_toast
+from .toasts import show_error_toast, show_info_toast, show_warning_toast
 from .ui_main_window import Ui_MainWindow
 
 _log = logging.getLogger(__name__)
 
 _CLOSE_TIMEOUT_S = 10.0  # then main() exits without Qt teardown
 
+CHECK_FOR_UPDATES_TEXT = "Check for Updates..."
+STARTUP_CHECK_TEXT = "Check for Updates at Startup"
 LOG_LEVEL_NAMES = ("Debug", "Info", "Warning", "Error", "Critical")
 
 
@@ -71,6 +75,7 @@ class MainWindow(QMainWindow):
         notifier: Notifier,
         project: Project,
         model_install: ModelInstallOrchestrator,
+        app_update: AppUpdateOrchestrator,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -87,6 +92,7 @@ class MainWindow(QMainWindow):
         self._tasks = tasks
         self._notifier = notifier
         self._project = project
+        self._app_update = app_update
         self._analysis_running = False
         self._import_running = False
 
@@ -186,6 +192,122 @@ class MainWindow(QMainWindow):
         self.ui.action_keyboard_shortcuts.triggered.connect(self._on_keyboard_shortcuts)
         self.ui.action_about.triggered.connect(self._on_about)
         self._wire_log_level_menu()
+        self._wire_update_ui()
+
+    def _wire_update_ui(self) -> None:
+        """The update entries in the Help menu, between Keyboard Shortcuts and Debug, and the status bar link."""
+        debug = self.ui.menu_debug.menuAction()
+        self._update_action = QAction(CHECK_FOR_UPDATES_TEXT, self)
+        self._update_action.triggered.connect(self._on_update_activated)
+        self.ui.menu_help.insertAction(debug, self._update_action)
+        startup_check = QAction(STARTUP_CHECK_TEXT, self)
+        startup_check.setCheckable(True)
+        startup_check.setChecked(self._settings.check_updates_at_startup)
+        # triggered, not toggled, so the setChecked above writes nothing back
+        startup_check.triggered.connect(self._on_startup_check_triggered)
+        self.ui.menu_help.insertAction(debug, startup_check)
+        self.ui.menu_help.insertSeparator(debug)
+        # A QPushButton's macOS bezel would nearly double the status bar's height
+        self._update_button = QToolButton(self)
+        self._update_button.setFont(QApplication.font())  # QToolButton defaults to a 10pt font on macOS
+        self._update_button.clicked.connect(self._on_update_activated)
+        self._update_button.hide()
+        self.ui.status_bar.addPermanentWidget(self._update_button)
+        self._app_update.stateChanged.connect(self._on_update_state_changed)
+        self._app_update.progress.connect(self._on_update_progress)
+        self._app_update.checkFinished.connect(self._on_update_checked)
+
+    @Slot(bool)
+    def _on_startup_check_triggered(self, checked: bool) -> None:
+        self._settings.check_updates_at_startup = checked
+
+    def _update_version(self) -> str:
+        update = self._app_update.update
+        return update.version if update else ""
+
+    @Slot(object)
+    def _on_update_state_changed(self, state: UpdateState) -> None:
+        version = self._update_version()
+        texts = {
+            UpdateState.AVAILABLE: (f"Update to {version}", f"Update to {version}..."),
+            UpdateState.DOWNLOADING: (f"Downloading {version}...", "Downloading Update..."),
+            UpdateState.READY: ("Install and relaunch", "Install and Relaunch"),
+        }
+        status_text, action_text = texts.get(state, ("", CHECK_FOR_UPDATES_TEXT))
+        self._set_update_status(status_text)
+        self._update_action.setText(action_text)
+        self._update_action.setEnabled(state not in (UpdateState.CHECKING, UpdateState.DOWNLOADING))
+        if state is UpdateState.READY:
+            show_info_toast(
+                self,
+                "Update ready",
+                f"PAM Analyzer {version} is downloaded.",
+                links=[("Install and relaunch", self._install_update_and_relaunch)],
+            )
+
+    @Slot(object, object)
+    def _on_update_progress(self, done: int, total: int) -> None:
+        if total:
+            self._set_update_status(f"Downloading {self._update_version()}: {100 * done // total}%")
+
+    @Slot(bool, bool)
+    def _on_update_checked(self, found: bool, manual: bool) -> None:
+        if not found:
+            if manual:
+                version = self._app_update.current_version
+                show_info_toast(self, "You're up to date", f"PAM Analyzer {version} is the latest version")
+        elif self._app_update.state is UpdateState.AVAILABLE:
+            if manual:
+                self._show_update_dialog()
+            else:
+                show_info_toast(
+                    self,
+                    "Update available",
+                    f"PAM Analyzer {self._update_version()} is available.",
+                    links=[("What's new", self._show_update_dialog)],
+                )
+
+    def _set_update_status(self, text: str) -> None:
+        self._update_button.setText(text)
+        self._update_button.setVisible(bool(text))
+
+    def _show_update_dialog(self) -> None:
+        update = self._app_update.update
+        if update is None:
+            return
+        reason = self._app_update.block_reason()
+        if not UpdateDialog(update, self._app_update.current_version, reason, self).exec():
+            return
+        if reason:
+            QDesktopServices.openUrl(QUrl(update.page_url))
+        else:
+            self._app_update.start_download()
+
+    def _on_update_activated(self) -> None:
+        """The update menu action or the status bar link was clicked."""
+        state = self._app_update.state
+        if state is UpdateState.AVAILABLE:
+            self._show_update_dialog()
+        elif state is UpdateState.READY:
+            self._install_update_and_relaunch()
+        elif state is UpdateState.DOWNLOADING:
+            answer = QMessageBox.question(self, "Cancel update?", "Stop downloading the update?")
+            if answer == QMessageBox.StandardButton.Yes:
+                self._app_update.cancel_download()
+        else:
+            self._app_update.check(manual=True)
+
+    def _install_update_and_relaunch(self) -> None:
+        """Quit so main() applies the ready update. A declined quit applies nothing."""
+        if self._app_update.state is not UpdateState.READY:
+            return
+        if (blocker := self._app_update.restart_blocker()) is not None:
+            show_error_toast(self, *blocker)
+            return
+        self._app_update.apply_on_exit(True)
+        # A close retried while worker threads finish also returns False, but then the quit was accepted
+        if not self.close() and self._close_deadline is None:
+            self._app_update.apply_on_exit(False)
 
     def _wire_log_level_menu(self) -> None:
         levels = logging.getLevelNamesMapping()
