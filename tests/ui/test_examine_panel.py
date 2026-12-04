@@ -483,6 +483,61 @@ def test_entries_for_absent_columns_outlive_changes_to_present_ones(
     assert Project.load(project.folder).examine_view.table.filters == ()
 
 
+def test_the_chosen_campaign_is_restored_on_reopening(qtbot, panel: ExaminePanel, project: Project, load_project) -> None:
+    combo = panel.ui.campaign_combo
+    combo.setCurrentIndex(combo.findData("beta"))
+    panel._app_state.flush()
+    assert Project.load(project.folder).examine_view.campaign == "beta"
+
+    reopened = _new_panel(qtbot, load_project, project.folder)
+    assert reopened.ui.campaign_combo.currentData() == "beta"
+    assert reopened._model.rowCount() == 3
+
+    reopened.ui.campaign_combo.setCurrentIndex(0)
+    reopened._app_state.flush()
+    assert Project.load(project.folder).examine_view.campaign is None
+
+
+def test_the_chosen_campaign_follows_a_rename(panel: ExaminePanel, project: Project) -> None:
+    state = panel._app_state
+    combo = panel.ui.campaign_combo
+    combo.setCurrentIndex(combo.findData("beta"))
+    beta = next(c for c in state.campaigns if c.name == "beta")
+
+    state.rename_campaign(beta, "gamma")
+    QCoreApplication.processEvents()
+
+    assert combo.currentData() == "gamma"
+    assert panel._model.rowCount() == 3
+    state.flush()
+    assert Project.load(project.folder).examine_view.campaign == "gamma"
+
+
+def test_deleting_the_chosen_campaign_forgets_it(panel: ExaminePanel, project: Project) -> None:
+    state = panel._app_state
+    combo = panel.ui.campaign_combo
+    combo.setCurrentIndex(combo.findData("beta"))
+    beta = next(c for c in state.campaigns if c.name == "beta")
+
+    state.delete_campaign(beta)
+    QCoreApplication.processEvents()
+
+    assert combo.currentIndex() == 0
+    state.flush()
+    assert Project.load(project.folder).examine_view.campaign is None
+
+
+def test_a_saved_campaign_that_no_longer_exists_shows_all_campaigns(
+    qtbot, project: Project, load_project
+) -> None:
+    replace(project, examine_view=ExamineView(campaign="gone")).save()
+    panel = _new_panel(qtbot, load_project, project.folder)
+    assert panel.ui.campaign_combo.currentIndex() == 0
+    assert panel._model.rowCount() == 6
+    panel._app_state.flush()
+    assert Project.load(project.folder).examine_view.campaign == "gone"
+
+
 def test_a_saved_operator_the_column_does_not_offer_is_skipped(qtbot, project: Project, load_project) -> None:
     view = ExamineView(TableViewState(filters=(ColumnFilter("ARU", FilterOp.DATE_RANGE, "x"),)))
     replace(project, examine_view=view).save()

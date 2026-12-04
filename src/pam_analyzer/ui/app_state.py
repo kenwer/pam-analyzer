@@ -263,10 +263,7 @@ class AppState(QObject):
         species file. A failed rename (OSError) propagates before anything else
         changes, so nothing is refreshed in that case.
         """
-        campaign = existing
-        if new_name != existing.name:
-            with self._review.moving_files():
-                campaign = existing.rename(new_name)
+        campaign = self._rename(existing, new_name) if new_name != existing.name else existing
         updated = replace(campaign, species_filter_mode=mode, location=location)
         updated.save()
         updated.write_species_filter(species_text, must_have_text)
@@ -282,14 +279,29 @@ class AppState(QObject):
         under its old name (the same stale-count bug as a delete or create).
         Propagates OSError on a failed rename before anything is refreshed.
         """
-        with self._review.moving_files():
-            campaign.rename(new_name)
+        self._rename(campaign, new_name)
         self._reload_campaign_derived_state()
+
+    def _rename(self, campaign: Campaign, new_name: str) -> Campaign:
+        with self._review.moving_files():
+            renamed = campaign.rename(new_name)
+        self._follow_campaign(campaign.name, new_name)
+        return renamed
+
+    def _follow_campaign(self, old_name: str, new_name: str | None) -> None:
+        """Point the project's settings at a renamed or deleted (None) campaign.
+
+        Runs before the campaign list is rebuilt, since the rebuild selects the
+        saved campaign by name.
+        """
+        if self._project is not None:
+            self._edit_project(self._project.follow_campaign(old_name, new_name))
 
     def delete_campaign(self, campaign: Campaign) -> None:
         """Delete a campaign folder and rebuild derived state."""
         with self._review.moving_files():
             campaign.delete()
+        self._follow_campaign(campaign.name, None)
         self._reload_campaign_derived_state()
 
     def _reload_campaign_derived_state(self) -> None:

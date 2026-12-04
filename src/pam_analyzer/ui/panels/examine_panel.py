@@ -203,9 +203,11 @@ class ExaminePanel(QWidget):
             combo.addItem(_ALL_CAMPAIGNS_LABEL, _ALL_CAMPAIGNS_DATA)
             for c in campaigns:
                 combo.addItem(c.name, c.name)
+            # A saved campaign that no longer exists falls back to All campaigns,
+            # but stays saved until the user picks another one.
+            index = combo.findData(self._view().campaign or _ALL_CAMPAIGNS_DATA)
+            combo.setCurrentIndex(max(index, 0))
         combo.blockSignals(False)
-        # Rebuilding the combo resets the selection to index 0 (All campaigns),
-        # which _reload_current_campaign then reads back.
         self._schedule_reload()
 
     def _schedule_reload(self, *_args) -> None:
@@ -227,13 +229,18 @@ class ExaminePanel(QWidget):
 
     def _reload_current_campaign(self) -> None:
         self._reload_pending = False
-        self._on_campaign_selected(self.ui.campaign_combo.currentIndex())
+        self._load_campaign(self.ui.campaign_combo.currentData())
 
     # handlers
 
     def _on_campaign_selected(self, index: int) -> None:
-        # itemData is None at index -1, when the project has no campaigns.
         campaign = self.ui.campaign_combo.itemData(index)
+        if campaign is not None:
+            self._save_view(campaign=None if campaign == _ALL_CAMPAIGNS_DATA else campaign)
+        self._load_campaign(campaign)
+
+    def _load_campaign(self, campaign: str | None) -> None:
+        # None at index -1, when the project has no campaigns.
         project = self._app_state.project
         if project is None or campaign is None:
             self._review.clear()

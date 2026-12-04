@@ -59,6 +59,15 @@ class Project:
     def name(self) -> str:
         return self.folder.name
 
+    def follow_campaign(self, old_name: str, new_name: str | None) -> Project:
+        """This project after campaign old_name was renamed to new_name, or deleted if None.
+
+        Settings that name the campaign name new_name instead.
+        """
+        if self.examine_view.campaign != old_name:
+            return self
+        return replace(self, examine_view=replace(self.examine_view, campaign=new_name))
+
     @property
     def analysis_settings(self) -> AnalysisSettings:
         """The project's run parameters as an AnalysisSettings.

@@ -34,6 +34,7 @@ def test_round_trip_preserves_all_fields(tmp_path: Path) -> None:
                 hidden_columns=frozenset(),
             ),
             best=BestDetections(enabled=True, count=7, spread=frozenset({SpreadKey.DAY})),
+            campaign="spring",
         ),
     )
     project.save()
@@ -111,7 +112,7 @@ def test_a_project_without_an_examine_table_gets_the_default_view(tmp_path: Path
 def test_invalid_examine_values_do_not_keep_a_project_from_opening(tmp_path: Path) -> None:
     paths.project_toml(tmp_path).write_text(
         "[project]\n[examine]\n"
-        'best_enabled = "yes"\nbest_count = -1\nbest_spread = ["ARU", "Moon"]\nhidden_columns = [1, "Rank"]\n'
+        'campaign = 3\nbest_enabled = "yes"\nbest_count = -1\nbest_spread = ["ARU", "Moon"]\nhidden_columns = [1, "Rank"]\n'
         "sort = 3\n"
         'filters = [{ column = "ARU", op = "no_such_op" }, { op = "blank" }, 4, { column = "ARU", op = "blank" }]\n'
     )

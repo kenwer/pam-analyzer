@@ -2,14 +2,18 @@
 
 ## [Unreleased]
 ### Added
-- Improved audio played with: 
+- The Examine panel remembers how you left each project and restores it when you reopen the project:
+  - the selected campaign
+  - the Best detections settings
+  - the sort order and column filters
+  - the hidden columns
+- Improved audio player on the Examine panel with: 
   - buttons to jump to the start of the detection or the beginning of the audio recording
   - added audio output control menu with:
     - a Slider do adjust the volume and/or mute
     - a list of audio output device to choose from
 ### Changed
 - A seek in the audio player keeps playing past the end of the detection.
-- The sorting, filters, best detections and hidden columns of the Examine panel are saved per project.
 - Analyses run faster with all three models.
 - The update dialog lists the changes of every release since the installed version.
 - The macOS DMG window shows where to drag the app to install it.

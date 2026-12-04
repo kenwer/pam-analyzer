@@ -19,10 +19,14 @@ class BestDetections:
 
 @dataclass(frozen=True, slots=True)
 class ExamineView:
-    """View state of the detections table and settings of the Best detections box."""
+    """View state of the detections table and settings of the Best detections box.
+
+    campaign names the campaign shown, None meaning all campaigns.
+    """
 
     table: TableViewState = TableViewState()
     best: BestDetections = BestDetections()
+    campaign: str | None = None
 
     @classmethod
     def from_table(cls, table: object) -> Self:
@@ -38,6 +42,7 @@ class ExamineView:
         count = table.get("best_count")
         spread = table.get("best_spread")
         hidden = table.get("hidden_columns")
+        campaign = table.get("campaign")
         return cls(
             table=TableViewState(
                 sort=_sort_from(table.get("sort")),
@@ -55,6 +60,7 @@ class ExamineView:
                     else default.best.spread
                 ),
             ),
+            campaign=campaign if isinstance(campaign, str) else None,
         )
 
     def to_table(self) -> dict[str, Any]:
@@ -67,6 +73,8 @@ class ExamineView:
         }
         if self.table.hidden_columns is not None:
             table["hidden_columns"] = sorted(self.table.hidden_columns)
+        if self.campaign is not None:
+            table["campaign"] = self.campaign
         return table
 
 
