@@ -394,8 +394,6 @@ class ExaminePanel(QWidget):
         pad_before = float(project.snippet_padding_before or 0.0)
         pad_after = float(project.snippet_padding_after or 0.0)
 
-        # Modal on purpose: it keeps the table from starting spectrogram renders,
-        # whose sf.read must not overlap the extractor's (libsndfile on Windows).
         progress = QProgressDialog("Exporting audio snippets...", "Cancel", 0, total, self.window())
         progress.setWindowTitle("Export audio snippets")
         progress.setWindowModality(Qt.WindowModality.WindowModal)

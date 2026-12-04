@@ -10,6 +10,7 @@ from ..domain import (
     ProjectSettings,
     RunStatus,
 )
+from ..infrastructure import audio_io
 
 
 class _SignalProgress:
@@ -53,13 +54,15 @@ class AnalysisWorker(QObject):
     def run(self) -> None:
         try:
             self._runner.install_model(self.downloadProgress.emit, self.thread().isInterruptionRequested)
-            # The runner takes domain Campaign objects directly and loads each campaign's SpeciesFilter itself
-            outcome = self._runner.run(
-                campaigns=self._campaigns,
-                settings=self._settings,
-                preferred_lang=self._project.preferred_species_lang,
-                progress=_SignalProgress(self),
-            )
+            # birdnet calls sf.info on its own thread in this process, which audio_io cannot wrap
+            with audio_io.hold_lock("analysis run"):
+                # The runner takes domain Campaign objects directly and loads each campaign's SpeciesFilter itself
+                outcome = self._runner.run(
+                    campaigns=self._campaigns,
+                    settings=self._settings,
+                    preferred_lang=self._project.preferred_species_lang,
+                    progress=_SignalProgress(self),
+                )
         except CancelledError:
             # A cancelled model download. The real runners return a CANCELLED
             # outcome rather than raising, a test fake may raise.

@@ -23,7 +23,6 @@ from pathlib import Path
 
 import guano
 import numpy as np
-import soundfile as sf
 from mutagen.flac import FLAC
 
 from ..domain.audio_import import (
@@ -39,6 +38,7 @@ from ..domain.audio_import import (
     resolve_recording_time,
     same_original_name,
 )
+from . import audio_io
 
 _log = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ def _start_from_mtime(path: Path) -> datetime | None:
     except OSError:
         return None
     try:
-        return end - timedelta(seconds=sf.info(path).duration)
+        return end - timedelta(seconds=audio_io.info(path).duration)
     except Exception:
         return end
 
@@ -202,23 +202,23 @@ def transcode_to_flac(src: Path, dst: Path, resolved: ResolvedTime | None = None
     VerifyError if the round-trip is not bit-exact. In all three cases *dst*
     is left absent.
     """
-    info = sf.info(src)
+    info = audio_io.info(src)
     if info.frames == 0:
         raise EmptyRecordingError(src.name)
     if info.subtype != "PCM_16":
         raise NotLosslessError(info.subtype)
 
-    audio, _ = sf.read(src, dtype="int16")
+    audio, _ = audio_io.read(src, dtype="int16")
     dst.parent.mkdir(parents=True, exist_ok=True)
 
     dst_part = dst.with_name(dst.name + ".part")
     with tempfile.TemporaryDirectory(prefix="pam_flac_") as scratch:
         local_tmp = Path(scratch) / dst.name
         try:
-            sf.write(local_tmp, audio, info.samplerate, subtype="PCM_16", format="FLAC")
+            audio_io.write(local_tmp, audio, info.samplerate, subtype="PCM_16", format="FLAC")
             # libsndfile sniffs the format from the header on read, so passing
             # format= would be rejected for an existing file.
-            decoded, _ = sf.read(local_tmp, dtype="int16")
+            decoded, _ = audio_io.read(local_tmp, dtype="int16")
             if not np.array_equal(decoded, audio):
                 raise VerifyError(f"FLAC verify mismatch for {dst.name}")
             _embed_guano(src, local_tmp, resolved)
@@ -245,7 +245,7 @@ def _byte_identical(src: Path, dst: Path) -> bool:
 
 
 def _is_decodable(path: Path) -> bool:
-    """True if soundfile can read *path*'s header.
+    """True if libsndfile can read *path*'s header.
 
     Used to confirm an existing FLAC target is a complete recording before we
     skip re-importing it. Atomic writes make a corrupt target nearly
@@ -253,7 +253,7 @@ def _is_decodable(path: Path) -> bool:
     rather than trusted.
     """
     try:
-        sf.info(path)
+        audio_io.info(path)
     except Exception:
         return False
     return True

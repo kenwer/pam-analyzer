@@ -13,6 +13,7 @@ happen in production:
     lands here rather than killing the worker thread.
 """
 
+import threading
 from pathlib import Path
 
 from pam_analyzer.domain import (
@@ -25,6 +26,7 @@ from pam_analyzer.domain import (
     ProjectSettings,
     RunStatus,
 )
+from pam_analyzer.infrastructure import audio_io
 from pam_analyzer.infrastructure.http_download import DownloadCancelled, DownloadError
 from pam_analyzer.workers import AnalysisWorker, ModelDownloadWorker
 from tests.conftest import DEFAULT_MODEL_KEY, FAKE_MODEL_INFO
@@ -185,3 +187,24 @@ def test_model_download_worker_reports_only_a_failure(qtbot) -> None:
         failed.run()
     assert blocker.args[0] == DEFAULT_MODEL_KEY
     assert "503" in blocker.args[1]
+
+
+def test_invariant_1_the_analysis_run_holds_the_libsndfile_lock(tmp_path: Path, qtbot) -> None:
+    """birdnet's own sf.info calls cannot be wrapped, so no audio_io call may run beside the runner."""
+    other = threading.Thread(target=audio_io.check_format, args=("FLAC", "PCM_16"))
+    blocked_during_run: list[bool] = []
+
+    class LockProbingRunner(FakeRunner):
+        def run(self, **kwargs) -> AnalysisRunResult:
+            other.start()
+            other.join(timeout=0.2)
+            blocked_during_run.append(other.is_alive())
+            return super().run(**kwargs)
+
+    worker = _worker(LockProbingRunner(AnalysisRunResult(status=RunStatus.COMPLETED)), tmp_path)
+    with qtbot.waitSignal(worker.finished, raising=True):
+        worker.run()
+
+    other.join(timeout=5)
+    assert blocked_during_run == [True]
+    assert not other.is_alive()
