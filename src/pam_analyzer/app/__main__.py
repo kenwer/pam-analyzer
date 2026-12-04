@@ -72,8 +72,8 @@ _STARTUP.mark("ui imports")
 
 def build_main_window(settings: AppSettings) -> tuple[MainWindow, Services]:
     """Construct the services and the window and wire them together. The caller owns both."""
-    services = Services()
     analysis_runners = {r.model_key: r for r in (Birdnet24Runner(), Birdnet30Runner(), PerchRunner())} # Insertion order is the combo order
+    services = Services(analysis_runners)
     sdcard_scanner = PsutilSdCardScanner()
     audio_importer = AudioImporter()
     import_orchestrator = ImportOrchestrator(audio_importer, sdcard_scanner)
@@ -87,6 +87,7 @@ def build_main_window(settings: AppSettings) -> tuple[MainWindow, Services]:
         services.tasks,
         services.notifier,
         services.project,
+        services.model_install,
     )
     services.project.bind(app_state)
     return window, services

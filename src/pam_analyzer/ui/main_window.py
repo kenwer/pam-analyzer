@@ -37,13 +37,13 @@ from ..infrastructure import (
     migrate,
     models_folder,
 )
+from ..orchestrators import ModelInstallOrchestrator
 from ..runtime import Notifier, TaskRunner, TaskScope
 from ..session import Project
 from ..workers import ImportOrchestrator, ReadOnlyThread
 from .app_state import AppState
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
-from .model_downloads import ModelDownloads
 from .panels.birdnet_panel import BirdNetPanel
 from .panels.campaigns_panel import CampaignsPanel
 from .panels.examine_panel import ExaminePanel
@@ -70,6 +70,7 @@ class MainWindow(QMainWindow):
         tasks: TaskRunner,
         notifier: Notifier,
         project: Project,
+        model_install: ModelInstallOrchestrator,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -116,9 +117,7 @@ class MainWindow(QMainWindow):
         if import_idx != -1:
             self.ui.tab_widget.removeTab(import_idx)
 
-        # Owned by the window, not the panel: downloads belong to no project and only quitting stops them
-        self._model_downloads = ModelDownloads(self)
-        self._birdnet_panel = BirdNetPanel(app_state, analysis_runners, self._model_downloads, self.ui.birdnet_tab)
+        self._birdnet_panel = BirdNetPanel(app_state, analysis_runners, model_install, self.ui.birdnet_tab)
         self._mount_tab(self.ui.birdnet_tab, self._birdnet_panel, "BirdNET")
 
         self._examine_panel = ExaminePanel(
@@ -634,7 +633,7 @@ class MainWindow(QMainWindow):
         """
         first_attempt = self._close_deadline is None
         if first_attempt:
-            busy = [*self._tasks.activity_labels(), *self._busy_labels(), *self._model_downloads.labels()]
+            busy = [*self._tasks.activity_labels(), *self._busy_labels()]
             if busy and not self._confirm_stop(busy, "Quit", "Quitting"):
                 event.ignore()
                 return

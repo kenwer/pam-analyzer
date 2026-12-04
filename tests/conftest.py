@@ -7,7 +7,7 @@ headless CI works the same as a developer laptop.
 import gc
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +20,7 @@ from PySide6.QtQuickWidgets import QQuickWidget
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import (
     AnalysisProgress,
+    AnalysisRunner,
     AnalysisRunResult,
     AnalysisSettings,
     AudioInventory,
@@ -173,13 +174,19 @@ TASK_TEARDOWN_TIMEOUT_S = 5.0
 
 
 @pytest.fixture
-def services(qapp) -> Iterator[Services]:
+def analysis_runners() -> Mapping[str, AnalysisRunner]:
+    """The runners the services fixture installs models with. Override or parametrize it for others."""
+    return {DEFAULT_MODEL_KEY: FakeRunner()}
+
+
+@pytest.fixture
+def services(qapp, analysis_runners: Mapping[str, AnalysisRunner]) -> Iterator[Services]:
     """A Services of the test's own, so its TaskRunner and private pool.
 
     Teardown drains every scope and waits for the tasks. A test that leaves
     one running fails here rather than as a flake in a later test.
     """
-    owned = Services()
+    owned = Services(analysis_runners)
     yield owned
     runners = owned.findChildren(TaskRunner)
     for runner in runners:

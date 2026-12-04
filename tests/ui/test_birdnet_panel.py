@@ -2,14 +2,14 @@
 
 import dataclasses
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from pam_analyzer.app.services import Services
 from pam_analyzer.domain import (
     AnalysisProgressSnapshot,
-    AnalysisRunner,
     AnalysisRunResult,
     Campaign,
     CampaignRunResult,
@@ -21,7 +21,6 @@ from pam_analyzer.domain import (
 )
 from pam_analyzer.infrastructure.http_download import DownloadCancelled, DownloadError
 from pam_analyzer.ui.app_state import AppState
-from pam_analyzer.ui.model_downloads import ModelDownloads
 from pam_analyzer.ui.panels.birdnet_panel import BirdNetPanel, _campaign_names_caption
 from tests.conftest import ALT_MODEL_KEY, DEFAULT_MODEL_KEY, FAKE_MODEL_INFO
 
@@ -79,12 +78,20 @@ def _fake_runner(panel: BirdNetPanel) -> _FakeRunner:
     return runner
 
 
-def _make_panel(state: AppState, runners: Mapping[str, AnalysisRunner] | None = None) -> BirdNetPanel:
-    """A panel with its own download controller, as the main window would hand it one."""
-    downloads = ModelDownloads()
-    p = BirdNetPanel(state, _runners() if runners is None else runners, downloads)
-    downloads.setParent(p)
-    return p
+@pytest.fixture
+def analysis_runners() -> dict[str, _FakeRunner]:
+    """The services fixture's runners, the same objects every panel of the test gets."""
+    return _runners()
+
+
+@pytest.fixture
+def make_panel(services: Services, analysis_runners: dict[str, _FakeRunner]) -> Callable[[AppState], BirdNetPanel]:
+    """Builds a panel on the services' model installs, as the main window does."""
+
+    def make(state: AppState) -> BirdNetPanel:
+        return BirdNetPanel(state, analysis_runners, services.model_install)
+
+    return make
 
 
 def _assert_idle_controls(panel: BirdNetPanel, model_key: str) -> None:
@@ -126,17 +133,17 @@ def state(project_and_campaigns) -> AppState:
 
 
 @pytest.fixture
-def panel(qtbot, state: AppState, project_and_campaigns, load_project) -> BirdNetPanel:
+def panel(qtbot, state: AppState, project_and_campaigns, load_project, make_panel) -> BirdNetPanel:
     proj, _ = project_and_campaigns
-    p = _make_panel(state)
+    p = make_panel(state)
     qtbot.addWidget(p)
     load_project(state, proj.folder)
     return p
 
 
-def test_panel_loads_disabled_without_project(qtbot):
+def test_panel_loads_disabled_without_project(qtbot, make_panel):
     state = AppState()
-    p = _make_panel(state)
+    p = make_panel(state)
     qtbot.addWidget(p)
 
     assert not p.ui.run_button.isEnabled()
@@ -423,7 +430,7 @@ def test_cancelled_before_any_csv_returns_to_idle(panel: BirdNetPanel, state: Ap
     assert panel.ui.status_stack.currentIndex() == 0  # page_idle
 
 
-def test_loads_previous_results_from_disk(qtbot, tmp_path: Path, load_project):
+def test_loads_previous_results_from_disk(qtbot, tmp_path: Path, load_project, make_panel):
     """Opening a project that already has detection CSVs should surface them
     in the BirdNET panel without the user re-running analysis."""
     proj = ProjectSettings(folder=tmp_path / "loaded")
@@ -439,7 +446,7 @@ def test_loads_previous_results_from_disk(qtbot, tmp_path: Path, load_project):
     )
 
     state = AppState()
-    panel = _make_panel(state)
+    panel = make_panel(state)
     qtbot.addWidget(panel)
 
     load_project(state, proj.folder)
@@ -452,7 +459,7 @@ def test_loads_previous_results_from_disk(qtbot, tmp_path: Path, load_project):
     assert "[" not in panel.ui.summary_label.text()
 
 
-def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, tmp_path: Path, load_project):
+def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, tmp_path: Path, load_project, make_panel):
     """All CSVs in a campaign are listed at once, whatever produced them.
 
     A campaign analyzed before the move to BirdNET v3.0 still holds its
@@ -472,7 +479,7 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, tmp_path: Path, l
     pc.write_text("Species,Confidence\nCrow,0.7\nJay,0.6\n", encoding="utf-8")
 
     state = AppState()
-    panel = _make_panel(state)
+    panel = make_panel(state)
     qtbot.addWidget(panel)
     load_project(state, proj.folder)
 
@@ -482,7 +489,7 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, tmp_path: Path, l
     assert panel._results_model.rowCount() == 2
 
 
-def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, tmp_path: Path, load_project):
+def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, tmp_path: Path, load_project, make_panel):
     """A finished run leaves CSVs from retired models visible alongside it.
 
     Regression test: the in-memory result used to be replaced with only the
@@ -504,7 +511,7 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, tmp_path: Path, load_p
     perch_csv.write_text("Species,Confidence\nCrow,0.7\n", encoding="utf-8")
 
     state = AppState()
-    panel = _make_panel(state)
+    panel = make_panel(state)
     qtbot.addWidget(panel)
     load_project(state, proj.folder)
 
@@ -583,7 +590,7 @@ def test_selecting_a_model_switches_runner_and_persists(panel: BirdNetPanel, pro
     assert ProjectSettings.load(proj.folder).analysis_model == ALT_MODEL_KEY
 
 
-def test_project_saved_with_an_unknown_model_falls_back(qtbot, tmp_path, load_project):
+def test_project_saved_with_an_unknown_model_falls_back(qtbot, tmp_path, load_project, make_panel):
     """A project naming a retired engine (e.g. Perch) must still open.
 
     The stored value is left untouched rather than overwritten, so the
@@ -594,7 +601,7 @@ def test_project_saved_with_an_unknown_model_falls_back(qtbot, tmp_path, load_pr
     ProjectSettings(folder=folder, analysis_model="Perch-2.0").save()
 
     state = AppState()
-    p = _make_panel(state)
+    p = make_panel(state)
     qtbot.addWidget(p)
     load_project(state, folder)
 
@@ -634,10 +641,9 @@ def test_campaign_caption_shortens_a_long_list():
     assert _campaign_names_caption(names[:3]) == "c0, c1, c2"
 
 
-def test_info_panel_not_downloaded_status(qtbot, state: AppState):
-    runners = _runners()
-    runners[DEFAULT_MODEL_KEY].download_bytes = 5 * 1024 * 1024
-    p = _make_panel(state, runners)
+def test_info_panel_not_downloaded_status(qtbot, state: AppState, analysis_runners, make_panel):
+    analysis_runners[DEFAULT_MODEL_KEY].download_bytes = 5 * 1024 * 1024
+    p = make_panel(state)
     qtbot.addWidget(p)
     assert p._model_status.status_label.text() == "Model not downloaded (5 MB)"
 
@@ -666,22 +672,21 @@ def test_progress_page_prepares_once_the_run_download_completes(panel: BirdNetPa
 
 
 @pytest.fixture
-def missing_panel(qtbot, state: AppState, project_and_campaigns, load_project):
+def missing_panel(qtbot, state: AppState, project_and_campaigns, load_project, services, analysis_runners, make_panel):
     """A panel whose two engines both still need 5 MB.
 
     Not handed to qtbot.addWidget: pytest-qt deletes those widgets before
     fixture teardown, and a deleted panel never receives the finished signal
     of a download still running.
     """
-    runners = _runners()
-    for runner in runners.values():
+    for runner in analysis_runners.values():
         runner.download_bytes = 5 * 1024 * 1024
-    p = _make_panel(state, runners)
+    p = make_panel(state)
     load_project(state, project_and_campaigns[0].folder)
     yield p
-    for runner in runners.values():
+    for runner in analysis_runners.values():
         runner.release.set()
-    qtbot.waitUntil(lambda: not p._downloads.labels(), timeout=5000)
+    qtbot.waitUntil(lambda: not services.tasks.activity_labels(), timeout=5000)
     p.deleteLater()
 
 
@@ -712,7 +717,7 @@ def test_switching_engines_keeps_each_download_running(qtbot, missing_panel: Bir
     qtbot.waitUntil(lambda: _status(missing_panel) == "Downloading model 3 / 10 MB", timeout=5000)
     _select(missing_panel, DEFAULT_MODEL_KEY)
     assert _status(missing_panel) == "Downloading model 3 / 10 MB"
-    assert len(missing_panel._downloads.labels()) == 2
+    assert missing_panel._model_install.install_progress(ALT_MODEL_KEY) == (3 * _MB, 10 * _MB)
 
 
 def test_cancel_link_stops_the_download(qtbot, missing_panel: BirdNetPanel):
@@ -720,7 +725,7 @@ def test_cancel_link_stops_the_download(qtbot, missing_panel: BirdNetPanel):
     qtbot.waitUntil(lambda: _status(missing_panel) == "Downloading model 3 / 10 MB", timeout=5000)
     missing_panel._model_status.cancelRequested.emit()
     qtbot.waitUntil(lambda: _status(missing_panel) == "Model not downloaded (5 MB)", timeout=5000)
-    assert not missing_panel._downloads.labels()
+    assert missing_panel._model_install.install_progress(DEFAULT_MODEL_KEY) is None
 
 
 def test_failed_download_toasts_and_offers_the_link_again(qtbot, missing_panel: BirdNetPanel, toasts):
@@ -741,7 +746,7 @@ def test_run_takes_over_a_background_download(qtbot, missing_panel: BirdNetPanel
     missing_panel._model_status.downloadRequested.emit()
     qtbot.waitUntil(lambda: _status(missing_panel) == "Downloading model 3 / 10 MB", timeout=5000)
     missing_panel.ui.run_button.click()
-    qtbot.waitUntil(lambda: not missing_panel._downloads.labels(), timeout=5000)
+    qtbot.waitUntil(lambda: missing_panel._model_install.install_progress(DEFAULT_MODEL_KEY) is None, timeout=5000)
     expected = f"Downloading {DEFAULT_MODEL_KEY} model  ·  3 / 10 MB"
     qtbot.waitUntil(lambda: missing_panel.ui.progress_label.text() == expected, timeout=5000)
     _fake_runner(missing_panel).release.set()
@@ -758,7 +763,7 @@ def test_caption_has_licence_and_link(panel: BirdNetPanel):
     assert "/\u2060" in caption
 
 
-def test_running_downloads_are_named_for_the_quit_prompt(qtbot, missing_panel: BirdNetPanel):
-    assert missing_panel._downloads.labels() == []
+def test_running_downloads_are_named_for_the_quit_prompt(qtbot, missing_panel: BirdNetPanel, services):
+    assert services.tasks.activity_labels() == ()
     missing_panel._model_status.downloadRequested.emit()
-    assert missing_panel._downloads.labels() == [f"{DEFAULT_MODEL_KEY} model model download"]
+    assert services.tasks.activity_labels() == (f"{DEFAULT_MODEL_KEY} model model download",)

@@ -32,11 +32,11 @@ from ...domain import (
 )
 from ...domain import detection_schema as schema
 from ...domain.detection_store import annotated_row_count
+from ...orchestrators import ModelInstallOrchestrator
 from ...widgets.no_hover_style import disable_item_hover
 from ...workers import AnalysisWorker
 from ..app_state import AppState
 from ..links import link
-from ..model_downloads import ModelDownloads
 from ..models.birdnet_results_model import BirdnetResultsModel
 from ..toasts import show_success_toast, show_warning_toast
 from .model_status_widget import ModelStatusWidget, to_mb
@@ -72,7 +72,7 @@ class BirdNetPanel(QWidget):
         self,
         app_state: AppState,
         runners: Mapping[str, AnalysisRunner],
-        downloads: ModelDownloads,
+        model_install: ModelInstallOrchestrator,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -95,7 +95,7 @@ class BirdNetPanel(QWidget):
 
         self._model_status = ModelStatusWidget(self.ui.model_status_host)
         self.ui.model_status_layout.addWidget(self._model_status)
-        self._downloads = downloads
+        self._model_install = model_install
         # Two lines reserved so a longer caption does not shift the Run button and table
         for combo, caption in (
             (self.ui.model_combo, self.ui.model_caption_label),
@@ -128,7 +128,7 @@ class BirdNetPanel(QWidget):
         self._refresh_model_status()
 
     def _refresh_model_status(self) -> None:
-        if (progress := self._downloads.progress(self._runner_key)) is not None:
+        if (progress := self._model_install.install_progress(self._runner_key)) is not None:
             self._model_status.show_download(*progress)
         else:
             self._model_status.show_model(self._runner.missing_download_bytes())
@@ -169,10 +169,10 @@ class BirdNetPanel(QWidget):
         self.ui.model_combo.currentIndexChanged.connect(self._on_model_changed)
         self.ui.campaign_combo.currentIndexChanged.connect(self._on_campaign_changed)
         self.ui.run_button.clicked.connect(self._on_run_clicked)
-        self._model_status.downloadRequested.connect(lambda: self._downloads.start(self._runner))
-        self._model_status.cancelRequested.connect(lambda: self._downloads.cancel(self._runner_key))
-        self._downloads.changed.connect(self._on_download_changed)
-        self._downloads.failed.connect(self._on_download_failed)
+        self._model_status.downloadRequested.connect(lambda: self._model_install.start(self._runner_key))
+        self._model_status.cancelRequested.connect(lambda: self._model_install.cancel(self._runner_key))
+        self._model_install.changed.connect(self._on_download_changed)
+        self._model_install.failed.connect(self._on_download_failed)
 
     def _on_model_changed(self, index: int) -> None:
         if index < 0:
@@ -298,7 +298,7 @@ class BirdNetPanel(QWidget):
         settings = project.analysis_settings
         # The run's own install takes over, resuming the partial file, so its
         # progress page shows the download and its Stop cancels it
-        self._downloads.cancel(self._runner_key)
+        self._model_install.cancel(self._runner_key)
 
         self._thread = QThread(self)
         self._worker = AnalysisWorker(self._runner, project, campaigns, settings)

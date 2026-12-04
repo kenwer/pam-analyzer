@@ -218,16 +218,19 @@ class _DownloadUntilCancelled(FakeRunner):
 
 
 def _window_downloading(qtbot, services, tmp_path: Path, load_project) -> RecordingWindow:
-    runner = _DownloadUntilCancelled()
-    w = make_main_window(services, runner)
+    w = make_main_window(services)
     qtbot.addWidget(w)
     ProjectSettings(folder=tmp_path).save()
     load_project(w._app_state, tmp_path)
-    w._model_downloads.start(runner)
+    assert services.model_install.start(DEFAULT_MODEL_KEY)
     w.show()
     return w
 
 
+_downloading = pytest.mark.parametrize("analysis_runners", [{DEFAULT_MODEL_KEY: _DownloadUntilCancelled()}])
+
+
+@_downloading
 def test_quitting_asks_before_stopping_a_model_download(qtbot, services, tmp_path: Path, load_project, confirm_stop) -> None:
     w = _window_downloading(qtbot, services, tmp_path, load_project)
 
@@ -235,8 +238,11 @@ def test_quitting_asks_before_stopping_a_model_download(qtbot, services, tmp_pat
 
     qtbot.waitUntil(lambda: w.closed)
     assert confirm_stop == [[f"{FAKE_MODEL_INFO.name} model download"]]
+    assert services.tasks.activity_labels() == ()
+    assert services.tasks.running_count() == 0  # quitting waited for the writing install
 
 
+@_downloading
 def test_switching_projects_leaves_a_model_download_running(qtbot, services, tmp_path: Path, load_project, confirm_stop) -> None:
     """Models belong to no project, so a switch neither asks nor stops the download."""
     w = _window_downloading(qtbot, services, tmp_path, load_project)
@@ -245,9 +251,9 @@ def test_switching_projects_leaves_a_model_download_running(qtbot, services, tmp
     assert services.project.leave()
 
     assert confirm_stop == []
-    assert w._model_downloads.labels()
-    w._model_downloads.cancel(DEFAULT_MODEL_KEY)
-    qtbot.waitUntil(lambda: not w._model_downloads.labels())
+    assert services.model_install.install_progress(DEFAULT_MODEL_KEY) is not None
+    services.model_install.cancel(DEFAULT_MODEL_KEY)
+    qtbot.waitUntil(lambda: services.model_install.install_progress(DEFAULT_MODEL_KEY) is None)
 
 
 def _window_running_analysis(qtbot, services, tmp_path: Path, load_project, runner: FakeRunner) -> RecordingWindow:

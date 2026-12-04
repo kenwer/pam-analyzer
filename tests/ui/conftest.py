@@ -46,6 +46,7 @@ def make_main_window(
         services.tasks,
         services.notifier,
         services.project,
+        services.model_install,
     )
     services.project.bind(app_state)
     return window

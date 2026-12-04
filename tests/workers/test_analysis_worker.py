@@ -28,7 +28,7 @@ from pam_analyzer.domain import (
 )
 from pam_analyzer.infrastructure import audio_io
 from pam_analyzer.infrastructure.http_download import DownloadCancelled, DownloadError
-from pam_analyzer.workers import AnalysisWorker, ModelDownloadWorker
+from pam_analyzer.workers import AnalysisWorker
 from tests.conftest import DEFAULT_MODEL_KEY, FAKE_MODEL_INFO
 
 
@@ -169,24 +169,6 @@ def test_cancelled_download_skips_the_run(tmp_path: Path, qtbot) -> None:
 
     assert blocker.args[0].status is RunStatus.CANCELLED
     assert runner.calls == []
-
-
-def test_model_download_worker_reports_only_a_failure(qtbot) -> None:
-    ok = ModelDownloadWorker(FakeRunner(AnalysisRunResult(status=RunStatus.COMPLETED)))
-    with qtbot.waitSignal(ok.finished, raising=True) as blocker:
-        ok.run()
-    assert blocker.args == [DEFAULT_MODEL_KEY, ""]
-
-    cancelled = ModelDownloadWorker(FakeRunner(AnalysisRunResult(status=RunStatus.COMPLETED), DownloadCancelled))
-    with qtbot.waitSignal(cancelled.finished, raising=True) as blocker:
-        cancelled.run()
-    assert blocker.args == [DEFAULT_MODEL_KEY, ""]
-
-    failed = ModelDownloadWorker(FakeRunner(AnalysisRunResult(status=RunStatus.COMPLETED), DownloadError))
-    with qtbot.waitSignal(failed.finished, raising=True) as blocker:
-        failed.run()
-    assert blocker.args[0] == DEFAULT_MODEL_KEY
-    assert "503" in blocker.args[1]
 
 
 def test_invariant_1_the_analysis_run_holds_the_libsndfile_lock(tmp_path: Path, qtbot) -> None:

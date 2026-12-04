@@ -331,7 +331,7 @@ def test_invariant_11_no_task_is_deleted_while_its_runnable_runs(qtbot, tasks: T
 def test_quitting_deletes_services_once_every_task_returned(qtbot) -> None:
     """main()'s tail: drain, wait for writers, then delete while relay signals may still be queued."""
     for _ in range(LOOPS):
-        services = Services()
+        services = Services({})
         tasks = services.tasks
 
         def chatty(ctx: TaskContext) -> int:
