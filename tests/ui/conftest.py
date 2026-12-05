@@ -33,7 +33,7 @@ class RecordingWindow(MainWindow):
 
 
 def make_main_window(services: Services, runner: FakeRunner | None = None) -> RecordingWindow:
-    app_state = AppState(services.project.inventory)
+    app_state = AppState(services.project.inventory, services.project.campaigns)
     window = RecordingWindow(
         app_state,
         {DEFAULT_MODEL_KEY: runner or FakeRunner()},

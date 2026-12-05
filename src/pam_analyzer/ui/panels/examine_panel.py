@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
 )
 
 from ...domain import (
-    Campaign,
     ExamineView,
     ProjectSettings,
     SortColumn,
@@ -29,14 +28,13 @@ from ...domain import (
     unique_snippet_filename,
 )
 from ...infrastructure import extract_snippet
+from ...session import CampaignModel
 from ..app_state import AppState
+from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.detections_table_model import DetectionsTableModel
 from ..settings import AppSettings
 from ..toasts import open_in_file_manager, show_error_toast, show_success_toast, show_warning_toast
 from .ui_examine_panel import Ui_ExaminePanel
-
-_ALL_CAMPAIGNS_LABEL = "All campaigns"
-_ALL_CAMPAIGNS_DATA = "__all__"
 
 # Groups rows by ARU and species and surfaces high-confidence hits first.
 _DEFAULT_SORT = (SortColumn("ARU"), SortColumn("Species"), SortColumn("Confidence", descending=True))
@@ -46,6 +44,7 @@ class ExaminePanel(QWidget):
     def __init__(
         self,
         app_state: AppState,
+        campaigns: CampaignModel,
         settings: AppSettings,
         parent: QWidget | None = None,
     ) -> None:
@@ -54,6 +53,8 @@ class ExaminePanel(QWidget):
         self.ui.setupUi(self)
 
         self._app_state = app_state
+        self._campaigns = AllCampaignsProxy(campaigns, self)
+        self.ui.campaign_combo.setModel(self._campaigns)
         self._settings = settings
         self._model = DetectionsTableModel(self)
         self._review = app_state.review
@@ -102,13 +103,20 @@ class ExaminePanel(QWidget):
 
     def _wire_signals(self) -> None:
         self._app_state.projectChanged.connect(self._on_project_changed)
-        self._app_state.campaignsChanged.connect(self._on_campaigns_changed)
+        for signal in (
+            self._campaigns.modelReset,
+            self._campaigns.rowsInserted,
+            self._campaigns.rowsRemoved,
+            self._campaigns.dataChanged,
+        ):
+            signal.connect(self._on_campaigns_changed)
         # Reload the currently-selected campaign whenever a fresh analysis
         # finishes (or a discovery rebuilds the on-disk result), so the user
         # doesn't have to bounce the campaign combo to see new rows.
         self._app_state.analysisInventoryChanged.connect(self._schedule_reload)
 
-        self.ui.campaign_combo.currentIndexChanged.connect(self._on_campaign_selected)
+        # Not currentIndexChanged, which a model change also emits (invariant 3)
+        self.ui.campaign_combo.activated.connect(self._on_campaign_selected)
         self.ui.best_box.changed.connect(self._on_best_detections_changed)
         self.ui.clear_filters_button.clicked.connect(self._table.clearFilters)
         self.ui.clear_best_button.clicked.connect(lambda: self.ui.best_box.setChecked(False))
@@ -195,32 +203,25 @@ class ExaminePanel(QWidget):
         self._set_padding_widgets(before, after)
         self.ui.detections_table.setPlaybackPadding(before, after)
 
-    def _on_campaigns_changed(self, campaigns: list[Campaign]) -> None:
-        combo = self.ui.campaign_combo
-        combo.blockSignals(True)
-        combo.clear()
-        if campaigns:
-            combo.addItem(_ALL_CAMPAIGNS_LABEL, _ALL_CAMPAIGNS_DATA)
-            for c in campaigns:
-                combo.addItem(c.name, c.name)
-            # A saved campaign that no longer exists falls back to All campaigns,
-            # but stays saved until the user picks another one.
-            index = combo.findData(self._view().campaign or _ALL_CAMPAIGNS_DATA)
-            combo.setCurrentIndex(max(index, 0))
-        combo.blockSignals(False)
+    def _on_campaigns_changed(self) -> None:
+        # A saved campaign that no longer exists falls back to All campaigns,
+        # but stays saved until the user picks another one. A rename or
+        # delete has already updated the saved campaign.
+        self.ui.campaign_combo.setCurrentIndex(self._campaigns.row_of(self._view().campaign))
+        # The model re-read the folders, and a rename or delete dropped the review's store
         self._schedule_reload()
 
     def _schedule_reload(self, *_args) -> None:
         """Coalesce a re-read of the current campaign to one pass per event-loop turn.
 
-        apply_loaded_project() emits campaignsChanged and analysisInventoryChanged
+        apply_loaded_project() resets the campaign model and emits analysisInventoryChanged
         (plus a spurious mid-batch analysisInventoryChanged(None) while it clears
         the previous session) in one synchronous burst, and each would otherwise
         re-read every campaign's CSV from disk. Deferring to a single-shot timer
         collapses the burst into one read against the final combo state. A genuine
         analysis-finished event later triggers its own single reload the same way.
-        Interactive combo changes stay synchronous: currentIndexChanged goes
-        straight to _on_campaign_selected, not through here.
+        Interactive combo changes stay synchronous: activated goes straight
+        to _on_campaign_selected, not through here.
         """
         if self._reload_pending:
             return
@@ -229,25 +230,25 @@ class ExaminePanel(QWidget):
 
     def _reload_current_campaign(self) -> None:
         self._reload_pending = False
-        self._load_campaign(self.ui.campaign_combo.currentData())
+        self._load_campaign(self.ui.campaign_combo.currentIndex())
 
     # handlers
 
     def _on_campaign_selected(self, index: int) -> None:
-        campaign = self.ui.campaign_combo.itemData(index)
-        if campaign is not None:
-            self._save_view(campaign=None if campaign == _ALL_CAMPAIGNS_DATA else campaign)
-        self._load_campaign(campaign)
+        campaign = self._campaigns.campaign(index)
+        self._save_view(campaign=campaign.name if campaign is not None else None)
+        self._load_campaign(index)
 
-    def _load_campaign(self, campaign: str | None) -> None:
-        # None at index -1, when the project has no campaigns.
+    def _load_campaign(self, index: int) -> None:
+        # -1 when the project has no campaigns, 0 for All campaigns
         project = self._app_state.project
-        if project is None or campaign is None:
+        campaign = self._campaigns.campaign(index)
+        if project is None or index < 0:
             self._review.clear()
-        elif campaign == _ALL_CAMPAIGNS_DATA:
+        elif campaign is None:
             self._review.load_all_campaigns(project.folder)
         else:
-            self._review.load_campaign(project.folder / campaign)
+            self._review.load_campaign(campaign.folder)
 
     def _reload_detections(self) -> None:
         """Load the current store into the model. The table keeps its view state."""

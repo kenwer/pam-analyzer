@@ -26,7 +26,7 @@ def project_folder(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def state(services: Services) -> AppState:
-    return AppState(services.project.inventory)
+    return AppState(services.project.inventory, services.project.campaigns)
 
 
 def test_an_open_shows_the_tree_while_the_size_pass_runs(

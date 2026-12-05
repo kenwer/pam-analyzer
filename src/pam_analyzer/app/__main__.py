@@ -81,7 +81,7 @@ def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[Ma
     analysis_runners = {r.model_key: r for r in (Birdnet24Runner(), Birdnet30Runner(), PerchRunner())} # Insertion order is the combo order
     services = Services(analysis_runners, update_source(compiled), AudioImporter(), PsutilSdCardScanner())
 
-    app_state = AppState(services.project.inventory)
+    app_state = AppState(services.project.inventory, services.project.campaigns)
     window = MainWindow(
         app_state,
         analysis_runners,

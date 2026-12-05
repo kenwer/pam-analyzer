@@ -122,14 +122,22 @@ def project(tmp_path: Path) -> ProjectSettings:
 
 @pytest.fixture
 def panel(qtbot, services, project: ProjectSettings, load_project) -> ExaminePanel:
-    state = AppState(services.project.inventory)
-    panel = ExaminePanel(state, AppSettings())
+    state = AppState(services.project.inventory, services.project.campaigns)
+    panel = ExaminePanel(state, services.project.campaigns, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, project.folder)
     # ExaminePanel coalesces its campaign reload onto a single-shot timer, so pump
     # the event loop once to let the detections load before the test inspects them.
     QCoreApplication.processEvents()
     return panel
+
+
+def _pick_campaign(panel: ExaminePanel, name: str | None) -> None:
+    """Pick a campaign, or All campaigns for None, as a user would from the combo's list."""
+    combo = panel.ui.campaign_combo
+    index = panel._campaigns.row_of(name)
+    combo.setCurrentIndex(index)
+    combo.activated.emit(index)
 
 
 def _spread_to(combo: QComboBox, key: SpreadKey | None) -> None:
@@ -182,7 +190,7 @@ def test_info_label_breaks_down_counts_by_model(
     # Switch to the alpha campaign (found by data, since combo order isn't
     # guaranteed). This is a synchronous reload, and it excludes beta's
     # model-less rows so the breakdown is a clean two-model split.
-    panel.ui.campaign_combo.setCurrentIndex(panel.ui.campaign_combo.findData("alpha"))
+    _pick_campaign(panel, "alpha")
 
     # alpha only: 3 current + 2 Perch = 5. Unfiltered, so every cell collapses
     # to a single number.
@@ -326,7 +334,7 @@ def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePan
     assert panel._model.rowCount() == 3
 
     if reload == "campaign switch":
-        panel.ui.campaign_combo.setCurrentIndex(panel.ui.campaign_combo.findData("beta"))
+        _pick_campaign(panel, "beta")
         assert panel._model.rowCount() == 0
     else:
         panel._schedule_reload()  # what a finished analysis triggers
@@ -342,8 +350,8 @@ def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePan
 
 def _new_panel(qtbot, services, load_project, folder: Path, settings: AppSettings | None = None) -> ExaminePanel:
     """A second panel on the project, as after an app restart."""
-    state = AppState(services.project.inventory)
-    panel = ExaminePanel(state, settings or AppSettings())
+    state = AppState(services.project.inventory, services.project.campaigns)
+    panel = ExaminePanel(state, services.project.campaigns, settings or AppSettings())
     qtbot.addWidget(panel)
     load_project(state, folder)
     QCoreApplication.processEvents()
@@ -424,8 +432,10 @@ def test_opening_a_project_without_campaigns_shows_no_detections(
     assert panel.ui.info_label.text() == "0 detections"
 
 
-def test_removing_the_last_campaign_shows_no_detections(panel: ExaminePanel) -> None:
-    panel._app_state.campaignsChanged.emit([])
+def test_removing_the_last_campaign_shows_no_detections(services, panel: ExaminePanel) -> None:
+    campaigns = services.project.campaigns
+    for campaign in campaigns.campaigns:
+        campaigns.delete(campaign)
     QCoreApplication.processEvents()
     assert panel._model.rowCount() == 0
 
@@ -484,47 +494,91 @@ def test_entries_for_absent_columns_outlive_changes_to_present_ones(
 
 
 def test_the_chosen_campaign_is_restored_on_reopening(qtbot, services, panel: ExaminePanel, project: ProjectSettings, load_project) -> None:
-    combo = panel.ui.campaign_combo
-    combo.setCurrentIndex(combo.findData("beta"))
+    _pick_campaign(panel, "beta")
     panel._app_state.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign == "beta"
 
     reopened = _new_panel(qtbot, services, load_project, project.folder)
-    assert reopened.ui.campaign_combo.currentData() == "beta"
+    assert reopened.ui.campaign_combo.currentText() == "beta"
     assert reopened._model.rowCount() == 3
 
-    reopened.ui.campaign_combo.setCurrentIndex(0)
+    _pick_campaign(reopened, None)
     reopened._app_state.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign is None
 
 
-def test_the_chosen_campaign_follows_a_rename(panel: ExaminePanel, project: ProjectSettings) -> None:
+def test_the_chosen_campaign_follows_a_rename(services, panel: ExaminePanel, project: ProjectSettings) -> None:
     state = panel._app_state
     combo = panel.ui.campaign_combo
-    combo.setCurrentIndex(combo.findData("beta"))
-    beta = next(c for c in state.campaigns if c.name == "beta")
+    _pick_campaign(panel, "beta")
+    campaigns = services.project.campaigns
+    beta = campaigns.campaign(campaigns.row_of("beta"))
 
-    state.rename_campaign(beta, "gamma")
+    campaigns.rename(beta, "gamma")
     QCoreApplication.processEvents()
 
-    assert combo.currentData() == "gamma"
+    assert combo.currentText() == "gamma"
     assert panel._model.rowCount() == 3
     state.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign == "gamma"
 
 
-def test_deleting_the_chosen_campaign_forgets_it(panel: ExaminePanel, project: ProjectSettings) -> None:
+def test_deleting_the_chosen_campaign_forgets_it(services, panel: ExaminePanel, project: ProjectSettings) -> None:
     state = panel._app_state
     combo = panel.ui.campaign_combo
-    combo.setCurrentIndex(combo.findData("beta"))
-    beta = next(c for c in state.campaigns if c.name == "beta")
+    _pick_campaign(panel, "beta")
+    campaigns = services.project.campaigns
+    beta = campaigns.campaign(campaigns.row_of("beta"))
 
-    state.delete_campaign(beta)
+    campaigns.delete(beta)
     QCoreApplication.processEvents()
 
     assert combo.currentIndex() == 0
     state.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign is None
+
+
+def _record_view_saves(state: AppState, monkeypatch) -> list[dict[str, object]]:
+    """Record every settings write the panel asks for, still applying it."""
+    saves: list[dict[str, object]] = []
+    save = state.save_project_fields
+
+    def record(**fields: object) -> None:
+        saves.append(fields)
+        save(**fields)
+
+    monkeypatch.setattr(state, "save_project_fields", record)
+    return saves
+
+
+def test_invariant_3_a_campaign_inserted_above_the_selection_writes_no_settings(
+    services, panel: ExaminePanel, monkeypatch
+) -> None:
+    _pick_campaign(panel, "beta")
+    combo = panel.ui.campaign_combo
+    row = combo.currentIndex()
+    saves = _record_view_saves(panel._app_state, monkeypatch)
+
+    services.project.campaigns.create("gamma", FilterMode.LOCATION, LatLon(48.0, 11.0), "", "")
+    QCoreApplication.processEvents()
+
+    assert combo.currentIndex() == row + 1
+    assert combo.currentText() == "beta"
+    assert saves == []
+
+
+def test_invariant_3_deleting_the_chosen_campaign_moves_the_selection_but_writes_no_view(
+    services, panel: ExaminePanel, monkeypatch
+) -> None:
+    _pick_campaign(panel, "beta")
+    saves = _record_view_saves(panel._app_state, monkeypatch)
+    campaigns = services.project.campaigns
+
+    campaigns.delete(campaigns.campaign(campaigns.row_of("beta")))
+    QCoreApplication.processEvents()
+
+    assert panel.ui.campaign_combo.currentIndex() == 0
+    assert saves == []
 
 
 def test_a_saved_campaign_that_no_longer_exists_shows_all_campaigns(
@@ -724,14 +778,13 @@ def test_editing_a_file_with_locale_columns_keeps_them_and_its_annotations(panel
     rows[2][header.index("Comment")] = "far away"
     with open(path, "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows(rows)
-    combo = panel.ui.campaign_combo
-    combo.setCurrentIndex(combo.findData("alpha"))
+    _pick_campaign(panel, "alpha")
     QCoreApplication.processEvents()
     assert panel._model.column_names() == list(COLUMN_NAMES)
 
     row = next(r for r in range(panel._model.rowCount()) if _detection(panel, r).start_time == 6.0)
     assert panel._model.setData(panel._model.index(row, panel._model.index_of("Verified")), "true")
-    combo.setCurrentIndex(combo.findData("beta"))
+    _pick_campaign(panel, "beta")
 
     saved = list(csv.reader(path.read_text(encoding="utf-8").splitlines()))
     assert saved[0] == header
@@ -745,8 +798,7 @@ def test_editing_a_file_with_locale_columns_keeps_them_and_its_annotations(panel
 
 def test_switching_campaigns_saves_a_pending_edit(panel: ExaminePanel, project) -> None:
     csv_path = _mark_first_row_true(panel, project)
-    combo = panel.ui.campaign_combo
-    combo.setCurrentIndex(combo.findData("beta"))
+    _pick_campaign(panel, "beta")
     assert "true" in csv_path.read_text(encoding="utf-8")
 
 
@@ -843,8 +895,8 @@ def test_padding_spinboxes_init_from_project(qtbot, services, project: ProjectSe
     p = replace(project, snippet_padding_before=1.5, snippet_padding_after=2.0)
     p.save()
 
-    state = AppState(services.project.inventory)
-    panel = ExaminePanel(state, AppSettings())
+    state = AppState(services.project.inventory, services.project.campaigns)
+    panel = ExaminePanel(state, services.project.campaigns, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, p.folder)
 
@@ -872,8 +924,8 @@ def test_project_toml_without_padding_loads_with_zero(
         encoding="utf-8",
     )
 
-    state = AppState(services.project.inventory)
-    panel = ExaminePanel(state, AppSettings())
+    state = AppState(services.project.inventory, services.project.campaigns)
+    panel = ExaminePanel(state, services.project.campaigns, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, tmp_path)
 
@@ -1117,13 +1169,13 @@ def test_filter_inputs_visible_when_mounted_in_hidden_tab(
     qtbot, services, project: ProjectSettings, load_project
 ) -> None:
     """All filter inputs must be visible after switching to a tab that was hidden at setModel time."""
-    state = AppState(services.project.inventory)
+    state = AppState(services.project.inventory, services.project.campaigns)
 
     # Mount ExaminePanel in a QTabWidget but keep a different tab active first.
     tabs = QTabWidget()
     dummy = QWidget()
     tabs.addTab(dummy, "Other")
-    panel = ExaminePanel(state, AppSettings())
+    panel = ExaminePanel(state, services.project.campaigns, AppSettings())
     tabs.addTab(panel, "Examine")
     qtbot.addWidget(tabs)
     with qtbot.waitExposed(tabs):
@@ -1396,7 +1448,7 @@ def test_reload_does_not_steal_focus_from_a_filter_input(qtbot, panel: ExaminePa
     edit.setFocus()
     qtbot.waitUntil(lambda: QApplication.focusWidget() is edit)
 
-    panel.ui.campaign_combo.setCurrentIndex(1)
+    _pick_campaign(panel, panel.ui.campaign_combo.itemText(1))
     qtbot.waitUntil(lambda: panel._model.rowCount() == 3)
 
     assert QApplication.focusWidget() is edit
@@ -1796,7 +1848,7 @@ def test_right_click_position_opens_the_menu_for_the_cell_under_it(qtbot, panel:
 
 def test_the_player_restores_and_saves_the_playback_settings(qtbot, services) -> None:
     AppSettings().playback_volume = (0.4, False)
-    panel = ExaminePanel(AppState(services.project.inventory), AppSettings())
+    panel = ExaminePanel(AppState(services.project.inventory, services.project.campaigns), services.project.campaigns, AppSettings())
     qtbot.addWidget(panel)
     menu = panel.ui.detections_table._player.output_menu
     assert menu._volume_slider.value() == 40

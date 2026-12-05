@@ -89,7 +89,7 @@ def make_panel(services: Services, analysis_runners: dict[str, _FakeRunner]) -> 
     """Builds a panel on the services' model installs, as the main window does."""
 
     def make(state: AppState) -> BirdNetPanel:
-        return BirdNetPanel(state, analysis_runners, services.model_install)
+        return BirdNetPanel(state, services.project.campaigns, analysis_runners, services.model_install)
 
     return make
 
@@ -129,7 +129,7 @@ def project_and_campaigns(tmp_path: Path):
 
 @pytest.fixture
 def state(services, project_and_campaigns) -> AppState:
-    return AppState(services.project.inventory)
+    return AppState(services.project.inventory, services.project.campaigns)
 
 
 @pytest.fixture
@@ -142,7 +142,7 @@ def panel(qtbot, state: AppState, project_and_campaigns, load_project, make_pane
 
 
 def test_panel_loads_disabled_without_project(qtbot, services, make_panel):
-    state = AppState(services.project.inventory)
+    state = AppState(services.project.inventory, services.project.campaigns)
     p = make_panel(state)
     qtbot.addWidget(p)
 
@@ -155,20 +155,20 @@ def test_campaign_combo_populates_on_project_load(panel: BirdNetPanel, project_a
     combo = panel.ui.campaign_combo
     # "All campaigns" item + one per campaign
     assert combo.count() == len(campaigns) + 1
-    assert combo.itemData(0) == "__all__"
+    assert combo.itemText(0) == f"All campaigns ({len(campaigns)})"
 
 
 def test_campaign_caption_shows_location_for_location_campaign(panel: BirdNetPanel):
     # Discover order is most-recent first, so "beta" (LIST) is index 1, "alpha" (LOCATION) is 2.
     combo = panel.ui.campaign_combo
-    alpha_idx = next(i for i in range(combo.count()) if combo.itemData(i) == "alpha")
+    alpha_idx = combo.findText("alpha")
     combo.setCurrentIndex(alpha_idx)
     assert "Location" in panel.ui.campaign_caption_label.text()
 
 
 def test_campaign_caption_shows_species_list_for_list_campaign(panel: BirdNetPanel):
     combo = panel.ui.campaign_combo
-    beta_idx = next(i for i in range(combo.count()) if combo.itemData(i) == "beta")
+    beta_idx = combo.findText("beta")
     combo.setCurrentIndex(beta_idx)
     assert "Species list" in panel.ui.campaign_caption_label.text()
 
@@ -256,7 +256,7 @@ def questions(monkeypatch):
 
 
 def _select_campaign(panel: BirdNetPanel, name: str) -> None:
-    panel.ui.campaign_combo.setCurrentIndex(panel.ui.campaign_combo.findData(name))
+    panel.ui.campaign_combo.setCurrentIndex(panel.ui.campaign_combo.findText(name))
 
 
 def test_run_over_reviewed_detections_asks_first_and_cancel_keeps_them(
@@ -277,11 +277,9 @@ def test_run_over_reviewed_detections_asks_first_and_cancel_keeps_them(
     _assert_idle_controls(panel, DEFAULT_MODEL_KEY)
 
 
-def test_no_campaigns_run_leaves_the_controls_idle(
-    panel: BirdNetPanel, state: AppState, toasts, monkeypatch
-):
-    # The combo still offers "All campaigns" while the state no longer has any
-    monkeypatch.setattr(state, "_campaigns", [])
+def test_no_campaigns_run_leaves_the_controls_idle(panel: BirdNetPanel, toasts):
+    # The combo has campaigns to offer, but none is selected
+    panel.ui.campaign_combo.setCurrentIndex(-1)
 
     panel.ui.run_button.click()
 
@@ -308,13 +306,12 @@ def test_stop_disables_the_button_until_the_run_ends(qtbot, missing_panel: BirdN
     _assert_idle_controls(missing_panel, DEFAULT_MODEL_KEY)
 
 
-def test_campaign_change_during_a_run_keeps_stop_enabled(
-    qtbot, missing_panel: BirdNetPanel, state: AppState
-):
+def test_campaign_change_during_a_run_keeps_stop_enabled(qtbot, services, missing_panel: BirdNetPanel):
     button = missing_panel.ui.run_button
     button.click()
 
-    state.campaignsChanged.emit(list(state.campaigns))
+    campaigns = services.project.campaigns
+    campaigns.reset(campaigns.campaigns, campaigns.folder)
 
     assert button.text() == f"Stop {DEFAULT_MODEL_KEY}"
     assert button.isEnabled()
@@ -332,7 +329,7 @@ def test_run_over_reviewed_detections_runs_when_confirmed(
     _write_reviewed_csv(campaigns[1].folder, DEFAULT_MODEL_KEY, ["uncertain"])
     asked, answers = questions
     answers[0] = QMessageBox.StandardButton.Yes
-    _select_campaign(panel, "__all__")
+    panel.ui.campaign_combo.setCurrentIndex(0)
     _fake_runner(panel).release.set()
 
     panel.ui.run_button.click()
@@ -445,7 +442,7 @@ def test_loads_previous_results_from_disk(qtbot, services, tmp_path: Path, load_
         encoding="utf-8",
     )
 
-    state = AppState(services.project.inventory)
+    state = AppState(services.project.inventory, services.project.campaigns)
     panel = make_panel(state)
     qtbot.addWidget(panel)
 
@@ -478,7 +475,7 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, services, tmp_pat
     pc = campaign_dir / "detections-Perch-2.0.csv"
     pc.write_text("Species,Confidence\nCrow,0.7\nJay,0.6\n", encoding="utf-8")
 
-    state = AppState(services.project.inventory)
+    state = AppState(services.project.inventory, services.project.campaigns)
     panel = make_panel(state)
     qtbot.addWidget(panel)
     load_project(state, proj.folder)
@@ -510,7 +507,7 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Pa
     perch_csv = campaign_dir / "detections-Perch-2.0.csv"
     perch_csv.write_text("Species,Confidence\nCrow,0.7\n", encoding="utf-8")
 
-    state = AppState(services.project.inventory)
+    state = AppState(services.project.inventory, services.project.campaigns)
     panel = make_panel(state)
     qtbot.addWidget(panel)
     load_project(state, proj.folder)
@@ -600,7 +597,7 @@ def test_project_saved_with_an_unknown_model_falls_back(qtbot, services, tmp_pat
     folder.mkdir()
     ProjectSettings(folder=folder, analysis_model="Perch-2.0").save()
 
-    state = AppState(services.project.inventory)
+    state = AppState(services.project.inventory, services.project.campaigns)
     p = make_panel(state)
     qtbot.addWidget(p)
     load_project(state, folder)
@@ -629,7 +626,7 @@ def test_model_caption_shows_selected_runner(panel: BirdNetPanel):
 
 
 def test_campaign_caption_lists_all_campaigns(panel: BirdNetPanel):
-    assert panel.ui.campaign_combo.currentData() == "__all__"
+    assert panel.ui.campaign_combo.currentIndex() == 0
     caption = panel.ui.campaign_caption_label.text()
     assert "alpha" in caption and "beta" in caption
     assert panel.ui.campaign_caption_label.toolTip() == ""

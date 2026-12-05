@@ -44,7 +44,7 @@ def project_with_campaign(tmp_path: Path) -> tuple[ProjectSettings, Campaign]:
 
 @pytest.fixture
 def state(services, project_with_campaign) -> AppState:
-    return AppState(services.project.inventory)
+    return AppState(services.project.inventory, services.project.campaigns)
 
 
 def _wait_campaign_files(qtbot, state: AppState, name: str, count: int) -> None:
@@ -61,25 +61,40 @@ def _wait_campaign_files(qtbot, state: AppState, name: str, count: int) -> None:
     )
 
 
+def _rediscover(panel: CampaignsPanel) -> None:
+    """Pick up campaign folders a test made behind the model's back, as a project load would."""
+    model = panel._campaigns
+    assert model.folder is not None
+    model.reset(Campaign.discover(model.folder), model.folder)
+
+
+def _names(panel: CampaignsPanel) -> list[str]:
+    return [panel._model.index(r, 0).data() for r in range(panel._model.rowCount())]
+
+
+def _index_of(panel: CampaignsPanel, name: str):
+    return next(panel._model.index(r, 0) for r in range(panel._model.rowCount()) if panel._model.index(r, 0).data() == name)
+
+
 @pytest.fixture
 def panel(qtbot, services, state: AppState, project_with_campaign, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
-    p = CampaignsPanel(state, services.audio_import, AppSettings())
+    p = CampaignsPanel(state, services.project.campaigns, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     load_project(state, proj.folder)
     return p
 
 
 def test_panel_shows_empty_on_no_project(qtbot, services):
-    state = AppState(services.project.inventory)
-    p = CampaignsPanel(state, services.audio_import, AppSettings())
+    state = AppState(services.project.inventory, services.project.campaigns)
+    p = CampaignsPanel(state, services.project.campaigns, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     assert p._detail.ui.stack.currentWidget() is p._detail.ui.empty_page
 
 
 def test_panel_populates_list_on_project_load(panel: CampaignsPanel):
     assert panel._model.rowCount() == 1
-    assert panel._model.item(0).text() == "alpha"
+    assert _names(panel) == ["alpha"]
 
 
 def test_selecting_campaign_opens_view_page(qtbot, panel: CampaignsPanel):
@@ -117,8 +132,8 @@ def test_selecting_campaign_with_pending_sizes_does_not_crash(
     (card / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
 
     monkeypatch.setattr(inventory_store, "resolve_audio_sizes", _sizes_until_cancelled)
-    state = AppState(services.project.inventory)
-    panel = CampaignsPanel(state, services.audio_import, AppSettings())
+    state = AppState(services.project.inventory, services.project.campaigns)
+    panel = CampaignsPanel(state, services.project.campaigns, services.audio_import, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, proj.folder)  # structure-only pass: sizes stay pending
     assert state.audio_inventory.sizes_pending is True
@@ -305,14 +320,10 @@ def test_campaign_switch_while_watching_prompts(
         location=LatLon(50.0, 8.0),
     )
     second.create()
-    panel._app_state.refresh_campaigns()
+    _rediscover(panel)
 
     # Select 'alpha' and start watching.
-    alpha_idx = next(
-        panel._model.index(r, 0)
-        for r in range(panel._model.rowCount())
-        if panel._model.item(r).text() == "alpha"
-    )
+    alpha_idx = _index_of(panel, "alpha")
     panel.ui.campaign_list.setCurrentIndex(alpha_idx)
     qtbot.waitUntil(
         lambda: panel._detail.ui.stack.currentWidget() is panel._detail.ui.view_page,
@@ -323,20 +334,16 @@ def test_campaign_switch_while_watching_prompts(
 
     # User declines to switch -> selection should revert to alpha.
     monkeypatch.setattr(panel, "_confirm_stop_watching", lambda: False)
-    beta_idx = next(
-        panel._model.index(r, 0)
-        for r in range(panel._model.rowCount())
-        if panel._model.item(r).text() == "beta"
-    )
+    beta_idx = _index_of(panel, "beta")
     panel.ui.campaign_list.setCurrentIndex(beta_idx)
-    current_name = panel._model.itemFromIndex(panel.ui.campaign_list.currentIndex()).text()
+    current_name = panel.ui.campaign_list.currentIndex().data()
     assert current_name == "alpha"
     assert panel._orchestrator.is_busy()
 
     # Now accept the switch -> selection moves, watch stops.
     monkeypatch.setattr(panel, "_confirm_stop_watching", lambda: True)
     panel.ui.campaign_list.setCurrentIndex(beta_idx)
-    current_name = panel._model.itemFromIndex(panel.ui.campaign_list.currentIndex()).text()
+    current_name = panel.ui.campaign_list.currentIndex().data()
     assert current_name == "beta"
     assert not panel._orchestrator.is_busy()
 
@@ -356,8 +363,8 @@ def test_default_sort_order_is_name_ascending(panel: CampaignsPanel, project_wit
     """A fresh AppSettings store (no persisted choice) should default to A-Z, not mtime."""
     proj, _ = project_with_campaign
     _add_campaign(proj, "zulu")
-    panel._app_state.refresh_campaigns()
-    names = [panel._model.item(r).text() for r in range(panel._model.rowCount())]
+    _rediscover(panel)
+    names = _names(panel)
     assert names == ["alpha", "zulu"]
 
 
@@ -370,28 +377,26 @@ def test_sort_by_date_modified(panel: CampaignsPanel, project_with_campaign):
     now = time.time()
     os.utime(alpha.folder, (now, now))
     os.utime(zulu.folder, (now - 100, now - 100))
-    panel._app_state.refresh_campaigns()
+    _rediscover(panel)
 
     panel._set_sort_order(CampaignSortOrder.DATE_MODIFIED_DESC)
-    names = [panel._model.item(r).text() for r in range(panel._model.rowCount())]
+    names = _names(panel)
     assert names == ["alpha", "zulu"]
 
     panel._set_sort_order(CampaignSortOrder.DATE_MODIFIED_ASC)
-    names = [panel._model.item(r).text() for r in range(panel._model.rowCount())]
+    names = _names(panel)
     assert names == ["zulu", "alpha"]
 
 
 def test_sort_order_preserves_selection(panel: CampaignsPanel, project_with_campaign):
     proj, _ = project_with_campaign
     _add_campaign(proj, "zulu")
-    panel._app_state.refresh_campaigns()
-    panel._select_by_name("zulu")
+    _rediscover(panel)
+    panel.ui.campaign_list.setCurrentIndex(_index_of(panel, "zulu"))
 
     panel._set_sort_order(CampaignSortOrder.NAME_DESC)
 
-    current = panel._model.itemFromIndex(panel.ui.campaign_list.currentIndex())
-    assert current is not None
-    assert current.text() == "zulu"
+    assert panel.ui.campaign_list.currentIndex().data() == "zulu"
 
 
 def test_context_menu_offers_new_campaign_without_selection(panel: CampaignsPanel):
@@ -415,7 +420,7 @@ def test_context_menu_new_campaign_action_triggers_on_new(
 ):
     called = []
     monkeypatch.setattr(panel, "_on_new", lambda: called.append(True))
-    index = panel._model.indexFromItem(panel._model.item(0))
+    index = panel._model.index(0, 0)
     panel.ui.campaign_list.setCurrentIndex(index)
 
     captured = {}
@@ -490,7 +495,7 @@ def test_create_campaign_appears_in_list(qtbot, panel: CampaignsPanel, project_w
     assert panel._detail.ui.save_button.isEnabled()
     panel._detail.ui.save_button.click()
     qtbot.waitUntil(lambda: panel._model.rowCount() == 2, timeout=2000)
-    names = [panel._model.item(r).text() for r in range(panel._model.rowCount())]
+    names = _names(panel)
     assert "beta" in names
 
 
@@ -568,14 +573,14 @@ def test_rename_rejects_windows_hostile_name(
 
 
 def test_rename_campaign_rekeys_audio_inventory(
-    qtbot, state: AppState, project_with_campaign, load_project
+    qtbot, services, state: AppState, project_with_campaign, load_project
 ):
     """Renaming rebuilds the audio inventory, not just the campaign list.
 
     The inventory is keyed by campaign name, so a rename that refreshed only
     the list would strand the renamed campaign's file count under its old name
     (the same class of stale-count bug as a delete or create). Guards that
-    rename_campaign goes through the shared derived-state rebuild. The rebuild is
+    a rename's row change reaches the audio inventory refresh. The rebuild is
     async, and it replaces the inventory whole, so once "beta" appears "alpha" is
     already gone.
     """
@@ -584,7 +589,7 @@ def test_rename_campaign_rekeys_audio_inventory(
     load_project(state, _proj.folder)
     assert state.audio_inventory.for_campaign("alpha") is not None
 
-    state.rename_campaign(campaign, "beta")
+    services.project.campaigns.rename(campaign, "beta")
 
     qtbot.waitUntil(
         lambda: state.audio_inventory.for_campaign("beta") is not None, timeout=2000
@@ -595,7 +600,10 @@ def test_rename_campaign_rekeys_audio_inventory(
 def test_duplicate_name_check_ignores_unicode_normalization(panel: CampaignsPanel):
     """Typing the NFC spelling of an existing NFD-named campaign is a duplicate."""
     nfd_name = unicodedata.normalize("NFD", "S\u00fcd")
-    panel._detail.open_new([nfd_name])
+    folder = panel._campaigns.folder
+    assert folder is not None
+    panel._campaigns.reset([Campaign(nfd_name, folder / nfd_name)], folder)
+    panel._detail.open_new()
     panel._detail.ui.name_edit.setText("S\u00fcd")
     assert panel._detail._is_valid() is False
 
@@ -727,7 +735,7 @@ def test_loading_another_project_shows_overview(
     _add_campaign(ProjectSettings(folder=other), "gamma")
     load_project(state, other)
 
-    assert panel._model.item(0).text() == "gamma"
+    assert _names(panel)[0] == "gamma"
     assert not panel.ui.campaign_list.selectionModel().hasSelection()
     assert panel._detail.ui.stack.currentWidget() is panel._detail.ui.empty_page
     qtbot.waitUntil(lambda: "gamma" in panel._detail.ui.overview_label.text(), timeout=1000)
@@ -758,8 +766,8 @@ def test_overview_includes_campaign_without_audio(panel: CampaignsPanel):
 
 def test_overview_empty_without_project(qtbot, services):
     """No project loaded means empty overview text and the fallback state."""
-    state = AppState(services.project.inventory)
-    p = CampaignsPanel(state, services.audio_import, AppSettings())
+    state = AppState(services.project.inventory, services.project.campaigns)
+    p = CampaignsPanel(state, services.project.campaigns, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     assert p._detail.ui.overview_label.text() == ""
     assert not p._detail.ui.overview_scroll.isVisibleTo(p._detail)

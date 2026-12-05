@@ -33,17 +33,17 @@ from ...domain import (
 from ...domain import detection_schema as schema
 from ...domain.detection_store import annotated_row_count
 from ...orchestrators import ModelInstallOrchestrator
+from ...session import CampaignModel
 from ...widgets.no_hover_style import disable_item_hover
 from ...workers import AnalysisWorker
 from ..app_state import AppState
 from ..links import link
+from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.birdnet_results_model import BirdnetResultsModel
 from ..toasts import show_success_toast, show_warning_toast
 from .model_status_widget import ModelStatusWidget, to_mb
 from .ui_birdnet_panel import Ui_BirdNetPanel
 
-_ALL_CAMPAIGNS_LABEL = "All campaigns"
-_ALL_CAMPAIGNS_DATA = "__all__"
 _CAPTION_CAMPAIGN_NAMES = 3
 
 
@@ -71,6 +71,7 @@ class BirdNetPanel(QWidget):
     def __init__(
         self,
         app_state: AppState,
+        campaigns: CampaignModel,
         runners: Mapping[str, AnalysisRunner],
         model_install: ModelInstallOrchestrator,
         parent: QWidget | None = None,
@@ -82,6 +83,8 @@ class BirdNetPanel(QWidget):
         if not runners:
             raise ValueError("BirdNetPanel requires at least one analysis runner")
         self._app_state = app_state
+        self._campaigns = AllCampaignsProxy(campaigns, self)
+        self.ui.campaign_combo.setModel(self._campaigns)
         self._runners = runners
         self._runner_key: str = next(iter(runners))
         self._runner: AnalysisRunner = runners[self._runner_key]
@@ -109,6 +112,7 @@ class BirdNetPanel(QWidget):
         self._wire_signals()
         self._set_status_page(_StatusPage.IDLE)
         self._render_project(app_state.project)
+        self._on_campaigns_reset()
         self._on_analysis_inventory_changed(app_state.analysis_inventory)
 
     def _populate_model_combo(self) -> None:
@@ -163,11 +167,13 @@ class BirdNetPanel(QWidget):
 
     def _wire_signals(self) -> None:
         self._app_state.projectChanged.connect(self._render_project)
-        self._app_state.campaignsChanged.connect(self._rebuild_campaign_combo)
+        self._campaigns.modelReset.connect(self._on_campaigns_reset)
+        for signal in (self._campaigns.rowsInserted, self._campaigns.rowsRemoved, self._campaigns.dataChanged):
+            signal.connect(self._render_campaign_caption)
         self._app_state.analysisInventoryChanged.connect(self._on_analysis_inventory_changed)
 
         self.ui.model_combo.currentIndexChanged.connect(self._on_model_changed)
-        self.ui.campaign_combo.currentIndexChanged.connect(self._on_campaign_changed)
+        self.ui.campaign_combo.currentIndexChanged.connect(self._render_campaign_caption)
         self.ui.run_button.clicked.connect(self._on_run_clicked)
         self._model_status.downloadRequested.connect(lambda: self._model_install.start(self._runner_key))
         self._model_status.cancelRequested.connect(lambda: self._model_install.cancel(self._runner_key))
@@ -185,13 +191,10 @@ class BirdNetPanel(QWidget):
 
     def _render_project(self, project: ProjectSettings | None) -> None:
         if project is None:
-            self.ui.campaign_combo.clear()
-            self._set_campaign_caption("")
             self._set_status_page(_StatusPage.IDLE)
             self._render_run_controls()
             return
         self._restore_model_from_project(project)
-        self._rebuild_campaign_combo(self._app_state.campaigns)
 
     def _restore_model_from_project(self, project: ProjectSettings) -> None:
         """Select the model the project was last saved with, if still available.
@@ -215,47 +218,29 @@ class BirdNetPanel(QWidget):
             self.ui.model_combo.blockSignals(False)
         self._select_runner(target)
 
-    def _rebuild_campaign_combo(self, campaigns: list[Campaign]) -> None:
-        combo = self.ui.campaign_combo
-        combo.blockSignals(True)
-        combo.clear()
-        if campaigns:
-            combo.addItem(
-                f"{_ALL_CAMPAIGNS_LABEL} ({len(campaigns)})",
-                _ALL_CAMPAIGNS_DATA,
-            )
-            for c in campaigns:
-                combo.addItem(c.name, c.name)
-        combo.blockSignals(False)
-        if combo.count() > 0:
-            combo.setCurrentIndex(0)
-            self._on_campaign_changed(0)
-        else:
-            self._set_campaign_caption("No campaigns found")
-            self._render_run_controls()
+    def _on_campaigns_reset(self) -> None:
+        # A new project starts on "All campaigns"
+        self.ui.campaign_combo.setCurrentIndex(0 if self._campaigns.rowCount() else -1)
+        self._render_campaign_caption()
 
-    def _on_campaign_changed(self, index: int) -> None:
-        if index < 0:
-            return
-        data = self.ui.campaign_combo.itemData(index)
-        if data == _ALL_CAMPAIGNS_DATA:
-            names = [c.name for c in self._app_state.campaigns]
+    def _render_campaign_caption(self) -> None:
+        """Describe the selected campaigns below the combo. Saves nothing, a model change also lands here."""
+        index = self.ui.campaign_combo.currentIndex()
+        if self._app_state.project is None:
+            self._set_campaign_caption("")
+        elif index < 0:
+            self._set_campaign_caption("No campaigns found")
+        elif index == 0:
+            names = [c.name for c in self._campaigns.selected_campaigns(0)]
             tooltip = "\n".join(names) if len(names) > _CAPTION_CAMPAIGN_NAMES else ""
             self._set_campaign_caption(_campaign_names_caption(names), tooltip)
         else:
-            campaign = self._campaign_by_name(str(data))
-            self._set_campaign_caption(self._campaign_info_text(campaign))
+            self._set_campaign_caption(self._campaign_info_text(self._campaigns.campaign(index)))
         self._render_run_controls()
 
     def _set_campaign_caption(self, text: str, tooltip: str = "") -> None:
         self.ui.campaign_caption_label.setText(text)
         self.ui.campaign_caption_label.setToolTip(tooltip)
-
-    def _campaign_by_name(self, name: str) -> Campaign | None:
-        for c in self._app_state.campaigns:
-            if c.name == name:
-                return c
-        return None
 
     def _campaign_info_text(self, campaign: Campaign | None) -> str:
         if campaign is None:
@@ -277,14 +262,7 @@ class BirdNetPanel(QWidget):
         project = self._app_state.project
         if project is None:
             return
-        selected_data = self.ui.campaign_combo.currentData()
-        if selected_data == _ALL_CAMPAIGNS_DATA:
-            campaigns = list(self._app_state.campaigns)
-        else:
-            c = self._campaign_by_name(str(selected_data))
-            if c is None:
-                return
-            campaigns = [c]
+        campaigns = list(self._campaigns.selected_campaigns(self.ui.campaign_combo.currentIndex()))
         if not campaigns:
             show_warning_toast(self.window(), self._runner_key, "No campaigns to run.")
             return

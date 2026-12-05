@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...domain import AudioInventory, Campaign, FilterMode, LatLon, campaign_name_error
+from ...domain import AudioInventory, Campaign, FilterMode, LatLon
 from ...domain.audio_import import (
     CardImportResult,
     ConflictReport,
@@ -38,6 +38,7 @@ from ...domain.audio_import import (
     ImportSource,
     discover_folder_cards,
 )
+from ...session import CampaignModel
 from ...widgets import MapPickerWidget
 from ...workers import ImportOrchestrator
 from ..app_state import AppState
@@ -68,6 +69,7 @@ class CampaignDetailWidget(QWidget):
     def __init__(
         self,
         app_state: AppState,
+        campaigns: CampaignModel,
         orchestrator: ImportOrchestrator,
         parent: QWidget | None = None,
     ) -> None:
@@ -76,11 +78,9 @@ class CampaignDetailWidget(QWidget):
         self.ui.setupUi(self)
 
         self._app_state = app_state
+        self._campaigns = campaigns
         self._orchestrator = orchestrator
         self._campaign: Campaign | None = None
-        # Full list as received from the panel; open_edit derives a 'others'
-        # set from it locally for uniqueness validation.
-        self._existing_names: list[str] = []
         self._species_text: str = ""
         self._must_have_text: str = ""
         self._mode: _Mode = "empty"
@@ -208,13 +208,11 @@ class CampaignDetailWidget(QWidget):
     def open_view(
         self,
         campaign: Campaign,
-        existing_names: list[str],
         species_text: str = "",
         must_have_text: str = "",
     ) -> None:
         self._mode = "view"
         self._campaign = campaign
-        self._existing_names = list(existing_names)
         self._species_text = species_text
         self._must_have_text = must_have_text
         self._render_view()
@@ -223,10 +221,9 @@ class CampaignDetailWidget(QWidget):
         self._apply_import_state()
         self.editingChanged.emit(False)
 
-    def open_new(self, existing_names: list[str]) -> None:
+    def open_new(self) -> None:
         self._mode = "new"
         self._campaign = None
-        self._existing_names = list(existing_names)
         self._species_text = ""
         self._must_have_text = ""
         self._location_set = False
@@ -240,13 +237,11 @@ class CampaignDetailWidget(QWidget):
     def open_edit(
         self,
         campaign: Campaign,
-        existing_names: list[str],
         species_text: str = "",
         must_have_text: str = "",
     ) -> None:
         self._mode = "edit"
         self._campaign = campaign
-        self._existing_names = list(existing_names)
         self._species_text = species_text
         self._must_have_text = must_have_text
         self._location_set = campaign.location is not None
@@ -265,14 +260,11 @@ class CampaignDetailWidget(QWidget):
         self,
         campaign: Campaign,
         audio_count: int,
-        existing_names: list[str] | None = None,
         species_text: str | None = None,
         must_have_text: str | None = None,
     ) -> None:
         self._mode = "confirm"
         self._campaign = campaign
-        if existing_names is not None:
-            self._existing_names = list(existing_names)
         if species_text is not None:
             self._species_text = species_text
         if must_have_text is not None:
@@ -294,7 +286,7 @@ class CampaignDetailWidget(QWidget):
         if self._campaign is None:
             return
         self.open_edit(
-            self._campaign, self._existing_names, self._species_text, self._must_have_text
+            self._campaign, self._species_text, self._must_have_text
         )
 
     def _on_view_delete_clicked(self) -> None:
@@ -304,7 +296,7 @@ class CampaignDetailWidget(QWidget):
     def _on_form_cancel(self) -> None:
         if self._mode == "edit" and self._campaign is not None:
             self.open_view(
-                self._campaign, self._existing_names, self._species_text, self._must_have_text
+                self._campaign, self._species_text, self._must_have_text
             )
         else:
             # mode == "new": panel clears selection + shows empty.
@@ -313,7 +305,7 @@ class CampaignDetailWidget(QWidget):
     def _on_confirm_cancel(self) -> None:
         if self._campaign is not None:
             self.open_view(
-                self._campaign, self._existing_names, self._species_text, self._must_have_text
+                self._campaign, self._species_text, self._must_have_text
             )
         else:
             self.cancelled.emit()
@@ -655,10 +647,9 @@ class CampaignDetailWidget(QWidget):
 
     def _is_valid(self) -> bool:
         name = self.ui.name_edit.text().strip()
-        # In edit mode, the campaign's own name is allowed; in new mode it isn't.
-        own_name = self._campaign.name if self._mode == "edit" and self._campaign is not None else None
-        others = (n for n in self._existing_names if n != own_name)
-        if campaign_name_error(name, others) is not None:
+        # In edit mode, the campaign's own name is allowed, in new mode it isn't
+        renaming = self._campaign if self._mode == "edit" else None
+        if self._campaigns.name_error(name, renaming=renaming) is not None:
             return False
         if self.ui.mode_location_radio.isChecked():
             return self._location_set

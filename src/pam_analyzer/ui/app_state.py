@@ -4,7 +4,6 @@ A single instance is created in bootstrap and injected into every panel.
 Replaces the module-level globals from the original NiceGUI app.
 """
 
-import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -17,16 +16,12 @@ from ..domain import (
     AudioInventory,
     Campaign,
     CardImportResult,
-    FilterMode,
-    LatLon,
     ProjectSettings,
 )
 from ..infrastructure import discover_analysis_inventory
-from ..session import InventoryStore
+from ..session import CampaignModel, InventoryStore
 from .auto_saver import AutoSaver
 from .review_session import ReviewSession
-
-_log = logging.getLogger(__name__)
 
 
 class AppState(QObject):
@@ -44,7 +39,6 @@ class AppState(QObject):
     """
 
     projectChanged = Signal(object)  # ProjectSettings | None
-    campaignsChanged = Signal(list)  # list[Campaign]
     statusMessage = Signal(str)
     errorOccurred = Signal(str)
     analysisStarted = Signal(str)  # model key of the runner that started
@@ -56,10 +50,10 @@ class AppState(QObject):
     importResultsChanged = Signal(list)  # list[CardImportResult]
     audioInventoryChanged = Signal(object)  # AudioInventory
 
-    def __init__(self, inventory: InventoryStore, parent: QObject | None = None) -> None:
+    def __init__(self, inventory: InventoryStore, campaigns: CampaignModel, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._project: ProjectSettings | None = None
-        self._campaigns: list[Campaign] = []
+        self._campaigns = campaigns
         self._analysis_inventory: AnalysisInventory | None = None
         self._import_results: list[CardImportResult] = []
         self._inventory = inventory
@@ -78,10 +72,6 @@ class AppState(QObject):
     @property
     def review(self) -> ReviewSession:
         return self._review
-
-    @property
-    def campaigns(self) -> list[Campaign]:
-        return list(self._campaigns)
 
     @property
     def analysis_inventory(self) -> AnalysisInventory | None:
@@ -110,7 +100,7 @@ class AppState(QObject):
         through audioInventoryChanged.
         """
         self._apply_project(project)
-        self._apply_campaigns(campaigns)
+        self._campaigns.reset(campaigns, project.folder)
         self._set_audio_inventory(audio_inventory, project.folder)
         self.set_analysis_inventory(analysis_inventory)
         self.statusMessage.emit(f"Opened {project.name}")
@@ -123,7 +113,7 @@ class AppState(QObject):
             self.errorOccurred.emit(f"Failed to create {folder.name}: {exc}")
             return False
         self._apply_project(project)
-        self.refresh_campaigns()
+        self._campaigns.reset(Campaign.discover(folder), folder)
         self.statusMessage.emit(f"Created {project.name}")
         return True
 
@@ -143,7 +133,7 @@ class AppState(QObject):
         if self._project is None:
             return
         self._apply_project(None)
-        self.refresh_campaigns()
+        self._campaigns.reset((), None)
 
     def save_project_fields(self, **fields: object) -> None:
         """Apply partial ProjectSettings edits and schedule a write, without a projectChanged broadcast.
@@ -223,89 +213,14 @@ class AppState(QObject):
             return
         self._inventory.refresh_audio(self._project.folder)
 
-    def create_campaign(
-        self, campaign: Campaign, species_text: str, must_have_text: str
-    ) -> None:
-        """Create a campaign folder, write its species file, and rebuild derived state.
-
-        Raises FileExistsError if the folder already exists (nothing is created
-        or refreshed in that case). If the folder is created but writing the
-        species file fails, derived state is still rebuilt and the OSError is
-        re-raised so the caller can warn the user while treating the campaign as
-        created.
-        """
-        campaign.create()
-        try:
-            campaign.write_species_filter(species_text, must_have_text)
-        finally:
-            self._reload_campaign_derived_state()
-
-    def update_campaign(
-        self,
-        existing: Campaign,
-        new_name: str,
-        mode: FilterMode,
-        location: LatLon | None,
-        species_text: str,
-        must_have_text: str,
-    ) -> None:
-        """Apply an edit to an existing campaign, then rebuild derived state.
-
-        Performs an optional rename, saves the settings change, and rewrites the
-        species file. A failed rename (OSError) propagates before anything else
-        changes, so nothing is refreshed in that case.
-        """
-        campaign = self._rename(existing, new_name) if new_name != existing.name else existing
-        updated = replace(campaign, species_filter_mode=mode, location=location)
-        updated.save()
-        updated.write_species_filter(species_text, must_have_text)
-        self._reload_campaign_derived_state()
-
-    def rename_campaign(self, campaign: Campaign, new_name: str) -> None:
-        """Rename a campaign folder, then rebuild derived state.
-
-        Routed through here, rather than the repo directly, so the audio
-        inventory is rebuilt alongside the campaign list. A rename changes the
-        on-disk folder name, and the inventory is keyed by name, so skipping the
-        inventory rebuild would strand the renamed campaign's cached file count
-        under its old name (the same stale-count bug as a delete or create).
-        Propagates OSError on a failed rename before anything is refreshed.
-        """
-        self._rename(campaign, new_name)
-        self._reload_campaign_derived_state()
-
-    def _rename(self, campaign: Campaign, new_name: str) -> Campaign:
-        with self.moving_files():
-            renamed = campaign.rename(new_name)
-        self._follow_campaign(campaign.name, new_name)
-        return renamed
-
-    def _follow_campaign(self, old_name: str, new_name: str | None) -> None:
+    def follow_campaign(self, old_name: str, new_name: str | None) -> None:
         """Point the project's settings at a renamed or deleted (None) campaign.
 
-        Runs before the campaign list is rebuilt, since the rebuild selects the
-        saved campaign by name.
+        Project calls this before the campaign model announces the row
+        change, so a view that selects the saved campaign by name finds it.
         """
         if self._project is not None:
             self._edit_project(self._project.follow_campaign(old_name, new_name))
-
-    def delete_campaign(self, campaign: Campaign) -> None:
-        """Delete a campaign folder and rebuild derived state."""
-        with self.moving_files():
-            campaign.delete()
-        self._follow_campaign(campaign.name, None)
-        self._reload_campaign_derived_state()
-
-    def _reload_campaign_derived_state(self) -> None:
-        """Rebuild everything derived from the set of campaign folders after a
-        create, rename, or delete: the campaign list and the audio inventory.
-
-        Centralized so a mutation cannot rebuild one and forget the other. That
-        omission was the stale-file-count bug: a deleted campaign's cached
-        inventory entry outlived the campaign and resurfaced under a reused name.
-        """
-        self.refresh_campaigns()
-        self.refresh_audio_inventory()
 
     @Slot(object)
     def _on_audio_refreshed(self, inventory: AudioInventory) -> None:
@@ -314,15 +229,6 @@ class AppState(QObject):
     def _set_audio_inventory(self, inventory: AudioInventory, folder: Path | None) -> None:
         self._inventory.reset_audio(inventory, folder)
         self.audioInventoryChanged.emit(inventory)
-
-    def refresh_campaigns(self) -> None:
-        campaigns = (
-            Campaign.discover(self._project.folder)
-            if self._project is not None
-            else []
-        )
-        _log.debug("refresh_campaigns: %s", [c.name for c in campaigns])
-        self._apply_campaigns(campaigns)
 
     def _apply_project(self, project: ProjectSettings | None) -> None:
         # Before the replacement, else the old project's pending changes are lost.
@@ -346,10 +252,6 @@ class AppState(QObject):
         if had_audio:
             self.audioInventoryChanged.emit(self._inventory.audio)
         self.projectChanged.emit(project)
-
-    def _apply_campaigns(self, campaigns: list[Campaign]) -> None:
-        self._campaigns = campaigns
-        self.campaignsChanged.emit(list(campaigns))
 
     def _edit_project(self, project: ProjectSettings) -> bool:
         """Take project as the open project and schedule its write. False if nothing changed."""

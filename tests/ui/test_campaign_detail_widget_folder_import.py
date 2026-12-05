@@ -88,8 +88,8 @@ def project_with_campaign(tmp_path: Path) -> tuple[ProjectSettings, Campaign]:
 @pytest.fixture
 def panel(qtbot, services, project_with_campaign, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
-    state = AppState(services.project.inventory)
-    p = CampaignsPanel(state, services.audio_import, AppSettings())
+    state = AppState(services.project.inventory, services.project.campaigns)
+    p = CampaignsPanel(state, services.project.campaigns, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     load_project(state, proj.folder)
     return p

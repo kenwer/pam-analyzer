@@ -1,17 +1,13 @@
 """Campaigns panel: master/detail list for creating and editing campaigns."""
 
 import logging
-import unicodedata
-from enum import Enum
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QModelIndex, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QActionGroup,
     QDesktopServices,
     QKeySequence,
     QShortcut,
-    QStandardItem,
-    QStandardItemModel,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,10 +17,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...domain import Campaign, FilterMode, LatLon, campaign_name_error
+from ...domain import Campaign, FilterMode, LatLon
+from ...session import CampaignModel, CampaignPartlyCreated
 from ...workers import ImportOrchestrator
 from ..app_state import AppState
 from ..models.campaign_overview import CampaignOverviewEntry
+from ..models.campaign_sort_proxy import SORT_ORDER_LABELS, CampaignSortOrder, CampaignSortProxy
 from ..settings import AppSettings
 from .campaign_detail_widget import CampaignDetailWidget
 from .ui_campaigns_panel import Ui_CampaignsPanel
@@ -32,25 +30,11 @@ from .ui_campaigns_panel import Ui_CampaignsPanel
 _log = logging.getLogger(__name__)
 
 
-class CampaignSortOrder(Enum):
-    DATE_MODIFIED_DESC = "date_modified_desc"
-    DATE_MODIFIED_ASC = "date_modified_asc"
-    NAME_ASC = "name_asc"
-    NAME_DESC = "name_desc"
-
-
-SORT_ORDER_LABELS = {
-    CampaignSortOrder.DATE_MODIFIED_DESC: "Date Modified (Newest First)",
-    CampaignSortOrder.DATE_MODIFIED_ASC: "Date Modified (Oldest First)",
-    CampaignSortOrder.NAME_ASC: "Name (A to Z)",
-    CampaignSortOrder.NAME_DESC: "Name (Z to A)",
-}
-
-
 class CampaignsPanel(QWidget):
     def __init__(
         self,
         app_state: AppState,
+        campaigns: CampaignModel,
         orchestrator: ImportOrchestrator,
         settings: AppSettings,
         parent: QWidget | None = None,
@@ -63,21 +47,17 @@ class CampaignsPanel(QWidget):
             button.setFont(QApplication.font())  # Give the QToolButtons the regular UI font
 
         self._app_state = app_state
+        # The panel only reads a campaign's files (species lists, audio
+        # counts). Every mutation goes through the model, which re-reads the
+        # campaign folders afterwards.
+        self._campaigns = campaigns
         self._orchestrator = orchestrator
-        # The panel only READS a campaign's files (species lists, audio counts)
-        # directly on the Campaign. Every MUTATION must go through app_state so
-        # derived state (campaign list, audio inventory) is rebuilt; never call
-        # campaign.save()/rename()/write_*() from here.
         self._settings = settings
-        self._model = QStandardItemModel(self)
-        # Raw campaign list as last received from AppState, in repository
-        # order (mtime descending). Re-sorted into the model on demand so
-        # switching sort order doesn't require a fresh discover() call.
-        self._campaigns: list[Campaign] = []
         try:
-            self._sort_order = CampaignSortOrder(settings.campaign_sort_order)
+            sort_order = CampaignSortOrder(settings.campaign_sort_order)
         except ValueError:
-            self._sort_order = CampaignSortOrder.NAME_ASC
+            sort_order = CampaignSortOrder.NAME_ASC
+        self._model = CampaignSortProxy(campaigns, sort_order, self)
         # Set true while we revert a selection programmatically so the
         # selectionChanged handler ignores the synthetic event.
         self._reverting_selection = False
@@ -89,6 +69,7 @@ class CampaignsPanel(QWidget):
 
         self._detail = CampaignDetailWidget(
             app_state,
+            campaigns,
             orchestrator,
             self.ui.detail_container,
         )
@@ -105,11 +86,16 @@ class CampaignsPanel(QWidget):
 
     def _wire_signals(self) -> None:
         self._app_state.projectChanged.connect(self._on_project_changed)
-        self._app_state.campaignsChanged.connect(self._rebuild_list)
         # Keep the empty-state overview fresh while it is the visible page
         # (e.g. after an import finishes or a campaign is added elsewhere).
-        self._app_state.campaignsChanged.connect(self._refresh_overview_if_visible)
-        self._app_state.audioInventoryChanged.connect(self._refresh_overview_if_visible)
+        for signal in (
+            self._campaigns.modelReset,
+            self._campaigns.rowsInserted,
+            self._campaigns.rowsRemoved,
+            self._campaigns.dataChanged,
+            self._app_state.audioInventoryChanged,
+        ):
+            signal.connect(self._refresh_overview_if_visible)
 
         self.ui.new_button.clicked.connect(self._on_new)
         self.ui.overview_button.clicked.connect(self._on_overview_clicked)
@@ -139,16 +125,9 @@ class CampaignsPanel(QWidget):
     # AppState reactions
 
     def _on_project_changed(self, _project: object) -> None:
-        # projectChanged precedes campaignsChanged, so the list still holds the
-        # previous project's campaigns. Drop them and land on the overview,
-        # which the campaignsChanged refresh then fills in.
-        self._campaigns = []
-        self._model.removeRows(0, self._model.rowCount())
+        # projectChanged precedes the campaign model's reset, so land on the
+        # overview, which the reset then refreshes.
         self._return_to_overview()
-
-    def _rebuild_list(self, campaigns: list[Campaign]) -> None:
-        self._campaigns = campaigns
-        self._populate_model()
 
     # empty-state overview
 
@@ -165,11 +144,9 @@ class CampaignsPanel(QWidget):
             self._show_overview()
 
     def _refresh_overview_if_visible(self, *_args) -> None:
-        # Connected to campaignsChanged (list) and audioInventoryChanged (object);
-        # the payloads are unused, we just re-derive the overview from AppState.
-        # A project load fires both in the same tick, and each rebuild does a
-        # filesystem check per campaign, so debounce to one rebuild per tick
-        # instead of doing that work twice back to back.
+        # A project load resets the model and announces the inventory in the
+        # same tick, and each rebuild does a filesystem check per campaign, so
+        # debounce to one rebuild per tick.
         if not self._detail.is_showing_overview():
             return
         if self._overview_refresh_pending:
@@ -197,6 +174,10 @@ class CampaignsPanel(QWidget):
             for c in self._sorted_campaigns()
         ]
 
+    def _sorted_campaigns(self) -> list[Campaign]:
+        campaigns = (self._model.campaign(self._model.index(row, 0)) for row in range(self._model.rowCount()))
+        return [c for c in campaigns if c is not None]
+
     def _overview_filter_text(self, campaign: Campaign) -> str:
         if campaign.species_filter_mode != FilterMode.LOCATION:
             return "Species list"
@@ -210,32 +191,6 @@ class CampaignsPanel(QWidget):
             text += " · +must-have"
         return text
 
-    def _populate_model(self) -> None:
-        sel = self.ui.campaign_list.selectionModel()
-        sel.blockSignals(True)
-        self._model.removeRows(0, self._model.rowCount())
-        for c in self._sorted_campaigns():
-            item = QStandardItem(c.name)
-            item.setData(c, Qt.ItemDataRole.UserRole)
-            if c.location:
-                tip = f"📍 {c.location.latitude:.4f}, {c.location.longitude:.4f}"
-            else:
-                tip = "📋 Species list"
-            item.setData(tip, Qt.ItemDataRole.ToolTipRole)
-            self._model.appendRow(item)
-        sel.blockSignals(False)
-
-    def _sorted_campaigns(self) -> list[Campaign]:
-        if self._sort_order == CampaignSortOrder.NAME_ASC:
-            return sorted(self._campaigns, key=lambda c: c.name.lower())
-        if self._sort_order == CampaignSortOrder.NAME_DESC:
-            return sorted(self._campaigns, key=lambda c: c.name.lower(), reverse=True)
-        if self._sort_order == CampaignSortOrder.DATE_MODIFIED_ASC:
-            # AppState.campaigns is already mtime-descending, so ascending is
-            # just the reverse, no extra filesystem stat() calls needed.
-            return list(reversed(self._campaigns))
-        return list(self._campaigns)
-
     # new / selection
 
     def _on_new(self) -> None:
@@ -246,7 +201,7 @@ class CampaignsPanel(QWidget):
                 return
             self._orchestrator.stop()
         self.ui.campaign_list.clearSelection()
-        self._detail.open_new(self._existing_names())
+        self._detail.open_new()
 
     def _on_selection_changed(self, _selected, deselected) -> None:
         # Driven by the selection, not currentChanged: when the list gains focus
@@ -279,7 +234,6 @@ class CampaignsPanel(QWidget):
     def _open_view(self, campaign: Campaign) -> None:
         self._detail.open_view(
             campaign,
-            self._existing_names(),
             self._species_text_for(campaign),
             self._must_have_text_for(campaign),
         )
@@ -287,7 +241,6 @@ class CampaignsPanel(QWidget):
     def _open_edit(self, campaign: Campaign) -> None:
         self._detail.open_edit(
             campaign,
-            self._existing_names(),
             self._species_text_for(campaign),
             self._must_have_text_for(campaign),
         )
@@ -310,17 +263,8 @@ class CampaignsPanel(QWidget):
         species_text: str,
         must_have_text: str,
     ) -> None:
-        project = self._app_state.project
-        if project is None:
-            return
-        campaign = Campaign(
-            name=name,
-            folder=project.folder / name,
-            species_filter_mode=mode,
-            location=location,
-        )
         try:
-            self._app_state.create_campaign(campaign, species_text, must_have_text)
+            row = self._campaigns.create(name, mode, location, species_text, must_have_text)
         except FileExistsError:
             QMessageBox.warning(
                 self,
@@ -328,20 +272,16 @@ class CampaignsPanel(QWidget):
                 f'A folder named "{name}" already exists.',
             )
             return
-        except OSError as exc:
-            # The folder already exists at this point, so the form must still
-            # close below; leaving it open would make the next Save fail with
-            # a confusing "already exists".
+        except CampaignPartlyCreated as exc:
+            # The folder exists, so the form must still close below. Leaving
+            # it open would make the next Save fail with a confusing "already exists".
             QMessageBox.warning(
                 self,
                 "Create campaign",
-                f"Campaign created, but writing the species file failed: {exc}",
+                f"Campaign created, but writing the species file failed: {exc.reason}",
             )
-        if not self._select_by_name(name):
-            # The filesystem can hand back a differently spelled folder name
-            # (e.g. HFS+ drives store Unicode names in NFD form). The create
-            # succeeded, so close the form and fall back to the overview.
-            self._return_to_overview()
+            row = exc.row
+        self._select_row(row)
 
     def _on_update_requested(
         self,
@@ -353,17 +293,14 @@ class CampaignsPanel(QWidget):
         must_have_text: str,
     ) -> None:
         try:
-            self._app_state.update_campaign(
-                existing, new_name, mode, location, species_text, must_have_text
-            )
+            self._campaigns.update(existing, new_name, mode, location, species_text, must_have_text)
         except OSError as exc:
             QMessageBox.warning(self, "Rename failed", str(exc))
             return
-        if not self._select_by_name(new_name):
-            self._return_to_overview()
+        self._select_row(self._campaigns.row_of(new_name))
 
     def _on_delete_requested(self, campaign: Campaign) -> None:
-        self._app_state.delete_campaign(campaign)
+        self._campaigns.delete(campaign)
         self._show_overview()
 
     def _on_detail_cancelled(self) -> None:
@@ -409,20 +346,16 @@ class CampaignsPanel(QWidget):
         for order, label in SORT_ORDER_LABELS.items():
             action = submenu.addAction(label)
             action.setCheckable(True)
-            action.setChecked(order == self._sort_order)
+            action.setChecked(order == self._model.order)
             action.triggered.connect(lambda _checked=False, o=order: self._set_sort_order(o))
             group.addAction(action)
         return submenu
 
     def _set_sort_order(self, order: CampaignSortOrder) -> None:
-        if order == self._sort_order:
+        if order == self._model.order:
             return
-        self._sort_order = order
+        self._model.set_order(order)
         self._settings.campaign_sort_order = order.value
-        selected = self._selected_campaign()
-        self._populate_model()
-        if selected is not None:
-            self._select_by_name(selected.name)
 
     def _open_campaign_folder(self, campaign: Campaign) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(campaign.folder)))
@@ -459,7 +392,6 @@ class CampaignsPanel(QWidget):
         self._detail.show_delete_confirm(
             campaign,
             audio_count,
-            existing_names=self._existing_names(),
             species_text=self._species_text_for(campaign),
             must_have_text=self._must_have_text_for(campaign),
         )
@@ -471,17 +403,16 @@ class CampaignsPanel(QWidget):
         new_name = new_name.strip()
         if not new_name or new_name == campaign.name:
             return
-        others = (n for n in self._existing_names() if n != campaign.name)
-        error = campaign_name_error(new_name, others)
+        error = self._campaigns.name_error(new_name, renaming=campaign)
         if error is not None:
             QMessageBox.warning(self, "Rename", error)
             return
         try:
-            self._app_state.rename_campaign(campaign, new_name)
+            self._campaigns.rename(campaign, new_name)
         except OSError as exc:
             QMessageBox.warning(self, "Rename failed", str(exc))
             return
-        self._select_by_name(new_name)
+        self._select_row(self._campaigns.row_of(new_name))
 
     def _confirm_stop_watching(self) -> bool:
         box = QMessageBox(self)
@@ -502,26 +433,24 @@ class CampaignsPanel(QWidget):
 
     # helpers
 
-    def _existing_names(self) -> list[str]:
-        return [c.name for c in self._app_state.campaigns]
-
     def _selected_campaign(self) -> Campaign | None:
         indexes = self.ui.campaign_list.selectedIndexes()
         return self._campaign_at(indexes[0]) if indexes else None
 
-    def _campaign_at(self, index) -> Campaign | None:
-        if not index.isValid():
-            return None
-        return self._model.data(index, Qt.ItemDataRole.UserRole)
+    def _campaign_at(self, index: QModelIndex) -> Campaign | None:
+        return self._model.campaign(index)
 
-    def _select_by_name(self, name: str) -> bool:
-        # NFC-normalized comparison: HFS+ (and some network mounts) return
-        # folder names in NFD form, which renders identically to the typed
-        # NFC name but fails a plain string comparison.
-        target = unicodedata.normalize("NFC", name)
-        for row in range(self._model.rowCount()):
-            item = self._model.item(row)
-            if item and unicodedata.normalize("NFC", item.text()) == target:
-                self.ui.campaign_list.setCurrentIndex(item.index())
-                return True
-        return False
+    def _select_row(self, row: int) -> None:
+        """Select row of the campaign model and show it, or the overview for -1."""
+        if row < 0:
+            # The filesystem changed the typed name beyond normalization, so close the form
+            self._return_to_overview()
+            return
+        index = self._model.mapFromSource(self._campaigns.index(row))
+        if self.ui.campaign_list.selectionModel().isSelected(index):
+            # No selectionChanged, but the campaign itself may have changed
+            campaign = self._campaign_at(index)
+            if campaign is not None:
+                self._open_view(campaign)
+            return
+        self.ui.campaign_list.setCurrentIndex(index)

@@ -20,7 +20,7 @@ from tests.conftest import wait_until_cancelled
 
 @pytest.fixture
 def state(services: Services) -> AppState:
-    s = AppState(services.project.inventory)
+    s = AppState(services.project.inventory, services.project.campaigns)
     services.project.bind(s)
     return s
 

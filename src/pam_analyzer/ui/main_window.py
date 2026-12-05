@@ -104,6 +104,7 @@ class MainWindow(QMainWindow):
 
         self._campaigns_panel = CampaignsPanel(
             app_state,
+            project.campaigns,
             audio_import,
             settings,
             self.ui.campaigns_tab,
@@ -120,11 +121,12 @@ class MainWindow(QMainWindow):
         if import_idx != -1:
             self.ui.tab_widget.removeTab(import_idx)
 
-        self._birdnet_panel = BirdNetPanel(app_state, analysis_runners, model_install, self.ui.birdnet_tab)
+        self._birdnet_panel = BirdNetPanel(app_state, project.campaigns, analysis_runners, model_install, self.ui.birdnet_tab)
         self._mount_tab(self.ui.birdnet_tab, self._birdnet_panel, "BirdNET")
 
         self._examine_panel = ExaminePanel(
             app_state,
+            project.campaigns,
             settings,
             self.ui.examine_tab,
         )

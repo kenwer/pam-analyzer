@@ -155,7 +155,7 @@ def _open(qtbot, services: Services, folder: Path) -> None:
 def test_invariant_5_a_refresh_for_the_old_project_delivers_nothing_after_a_switch(
     qtbot, services: Services, received: list[AudioInventory], tmp_path: Path, stuck_walk: threading.Event
 ) -> None:
-    state = AppState(services.project.inventory)
+    state = AppState(services.project.inventory, services.project.campaigns)
     services.project.bind(state)
     announced: list[AudioInventory] = []
     state.audioInventoryChanged.connect(announced.append)

@@ -7,6 +7,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
 from ..infrastructure import ProjectLoadResult, load_project
 from ..runtime import Notifier, TaskRunner, TaskScope
+from .campaign_model import CampaignModel
 from .inventory_store import InventoryStore
 
 # A hung network mount delays a project switch by at most this (invariant 7)
@@ -28,6 +29,10 @@ class ProjectState(Protocol):
 
     def moving_files(self) -> AbstractContextManager[None]:
         """Write the pending edits before the block moves or deletes campaign files."""
+        ...
+
+    def follow_campaign(self, old_name: str, new_name: str | None) -> None:
+        """Point the settings that name campaign old_name at new_name, or at none if it was deleted."""
         ...
 
     def apply_loaded_project(
@@ -53,8 +58,11 @@ class Project(QObject):
     every one of them is refused with a message (invariant 9). Long-lived:
     switching folders resets it rather than replacing it.
 
-    It owns the InventoryStore, which AppState fills and reads until
-    Project takes over entering a project.
+    It owns the CampaignModel and the InventoryStore, which AppState
+    fills and reads until Project takes over entering a project. A renamed
+    or deleted campaign updates the settings that name it before any view
+    sees the row change (invariant 10), and every row change rebuilds the
+    audio inventory, which is keyed by campaign name.
     """
 
     stateChanged = Signal()
@@ -65,6 +73,13 @@ class Project(QObject):
         self._tasks = tasks
         self._notifier = notifier
         self.inventory = InventoryStore(tasks, self)
+        self.campaigns = CampaignModel(self.moving_files, self)
+        # Connected before any view, and the model emits these before its row signals
+        self.campaigns.campaignRenamed.connect(self._on_campaign_renamed)
+        self.campaigns.campaignRemoved.connect(self._on_campaign_removed)
+        self.campaigns.rowsInserted.connect(self._on_campaign_rows_changed)
+        self.campaigns.rowsRemoved.connect(self._on_campaign_rows_changed)
+        self.campaigns.dataChanged.connect(self._on_campaign_rows_changed)
         self._state: ProjectState | None = None
         self._loading = False
         self._is_open = False
@@ -157,6 +172,21 @@ class Project(QObject):
         """The hook a campaign folder rename or delete runs in, so pending edits are written first (invariant 4)."""
         assert self._state is not None
         return self._state.moving_files()
+
+    @Slot(str, str)
+    def _on_campaign_renamed(self, old_name: str, new_name: str) -> None:
+        if self._state is not None:
+            self._state.follow_campaign(old_name, new_name)
+
+    @Slot(str)
+    def _on_campaign_removed(self, name: str) -> None:
+        if self._state is not None:
+            self._state.follow_campaign(name, None)
+
+    @Slot()
+    def _on_campaign_rows_changed(self) -> None:
+        if self.campaigns.folder is not None:
+            self.inventory.refresh_audio(self.campaigns.folder)
 
     @Slot(object)
     def _on_load_succeeded(self, result: ProjectLoadResult) -> None:
