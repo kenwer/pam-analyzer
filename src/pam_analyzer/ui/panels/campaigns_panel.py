@@ -63,6 +63,7 @@ class CampaignsPanel(QWidget):
             button.setFont(QApplication.font())  # Give the QToolButtons the regular UI font
 
         self._app_state = app_state
+        self._orchestrator = orchestrator
         # The panel only READS a campaign's files (species lists, audio counts)
         # directly on the Campaign. Every MUTATION must go through app_state so
         # derived state (campaign list, audio inventory) is rebuilt; never call
@@ -240,9 +241,10 @@ class CampaignsPanel(QWidget):
     def _on_new(self) -> None:
         if self._list_locked:
             return
-        if not self._confirm_stop_watching_if_busy():
-            return
-        self._detail.request_shutdown()  # no-op when idle
+        if self._orchestrator.is_busy():
+            if not self._confirm_stop_watching():
+                return
+            self._orchestrator.stop()
         self.ui.campaign_list.clearSelection()
         self._detail.open_new(self._existing_names())
 
@@ -256,11 +258,11 @@ class CampaignsPanel(QWidget):
         if campaign is None:
             self._show_overview()
             return
-        if self._detail.is_busy():
+        if self._orchestrator.is_busy():
             if not self._confirm_stop_watching():
                 self._revert_selection(deselected)
                 return
-            self._detail.request_shutdown()
+            self._orchestrator.stop()
         self._open_view(campaign)
 
     def _revert_selection(self, deselected) -> None:
@@ -481,27 +483,11 @@ class CampaignsPanel(QWidget):
             return
         self._select_by_name(new_name)
 
-    # busy/cancel API (used by MainWindow's cancel-on-switch gate)
-
-    def is_busy(self) -> bool:
-        return self._detail.is_busy()
-
-    def busy_label(self) -> str | None:
-        return self._detail.busy_label()
-
-    def request_shutdown(self) -> None:
-        self._detail.request_shutdown()
-
-    def _confirm_stop_watching_if_busy(self) -> bool:
-        if not self._detail.is_busy():
-            return True
-        return self._confirm_stop_watching()
-
     def _confirm_stop_watching(self) -> bool:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Switch campaign?")
-        label = self._detail.busy_label() or "background task"
+        label = self._orchestrator.busy_label() or "background task"
         box.setText(f"An {label} is running. Switching campaigns will stop it.")
         switch_btn = box.addButton("Switch campaign", QMessageBox.ButtonRole.DestructiveRole)
         keep_btn = box.addButton("Keep running", QMessageBox.ButtonRole.RejectRole)

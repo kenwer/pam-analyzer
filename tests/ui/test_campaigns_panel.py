@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import DetectedCard, ImportSource
-from pam_analyzer.infrastructure import AudioImporter
+from pam_analyzer.runtime import TaskScope
 from pam_analyzer.session import inventory_store
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.models.audio_inventory_tree_model import SIZE_PENDING
@@ -23,7 +23,6 @@ from pam_analyzer.ui.panels.campaigns_panel import (
     CampaignsPanel,
 )
 from pam_analyzer.ui.settings import AppSettings
-from pam_analyzer.workers import ImportOrchestrator
 from tests.conftest import FakeScanner, wait_until_cancelled
 
 
@@ -63,17 +62,9 @@ def _wait_campaign_files(qtbot, state: AppState, name: str, count: int) -> None:
 
 
 @pytest.fixture
-def scanner() -> FakeScanner:
-    return FakeScanner()
-
-
-@pytest.fixture
-def panel(
-    qtbot, state: AppState, project_with_campaign, scanner: FakeScanner, load_project
-) -> CampaignsPanel:
+def panel(qtbot, services, state: AppState, project_with_campaign, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
-    orchestrator = ImportOrchestrator(AudioImporter(), scanner)
-    p = CampaignsPanel(state, orchestrator, AppSettings())
+    p = CampaignsPanel(state, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     load_project(state, proj.folder)
     return p
@@ -81,8 +72,7 @@ def panel(
 
 def test_panel_shows_empty_on_no_project(qtbot, services):
     state = AppState(services.project.inventory)
-    orchestrator = ImportOrchestrator(AudioImporter(), FakeScanner())
-    p = CampaignsPanel(state, orchestrator, AppSettings())
+    p = CampaignsPanel(state, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     assert p._detail.ui.stack.currentWidget() is p._detail.ui.empty_page
 
@@ -111,7 +101,7 @@ def _sizes_until_cancelled(inventory, is_cancelled):
 
 
 def test_selecting_campaign_with_pending_sizes_does_not_crash(
-    qtbot, services, project_with_campaign, scanner: FakeScanner, load_project, monkeypatch
+    qtbot, services, project_with_campaign, load_project, monkeypatch
 ):
     """Opening a project applies a size-less inventory (total_bytes None) until
     the InventoryStore's size pass finishes. Selecting a campaign with
@@ -128,8 +118,7 @@ def test_selecting_campaign_with_pending_sizes_does_not_crash(
 
     monkeypatch.setattr(inventory_store, "resolve_audio_sizes", _sizes_until_cancelled)
     state = AppState(services.project.inventory)
-    orchestrator = ImportOrchestrator(AudioImporter(), scanner)
-    panel = CampaignsPanel(state, orchestrator, AppSettings())
+    panel = CampaignsPanel(state, services.audio_import, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, proj.folder)  # structure-only pass: sizes stay pending
     assert state.audio_inventory.sizes_pending is True
@@ -218,12 +207,13 @@ def test_watch_button_lives_on_view_page(qtbot, panel: CampaignsPanel):
     # _watch_button lives on the view page, isEnabled is the right check
     # because isVisible is False until the parent widget is show()n.
     assert panel._detail.ui.watch_button.isEnabled()
-    assert panel._detail.is_busy() is False
-    assert panel.is_busy() is False
+    assert not panel._orchestrator.is_busy()
 
 
-def test_starting_watch_emits_importStarted(qtbot, panel: CampaignsPanel, state: AppState):
-    """importStarted should fire so MainWindow can show a persistent status."""
+def test_starting_watch_emits_importStarted_and_begins_the_activity(
+    qtbot, panel: CampaignsPanel, state: AppState, services
+):
+    """importStarted lets MainWindow show a persistent status, the activity locks the tabs."""
     index = panel._model.index(0, 0)
     panel.ui.campaign_list.setCurrentIndex(index)
     qtbot.waitUntil(
@@ -233,17 +223,35 @@ def test_starting_watch_emits_importStarted(qtbot, panel: CampaignsPanel, state:
     with qtbot.waitSignal(state.importStarted, timeout=1000) as blocker:
         panel._detail.ui.watch_button.click()
     assert blocker.args == ["alpha", ImportSource.SD_CARD]
-    assert panel.is_busy() is True
-    assert panel.busy_label() == "SD-card watcher"
+    assert services.tasks.exclusive_activity == "SD-card watcher"
     assert panel._detail.ui.watch_button.isChecked()
 
-    # Cleanup so the poll timer doesn't keep firing into other tests.
-    panel._detail.request_shutdown()
+    panel._detail.ui.watch_button.click()
+    assert services.tasks.exclusive_activity == ""
     assert not panel._detail.ui.watch_button.isChecked()
 
 
+def test_starting_watch_is_refused_while_another_exclusive_activity_runs(
+    qtbot, panel: CampaignsPanel, services
+):
+    messages: list[str] = []
+    services.notifier.message.connect(messages.append)
+    activity = services.tasks.begin_activity("analysis", scope=TaskScope.PROJECT, exclusive=True)
+    assert activity is not None
+    index = panel._model.index(0, 0)
+    panel.ui.campaign_list.setCurrentIndex(index)
+    qtbot.waitUntil(lambda: panel._detail.ui.stack.currentWidget() is panel._detail.ui.view_page, timeout=1000)
+
+    panel._detail.ui.watch_button.click()
+
+    assert messages == ["Cannot start the SD-card watcher while the analysis is running."]
+    assert not panel._orchestrator.is_busy()
+    assert not panel._detail.ui.watch_button.isChecked()
+    activity.end()
+
+
 def test_queue_label_shows_pending_cards(
-    qtbot, panel: CampaignsPanel, scanner: FakeScanner, project_with_campaign, tmp_path: Path
+    qtbot, panel: CampaignsPanel, sd_scanner: FakeScanner, project_with_campaign, tmp_path: Path, services
 ):
     """A multi-slot reader (cards inserted at once) should surface the queue."""
 
@@ -254,7 +262,7 @@ def test_queue_label_shows_pending_cards(
         card_dir.mkdir()
         (card_dir / "20240101_120000.WAV").write_bytes(b"\x00" * 16)
         cards.append(DetectedCard(name=name, mountpoint=card_dir, device=f"/dev/{name}"))
-    scanner.cards = cards
+    sd_scanner.cards = cards
 
     # Land on the view page for 'alpha' and start watching.
     index = panel._model.index(0, 0)
@@ -265,7 +273,7 @@ def test_queue_label_shows_pending_cards(
     )
     panel._detail.ui.watch_button.click()
 
-    # Drive one poll synchronously. The first card pops and starts copying,
+    # Drive one poll synchronously. The first card pops and starts listing,
     # leaving two behind in the queue.
     panel._detail._orchestrator._poll_timer.stop()
     panel._detail._orchestrator._on_poll()
@@ -277,9 +285,11 @@ def test_queue_label_shows_pending_cards(
     assert "MSD-B" in text
     assert "MSD-C" in text
 
-    panel._detail.request_shutdown()
-    # Draining the cancelled card's result must not start the next queued card.
-    assert panel._detail._orchestrator._thread is None
+    panel._orchestrator.stop()
+    # The stopped card's return must not start the next queued card.
+    qtbot.waitUntil(lambda: panel._orchestrator._task is None)
+    assert [c.name for c in panel._orchestrator._queue.pending] == ["MSD-B", "MSD-C"]
+    assert services.tasks.running_count() == 0
 
 
 def test_campaign_switch_while_watching_prompts(
@@ -309,7 +319,7 @@ def test_campaign_switch_while_watching_prompts(
         timeout=1000,
     )
     panel._detail.ui.watch_button.click()
-    assert panel.is_busy()
+    assert panel._orchestrator.is_busy()
 
     # User declines to switch -> selection should revert to alpha.
     monkeypatch.setattr(panel, "_confirm_stop_watching", lambda: False)
@@ -321,14 +331,14 @@ def test_campaign_switch_while_watching_prompts(
     panel.ui.campaign_list.setCurrentIndex(beta_idx)
     current_name = panel._model.itemFromIndex(panel.ui.campaign_list.currentIndex()).text()
     assert current_name == "alpha"
-    assert panel.is_busy()
+    assert panel._orchestrator.is_busy()
 
     # Now accept the switch -> selection moves, watch stops.
     monkeypatch.setattr(panel, "_confirm_stop_watching", lambda: True)
     panel.ui.campaign_list.setCurrentIndex(beta_idx)
     current_name = panel._model.itemFromIndex(panel.ui.campaign_list.currentIndex()).text()
     assert current_name == "beta"
-    assert not panel.is_busy()
+    assert not panel._orchestrator.is_busy()
 
 
 def _add_campaign(proj: ProjectSettings, name: str) -> Campaign:
@@ -749,8 +759,7 @@ def test_overview_includes_campaign_without_audio(panel: CampaignsPanel):
 def test_overview_empty_without_project(qtbot, services):
     """No project loaded means empty overview text and the fallback state."""
     state = AppState(services.project.inventory)
-    orchestrator = ImportOrchestrator(AudioImporter(), FakeScanner())
-    p = CampaignsPanel(state, orchestrator, AppSettings())
+    p = CampaignsPanel(state, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     assert p._detail.ui.overview_label.text() == ""
     assert not p._detail.ui.overview_scroll.isVisibleTo(p._detail)

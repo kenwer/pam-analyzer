@@ -22,13 +22,11 @@ from PySide6.QtWidgets import QDialog, QWidget
 
 from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import CardImportResult, DetectedCard
-from pam_analyzer.infrastructure import AudioImporter
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.dialogs.folder_import_dialog import FolderImportDialog
 from pam_analyzer.ui.panels.campaign_detail_widget import _toast_import_result
 from pam_analyzer.ui.panels.campaigns_panel import CampaignsPanel
 from pam_analyzer.ui.settings import AppSettings
-from pam_analyzer.workers import ImportOrchestrator
 from tests.conftest import FakeScanner
 
 SR = 48_000
@@ -88,16 +86,10 @@ def project_with_campaign(tmp_path: Path) -> tuple[ProjectSettings, Campaign]:
 
 
 @pytest.fixture
-def scanner() -> FakeScanner:
-    return FakeScanner()
-
-
-@pytest.fixture
-def panel(qtbot, services, project_with_campaign, scanner: FakeScanner, load_project) -> CampaignsPanel:
+def panel(qtbot, services, project_with_campaign, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
     state = AppState(services.project.inventory)
-    orchestrator = ImportOrchestrator(AudioImporter(), scanner)
-    p = CampaignsPanel(state, orchestrator, AppSettings())
+    p = CampaignsPanel(state, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     load_project(state, proj.folder)
     return p
@@ -118,7 +110,7 @@ def test_import_hint_mentions_drag_and_drop(qtbot, panel: CampaignsPanel):
 
 
 def test_single_card_folder_import_writes_week_folder(
-    qtbot, panel: CampaignsPanel, project_with_campaign, scanner: FakeScanner, tmp_path, monkeypatch
+    qtbot, panel: CampaignsPanel, project_with_campaign, sd_scanner: FakeScanner, tmp_path, monkeypatch
 ):
     _, campaign = project_with_campaign
     detail = panel._detail
@@ -139,11 +131,11 @@ def test_single_card_folder_import_writes_week_folder(
     qtbot.waitUntil(lambda: dest.exists() and any(dest.iterdir()), timeout=5000)
     assert any(f.suffix == ".flac" for f in dest.iterdir())
     # The safety fix under test: a folder-sourced import must never eject.
-    assert scanner.ejected == []
+    assert sd_scanner.ejected == []
 
 
 def test_batch_subfolder_import_creates_one_card_per_subfolder(
-    qtbot, panel: CampaignsPanel, project_with_campaign, scanner: FakeScanner, tmp_path, monkeypatch
+    qtbot, panel: CampaignsPanel, project_with_campaign, sd_scanner: FakeScanner, tmp_path, monkeypatch
 ):
     """Dropping a folder with no audio at its root but two subfolders that each
     hold audio should import each subfolder as its own card (discover_folder_cards'
@@ -176,11 +168,11 @@ def test_batch_subfolder_import_creates_one_card_per_subfolder(
         dest = campaign.folder / name / "week_23"
         qtbot.waitUntil(lambda dest=dest: dest.exists() and any(dest.iterdir()), timeout=5000)
         assert any(f.suffix == ".flac" for f in dest.iterdir())
-    assert scanner.ejected == []
+    assert sd_scanner.ejected == []
 
 
 def test_dropping_multiple_folders_imports_each_as_its_own_card(
-    qtbot, panel: CampaignsPanel, project_with_campaign, scanner: FakeScanner, tmp_path, monkeypatch
+    qtbot, panel: CampaignsPanel, project_with_campaign, sd_scanner: FakeScanner, tmp_path, monkeypatch
 ):
     """Dropping two separate top-level folders at once (as opposed to one
     folder containing subfolders) must import each as its own card too --
@@ -209,11 +201,11 @@ def test_dropping_multiple_folders_imports_each_as_its_own_card(
     for name in ("MSD-11111", "MSD-22222"):
         dest = campaign.folder / name / "week_23"
         qtbot.waitUntil(lambda dest=dest: dest.exists() and any(dest.iterdir()), timeout=5000)
-    assert scanner.ejected == []
+    assert sd_scanner.ejected == []
 
 
 def test_folder_import_deletes_source_when_clear_after_checked(
-    qtbot, panel: CampaignsPanel, project_with_campaign, scanner: FakeScanner, tmp_path, monkeypatch
+    qtbot, panel: CampaignsPanel, project_with_campaign, sd_scanner: FakeScanner, tmp_path, monkeypatch
 ):
     """clear_after is a checkbox inside FolderImportDialog itself (scoped to
     the batch being confirmed), not the SD-only clear_check next to

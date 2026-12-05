@@ -64,7 +64,6 @@ from ..ui import resources_rc  # noqa: F401, E402  registers :/icons/* resources
 from ..ui.app_state import AppState  # noqa: E402
 from ..ui.main_window import MainWindow  # noqa: E402
 from ..ui.settings import AppSettings  # noqa: E402
-from ..workers import ImportOrchestrator  # noqa: E402
 from .services import Services  # noqa: E402
 
 _STARTUP.mark("ui imports")
@@ -80,16 +79,13 @@ def update_source(compiled: bool) -> UpdateSource:
 def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[MainWindow, Services]:
     """Construct the services and the window and wire them together. The caller owns both."""
     analysis_runners = {r.model_key: r for r in (Birdnet24Runner(), Birdnet30Runner(), PerchRunner())} # Insertion order is the combo order
-    services = Services(analysis_runners, update_source(compiled))
-    sdcard_scanner = PsutilSdCardScanner()
-    audio_importer = AudioImporter()
-    import_orchestrator = ImportOrchestrator(audio_importer, sdcard_scanner)
+    services = Services(analysis_runners, update_source(compiled), AudioImporter(), PsutilSdCardScanner())
 
     app_state = AppState(services.project.inventory)
     window = MainWindow(
         app_state,
         analysis_runners,
-        import_orchestrator,
+        services.audio_import,
         settings,
         services.tasks,
         services.notifier,

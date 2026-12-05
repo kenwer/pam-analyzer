@@ -119,6 +119,7 @@ class ImporterUntilCancelled(AudioImporter):
     def __init__(self) -> None:
         super().__init__()
         self.imported: list[str] = []
+        self.returned: list[str] = []
 
     def import_card(
         self,
@@ -134,6 +135,7 @@ class ImporterUntilCancelled(AudioImporter):
     ) -> CardImportResult:
         self.imported.append(card.name)
         wait_until_cancelled(is_cancelled)
+        self.returned.append(card.name)
         return CardImportResult(
             card=card, files_copied=0, files_skipped=0, bytes_copied=0, elapsed=0.0,
             error=CardImportResult.CANCELLED, dest_dir=None,
@@ -191,15 +193,34 @@ def update_source() -> UpdateSource:
 
 
 @pytest.fixture
+def audio_importer(request: pytest.FixtureRequest) -> AudioImporter:
+    """What the services fixture's audio import copies cards with.
+
+    Parametrize it indirectly with an AudioImporter subclass to use a fake.
+    """
+    return getattr(request, "param", AudioImporter)()
+
+
+@pytest.fixture
+def sd_scanner() -> FakeScanner:
+    """The SD card scanner of the services fixture's audio import. Set its cards to offer some."""
+    return FakeScanner()
+
+
+@pytest.fixture
 def services(
-    qapp, analysis_runners: Mapping[str, AnalysisRunner], update_source: UpdateSource
+    qapp,
+    analysis_runners: Mapping[str, AnalysisRunner],
+    update_source: UpdateSource,
+    audio_importer: AudioImporter,
+    sd_scanner: FakeScanner,
 ) -> Iterator[Services]:
     """A Services of the test's own, so its TaskRunner and private pool.
 
     Teardown drains every scope and waits for the tasks. A test that leaves
     one running fails here rather than as a flake in a later test.
     """
-    owned = Services(analysis_runners, update_source)
+    owned = Services(analysis_runners, update_source, audio_importer, sd_scanner)
     yield owned
     runners = owned.findChildren(TaskRunner)
     for runner in runners:

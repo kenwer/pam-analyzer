@@ -168,16 +168,9 @@ class CampaignDetailWidget(QWidget):
         self._orchestrator.conflict_detected.connect(self._on_conflict_detected)
         self._orchestrator.queue_changed.connect(self._on_queue_changed)
 
-        # Orchestrator events -> AppState relay. importStarted carries a
-        # ImportSource so MainWindow can pick the right status text; watching_started
-        # and folder_import_started otherwise only differ in campaign name, so a
-        # closure fills in the flavor to keep a single AppState import signal.
-        self._orchestrator.watching_started.connect(
-            lambda name: self._app_state.importStarted.emit(name, ImportSource.SD_CARD)
-        )
-        self._orchestrator.folder_import_started.connect(
-            lambda name: self._app_state.importStarted.emit(name, ImportSource.FOLDER)
-        )
+        # Orchestrator events -> AppState relay. The started handlers above
+        # relay importStarted with its ImportSource, so MainWindow can pick the
+        # right status text.
         self._orchestrator.watching_stopped.connect(self._app_state.importFinished)
         self._orchestrator.folder_import_stopped.connect(self._app_state.importFinished)
         self._orchestrator.result_ready.connect(self._app_state.append_import_result)
@@ -500,7 +493,7 @@ class CampaignDetailWidget(QWidget):
 
     def _on_watch_clicked(self) -> None:
         if self._import_running:
-            self._orchestrator.stop_watching()
+            self._orchestrator.stop()
             return
         if self._campaign is None or self._app_state.project is None:
             return
@@ -508,9 +501,8 @@ class CampaignDetailWidget(QWidget):
             self.ui.overwrite_check.isChecked(),
             self.ui.clear_check.isChecked(),
         )
-        self._orchestrator.start_watching(
-            self._campaign, self._app_state.project.sdcard_name_pattern
-        )
+        if not self._orchestrator.start_watching(self._campaign, self._app_state.project.sdcard_name_pattern):
+            self._apply_import_state()  # undo the button's own toggle
 
     def _can_accept_folder_drop(self) -> bool:
         return (
@@ -557,20 +549,22 @@ class CampaignDetailWidget(QWidget):
             self.ui.clear_check.isChecked(),
         )
 
-    def _on_watching_started(self, _campaign_name: str) -> None:
+    def _on_watching_started(self, campaign_name: str) -> None:
         self._is_watching = True
         self._is_copying = False
         self._apply_import_state()
+        self._app_state.importStarted.emit(campaign_name, ImportSource.SD_CARD)
 
     def _on_watching_stopped(self) -> None:
         self._is_watching = False
         self._is_copying = False
         self._apply_import_state()
 
-    def _on_folder_import_started(self, _campaign_name: str) -> None:
+    def _on_folder_import_started(self, campaign_name: str) -> None:
         self._is_folder_importing = True
         self._is_copying = False
         self._apply_import_state()
+        self._app_state.importStarted.emit(campaign_name, ImportSource.FOLDER)
 
     def _on_folder_import_stopped(self) -> None:
         self._is_folder_importing = False
@@ -653,15 +647,6 @@ class CampaignDetailWidget(QWidget):
                 "or drag a folder onto this panel to import from your hard drive."
             )
         self.ui.import_hint_label.setText(hint)
-
-    def is_busy(self) -> bool:
-        return self._orchestrator.is_busy()
-
-    def busy_label(self) -> str | None:
-        return self._orchestrator.busy_label()
-
-    def request_shutdown(self) -> None:
-        self._orchestrator.request_shutdown()
 
     # validation
 

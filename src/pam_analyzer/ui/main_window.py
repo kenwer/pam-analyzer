@@ -41,7 +41,7 @@ from ..infrastructure import (
 from ..orchestrators import AppUpdateOrchestrator, ModelInstallOrchestrator, UpdateState
 from ..runtime import Notifier, TaskRunner, TaskScope
 from ..session import Project
-from ..workers import ImportOrchestrator, ReadOnlyThread
+from ..workers import ImportOrchestrator
 from .app_state import AppState
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
@@ -69,7 +69,7 @@ class MainWindow(QMainWindow):
         self,
         app_state: AppState,
         analysis_runners: Mapping[str, AnalysisRunner],
-        import_orchestrator: ImportOrchestrator,
+        audio_import: ImportOrchestrator,
         settings: AppSettings,
         tasks: TaskRunner,
         notifier: Notifier,
@@ -86,15 +86,12 @@ class MainWindow(QMainWindow):
         self._app_state = app_state
         # Owned by the window so closeEvent's findChildren reaches their worker threads.
         app_state.setParent(self)
-        import_orchestrator.setParent(self)
-        self._import_orchestrator = import_orchestrator
         self._settings = settings
         self._tasks = tasks
         self._notifier = notifier
         self._project = project
         self._app_update = app_update
         self._analysis_running = False
-        self._import_running = False
 
         self._shortcuts_dialog: ShortcutsDialog | None = None
         self._close_deadline: float | None = None
@@ -107,7 +104,7 @@ class MainWindow(QMainWindow):
 
         self._campaigns_panel = CampaignsPanel(
             app_state,
-            import_orchestrator,
+            audio_import,
             settings,
             self.ui.campaigns_tab,
         )
@@ -362,8 +359,6 @@ class MainWindow(QMainWindow):
         self.ui.status_bar.clearMessage()
 
     def _on_import_started(self, campaign_name: str, source: ImportSource) -> None:
-        self._import_running = True
-        self._update_tab_lock()
         message = (
             f"Importing audio from folder (campaign: {campaign_name})…"
             if source is ImportSource.FOLDER
@@ -372,13 +367,11 @@ class MainWindow(QMainWindow):
         self.ui.status_bar.showMessage(message, 0)
 
     def _on_import_finished(self) -> None:
-        self._import_running = False
-        self._update_tab_lock()
         self.ui.status_bar.clearMessage()
 
     @Slot()
     def _update_tab_lock(self) -> None:
-        locked = self._analysis_running or self._import_running or bool(self._tasks.exclusive_activity)
+        locked = self._analysis_running or bool(self._tasks.exclusive_activity)
         tab_bar = self.ui.tab_widget.tabBar()
         current = self.ui.tab_widget.currentIndex()
         for i in range(self.ui.tab_widget.count()):
@@ -517,10 +510,9 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _on_draining(self, scope: TaskScope) -> None:
-        # The panels still run their own threads. closeEvent stops them without the blocking wait.
+        # The analysis still runs on its own thread. closeEvent stops it without the blocking wait.
         if scope is TaskScope.PROJECT and self._close_deadline is None:
             self._birdnet_panel.request_shutdown()
-            self._campaigns_panel.request_shutdown()
 
     def _migrate_legacy(self, pamproj_path: Path) -> None:
         """Offer and run the one-time conversion of a legacy .pamproj project."""
@@ -748,10 +740,9 @@ class MainWindow(QMainWindow):
         TaskRunner's scopes are drained and its writers waited for once,
         blocking, as a pool task needs no event loop to return. Every worker
         thread parented under the window is interrupted and the close is
-        retried until none runs or the deadline passes. Read-only tasks and a
-        ReadOnlyThread are not waited for, main() exits past them. The
-        spectrogram's unparented render thread stops later, when main()
-        deletes the window.
+        retried until none runs or the deadline passes. Read-only tasks are
+        not waited for, main() exits past them. The spectrogram's unparented
+        render thread stops later, when main() deletes the window.
         """
         first_attempt = self._close_deadline is None
         if first_attempt:
@@ -765,7 +756,6 @@ class MainWindow(QMainWindow):
             self._tasks.drain()
         deadline = self._close_deadline
         assert deadline is not None
-        self._import_orchestrator.stop_watching()  # else a finishing card starts the next one
         running = self.running_threads()
         for thread in running:
             thread.requestInterruption()  # stops a busy run()
@@ -773,7 +763,7 @@ class MainWindow(QMainWindow):
         if first_attempt:
             self.hide()
             self._tasks.wait_for_writers(None, max(0.0, deadline - time.monotonic()))
-        writing = [t for t in running if not isinstance(t, ReadOnlyThread) and t.isRunning()]
+        writing = [t for t in running if t.isRunning()]
         if writing and time.monotonic() < deadline:
             event.ignore()
             QTimer.singleShot(100, self, self.close)  # dropped if the window is deleted
@@ -786,7 +776,7 @@ class MainWindow(QMainWindow):
             QApplication.quit()  # closing a hidden window does not emit lastWindowClosed
 
     def _busy_labels(self) -> list[str]:
-        return [label for panel in (self._birdnet_panel, self._campaigns_panel) if (label := panel.busy_label())]
+        return [label] if (label := self._birdnet_panel.busy_label()) else []
 
     def _confirm_stop(self, busy: list[str], action: str, doing: str) -> bool:
         """Ask whether to stop the busy tasks, e.g. action "Quit" with doing "Quitting"."""

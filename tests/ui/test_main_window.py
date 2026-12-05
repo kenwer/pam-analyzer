@@ -393,22 +393,26 @@ def test_closing_does_not_wait_for_an_audio_size_pass(
     qtbot.waitUntil(lambda: services.tasks.running_count() == 0)  # the close still cancelled it
 
 
-def test_closing_during_a_folder_import_does_not_start_the_next_card(qtbot, services, tmp_path: Path, confirm_stop) -> None:
-    importer = ImporterUntilCancelled()
-    w = make_main_window(services, importer=importer)
+@pytest.mark.parametrize("audio_importer", [ImporterUntilCancelled], indirect=True)
+def test_invariant_6_quitting_waits_for_a_card_copy(
+    qtbot, services, audio_importer: ImporterUntilCancelled, tmp_path: Path, confirm_stop
+) -> None:
+    w = make_main_window(services)
     qtbot.addWidget(w)
     campaign = Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST)
     campaign.create()
-    w._import_orchestrator.start_folder_import(campaign, [folder_card(tmp_path, "CardA"), folder_card(tmp_path, "CardB")])
-    qtbot.waitUntil(lambda: importer.imported == ["CardA"])
+    assert services.audio_import.start_folder_import(
+        campaign, [folder_card(tmp_path, "CardA"), folder_card(tmp_path, "CardB")]
+    )
+    qtbot.waitUntil(lambda: audio_importer.imported == ["CardA"])
     w.show()
 
-    # The interrupted card may finish before closeEvent counts threads, so the close is accepted at once or retried.
-    with qtbot.waitSignal(w._import_orchestrator.result_ready):  # CardA's result, which would continue the queue
-        w.close()
+    w.close()
 
+    assert confirm_stop == [["folder import"]]
+    assert audio_importer.returned == ["CardA"]  # the close blocked until the copy returned
     qtbot.waitUntil(lambda: w.closed)
-    assert importer.imported == ["CardA"]
+    assert audio_importer.imported == ["CardA"]  # the drained copy's result started no next card
 
 
 def test_deleting_a_closed_window_stops_the_spectrogram_render_thread(qtbot, services) -> None:
