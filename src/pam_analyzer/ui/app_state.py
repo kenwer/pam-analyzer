@@ -9,16 +9,9 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSignalBlocker, Signal, Slot
+from PySide6.QtCore import QObject, QSignalBlocker, Signal
 
-from ..domain import (
-    AnalysisInventory,
-    AudioInventory,
-    Campaign,
-    CardImportResult,
-    ProjectSettings,
-)
-from ..infrastructure import discover_analysis_inventory
+from ..domain import Campaign, CardImportResult, ProjectSettings
 from ..session import CampaignModel, InventoryStore
 from .auto_saver import AutoSaver
 from .review_session import ReviewSession
@@ -44,20 +37,16 @@ class AppState(QObject):
     analysisStarted = Signal(str)  # model key of the runner that started
     analysisProgress = Signal(object)  # AnalysisProgressSnapshot
     analysisFinished = Signal(object)  # AnalysisRunResult
-    analysisInventoryChanged = Signal(object)  # AnalysisInventory | None
     importStarted = Signal(str, object)  # campaign name, ImportSource (which flavor of import)
     importFinished = Signal()
     importResultsChanged = Signal(list)  # list[CardImportResult]
-    audioInventoryChanged = Signal(object)  # AudioInventory
 
     def __init__(self, inventory: InventoryStore, campaigns: CampaignModel, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._project: ProjectSettings | None = None
         self._campaigns = campaigns
-        self._analysis_inventory: AnalysisInventory | None = None
         self._import_results: list[CardImportResult] = []
         self._inventory = inventory
-        self._inventory.audioChanged.connect(self._on_audio_refreshed)
         self._written_toml: bytes | None = None
         self._saver = AutoSaver(self._write_project, self)
         self._saver.saveFailed.connect(self._on_save_failed)
@@ -73,36 +62,17 @@ class AppState(QObject):
     def review(self) -> ReviewSession:
         return self._review
 
-    @property
-    def analysis_inventory(self) -> AnalysisInventory | None:
-        return self._analysis_inventory
-
-    @property
-    def audio_inventory(self) -> AudioInventory:
-        return self._inventory.audio
-
-    def apply_loaded_project(
-        self,
-        project: ProjectSettings,
-        campaigns: list[Campaign],
-        audio_inventory: AudioInventory,
-        analysis_inventory: AnalysisInventory | None,
-    ) -> None:
-        """Apply an already-loaded project bundle.
+    def apply_loaded_project(self, project: ProjectSettings, campaigns: list[Campaign]) -> None:
+        """Apply the settings and campaigns of an already-loaded project.
 
         The only entry point for a loaded project: Project runs load_project
-        on a task and hands the results here to be applied on the UI thread.
-        There is no synchronous alternative, so opening a project always goes
-        through a real task, in the UI and in tests alike.
-
-        The audio inventory of a load has no sizes yet (see project_loader).
-        The InventoryStore resolves them on a task and announces the result
-        through audioInventoryChanged.
+        on a task and hands the results here to be applied on the UI thread,
+        then resets its InventoryStore. There is no synchronous alternative,
+        so opening a project always goes through a real task, in the UI and
+        in tests alike.
         """
         self._apply_project(project)
         self._campaigns.reset(campaigns, project.folder)
-        self._set_audio_inventory(audio_inventory, project.folder)
-        self.set_analysis_inventory(analysis_inventory)
         self.statusMessage.emit(f"Opened {project.name}")
 
     def create_project(self, folder: Path) -> bool:
@@ -121,7 +91,7 @@ class AppState(QObject):
         """Apply a user edit of the open project and broadcast projectChanged.
 
         Deliberately does not go through _apply_project: that clears
-        session-derived state (analysis results, inventory), which is only
+        session-derived state (the review, import results), which is only
         correct when switching projects. A settings edit cannot change the
         project folder, so nothing derived needs to be rebuilt.
         """
@@ -173,26 +143,6 @@ class AppState(QObject):
         with QSignalBlocker(self._saver), QSignalBlocker(self._review):
             self.flush(wait=True)
 
-    def set_analysis_inventory(self, results: AnalysisInventory | None) -> None:
-        if results is self._analysis_inventory:
-            return
-        self._analysis_inventory = results
-        self.analysisInventoryChanged.emit(results)
-
-    def refresh_analysis_inventory(self) -> None:
-        """Rebuild the analysis results view from the on-disk CSV inventory.
-
-        The panel calls this after every run (completed, cancelled, or
-        failed) so sibling-model CSVs the user accumulated in earlier runs
-        stay visible alongside the new one, and the campaigns that finished
-        before a cancel or failure are surfaced too. Discovery is the only
-        source of truth for what's been produced.
-        """
-        if self._project is None:
-            self.set_analysis_inventory(None)
-            return
-        self.set_analysis_inventory(discover_analysis_inventory(self._project.folder))
-
     def append_import_result(self, result: CardImportResult) -> None:
         self._import_results.append(result)
         self.importResultsChanged.emit(list(self._import_results))
@@ -200,18 +150,7 @@ class AppState(QObject):
         # on-disk inventory probably changed. Re-scan rather than trying to
         # mutate the cached snapshot, since the diff is small and correctness
         # matters more than the rescan cost here.
-        self.refresh_audio_inventory()
-
-    def refresh_audio_inventory(self) -> None:
-        """Rebuild the audio inventory from disk after the file set may have changed.
-
-        The InventoryStore rebuilds it on a task and announces the size-less
-        tree first, then the sized inventory, through audioInventoryChanged.
-        """
-        if self._project is None:
-            self._set_audio_inventory(AudioInventory(), None)
-            return
-        self._inventory.refresh_audio(self._project.folder)
+        self._inventory.refresh_audio()
 
     def follow_campaign(self, old_name: str, new_name: str | None) -> None:
         """Point the project's settings at a renamed or deleted (None) campaign.
@@ -222,14 +161,6 @@ class AppState(QObject):
         if self._project is not None:
             self._edit_project(self._project.follow_campaign(old_name, new_name))
 
-    @Slot(object)
-    def _on_audio_refreshed(self, inventory: AudioInventory) -> None:
-        self.audioInventoryChanged.emit(inventory)
-
-    def _set_audio_inventory(self, inventory: AudioInventory, folder: Path | None) -> None:
-        self._inventory.reset_audio(inventory, folder)
-        self.audioInventoryChanged.emit(inventory)
-
     def _apply_project(self, project: ProjectSettings | None) -> None:
         # Before the replacement, else the old project's pending changes are lost.
         self._saver.flush(wait=True)
@@ -237,20 +168,9 @@ class AppState(QObject):
         self._review.clear()
         self._project = project
         self._written_toml = project.to_toml() if project is not None else None
-        # Clear session-scoped derived state before emitting projectChanged so
-        # any panel that re-reads these properties during its render sees the
-        # new (empty) session, not the previous project's results.
-        if self._analysis_inventory is not None:
-            self._analysis_inventory = None
-            self.analysisInventoryChanged.emit(None)
         if self._import_results:
             self._import_results = []
             self.importResultsChanged.emit([])
-        had_audio = bool(self._inventory.audio.campaigns)
-        # Always reset, as it also drops a refresh still running for the previous project
-        self._inventory.reset_audio(AudioInventory(), None)
-        if had_audio:
-            self.audioInventoryChanged.emit(self._inventory.audio)
         self.projectChanged.emit(project)
 
     def _edit_project(self, project: ProjectSettings) -> bool:

@@ -40,13 +40,13 @@ def test_an_open_shows_the_tree_while_the_size_pass_runs(
 
     load_project(state, project_folder)
 
-    assert state.audio_inventory.sizes_pending is True
-    assert campaign_of(state.audio_inventory, "alpha").file_count == 1
+    assert services.project.inventory.audio.sizes_pending is True
+    assert campaign_of(services.project.inventory.audio, "alpha").file_count == 1
     assert services.tasks.running_count() == 1
 
 
-def test_an_open_resolves_the_sizes(qtbot, state: AppState, project_folder: Path, load_project) -> None:
+def test_an_open_resolves_the_sizes(qtbot, services: Services, state: AppState, project_folder: Path, load_project) -> None:
     load_project(state, project_folder)
 
-    qtbot.waitUntil(lambda: not state.audio_inventory.sizes_pending, timeout=5000)
-    assert campaign_of(state.audio_inventory, "alpha").total_bytes == 4096
+    qtbot.waitUntil(lambda: not services.project.inventory.audio.sizes_pending, timeout=5000)
+    assert campaign_of(services.project.inventory.audio, "alpha").total_bytes == 4096

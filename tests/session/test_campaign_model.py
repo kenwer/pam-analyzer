@@ -221,12 +221,12 @@ def test_closing_empties_the_model(services: Services, model: CampaignModel, eve
 def test_row_changes_rebuild_the_audio_inventory(
     qtbot, services: Services, model: CampaignModel, state: AppState
 ) -> None:
-    qtbot.waitUntil(lambda: state.audio_inventory.for_campaign("alpha") is not None, timeout=5000)
+    qtbot.waitUntil(lambda: services.project.inventory.audio.for_campaign("alpha") is not None, timeout=5000)
 
     model.rename(model.campaign(model.row_of("alpha")), "gamma")
 
-    qtbot.waitUntil(lambda: state.audio_inventory.for_campaign("gamma") is not None, timeout=5000)
-    assert state.audio_inventory.for_campaign("alpha") is None
+    qtbot.waitUntil(lambda: services.project.inventory.audio.for_campaign("gamma") is not None, timeout=5000)
+    assert services.project.inventory.audio.for_campaign("alpha") is None
 
 
 def test_invariant_4_pending_settings_are_written_before_a_campaign_folder_is_renamed(

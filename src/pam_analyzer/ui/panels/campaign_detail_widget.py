@@ -38,7 +38,7 @@ from ...domain.audio_import import (
     ImportSource,
     discover_folder_cards,
 )
-from ...session import CampaignModel
+from ...session import Project
 from ...widgets import MapPickerWidget
 from ...workers import ImportOrchestrator
 from ..app_state import AppState
@@ -69,7 +69,7 @@ class CampaignDetailWidget(QWidget):
     def __init__(
         self,
         app_state: AppState,
-        campaigns: CampaignModel,
+        project: Project,
         orchestrator: ImportOrchestrator,
         parent: QWidget | None = None,
     ) -> None:
@@ -78,7 +78,8 @@ class CampaignDetailWidget(QWidget):
         self.ui.setupUi(self)
 
         self._app_state = app_state
-        self._campaigns = campaigns
+        self._campaigns = project.campaigns
+        self._inventory = project.inventory
         self._orchestrator = orchestrator
         self._campaign: Campaign | None = None
         self._species_text: str = ""
@@ -152,7 +153,7 @@ class CampaignDetailWidget(QWidget):
         self.ui.delete_button.clicked.connect(self._on_delete)
         self.ui.confirm_cancel_button.clicked.connect(self._on_confirm_cancel)
 
-        self._app_state.audioInventoryChanged.connect(self._on_audio_inventory_changed)
+        self._inventory.audioChanged.connect(self._on_audio_inventory_changed)
 
         self.ui.overwrite_check.stateChanged.connect(self._on_options_changed)
         self.ui.clear_check.stateChanged.connect(self._on_options_changed)
@@ -455,7 +456,7 @@ class CampaignDetailWidget(QWidget):
         if self._mode != "view" or self._campaign is None:
             self._inventory_model.set_campaign(None)
             return
-        campaign_inv = self._app_state.audio_inventory.for_campaign(self._campaign.name)
+        campaign_inv = self._inventory.audio.for_campaign(self._campaign.name)
         if campaign_inv is None or campaign_inv.file_count == 0:
             self.ui.inventory_label.setText("Audio inventory:  (no files imported yet)")
             self._inventory_model.set_campaign(None)

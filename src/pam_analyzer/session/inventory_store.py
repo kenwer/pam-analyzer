@@ -4,11 +4,13 @@ from pathlib import Path
 import shiboken6
 from PySide6.QtCore import QObject, Signal, Slot
 
-from ..domain import AudioInventory
-from ..infrastructure import discover_audio_structure, resolve_audio_sizes
+from ..domain import AnalysisInventory, AudioInventory
+from ..infrastructure import discover_analysis_inventory, discover_audio_structure, resolve_audio_sizes
 from ..runtime import Task, TaskCancelled, TaskContext, TaskRunner, TaskScope
 
 AUDIO_REFRESH_KEY = "audio-inventory"
+ANALYSIS_REFRESH_KEY = "analysis-inventory"
+NO_ANALYSIS = AnalysisInventory(campaigns=())
 
 
 def _rebuild_audio(folder: Path, structure: AudioInventory | None, context: TaskContext) -> AudioInventory:
@@ -24,72 +26,118 @@ def _rebuild_audio(folder: Path, structure: AudioInventory | None, context: Task
     return sized
 
 
-class InventoryStore(QObject):
-    """The open project's audio inventory and its rebuild from disk on a read-only task.
+def _rebuild_analysis(folder: Path, _context: TaskContext) -> AnalysisInventory:
+    return discover_analysis_inventory(folder) or NO_ANALYSIS
 
-    A refresh walks the tree, then stats every file, and announces the
-    result after each phase through audioChanged, so the tree shows before
-    its sizes. A new refresh supersedes the running one. Refreshes are
-    PROJECT scope, so leaving the project drops their late results
-    (invariant 5). AppState still holds the analysis inventory and calls
-    this with the open project's folder until the store takes both.
+
+class InventoryStore(QObject):
+    """The open project's audio and analysis inventories and their rebuild from disk on read-only tasks.
+
+    An audio refresh walks the tree, then stats every file, and announces
+    the result after each phase through audioChanged, so the tree shows
+    before its sizes. An analysis refresh re-reads the detection CSVs and
+    announces the result through analysisChanged. A new refresh supersedes
+    the running one of the same inventory. Refreshes are PROJECT scope, so
+    leaving the project drops their late results (invariant 5).
+
+    Only refreshes announce. reset() replaces both inventories silently, and
+    views render the reset contents when the project is opened or closed.
     """
 
     audioChanged = Signal(object)  # AudioInventory, only from a refresh
+    analysisChanged = Signal(object)  # AnalysisInventory, only from a refresh
 
     def __init__(self, tasks: TaskRunner, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._tasks = tasks
+        self._folder: Path | None = None
         self._audio = AudioInventory()
-        self._task: Task | None = None
+        self._analysis = NO_ANALYSIS
+        self._audio_task: Task | None = None
+        self._analysis_task: Task | None = None
 
     @property
     def audio(self) -> AudioInventory:
         return self._audio
 
-    def refresh_audio(self, folder: Path) -> None:
-        """Rebuild the audio inventory of folder from scratch, after its file set may have changed."""
-        self._start(folder, None)
+    @property
+    def analysis(self) -> AnalysisInventory:
+        """Every detection CSV of the open project, an inventory without campaigns if there is none."""
+        return self._analysis
 
-    def reset_audio(self, audio: AudioInventory, folder: Path | None) -> None:
-        """Replace the audio inventory without announcing it, as a project opens or closes.
+    def refresh_audio(self) -> None:
+        """Rebuild the audio inventory from scratch, after the project's file set may have changed."""
+        if self._folder is not None:
+            self._start_audio(self._folder, None)
 
-        Drops a running refresh, which was for the previous contents. An
-        inventory with sizes_pending gets its size pass started here, on the
-        already-walked structure, so a load does not walk folder twice.
+    def refresh_analysis(self) -> None:
+        """Rebuild the analysis inventory, after a run may have written detection CSVs."""
+        if self._folder is None:
+            return
+        task = self._tasks.start(
+            partial(_rebuild_analysis, self._folder), writes=False, scope=TaskScope.PROJECT, key=ANALYSIS_REFRESH_KEY
+        )
+        self._analysis_task = task
+        if task is None:
+            return
+        task.succeeded.connect(self._on_analysis_rebuilt)
+        task.finished.connect(self._on_analysis_finished)
+
+    def reset(self, audio: AudioInventory, analysis: AnalysisInventory | None, folder: Path | None) -> None:
+        """Replace both inventories and the folder refreshes read, without announcing either.
+
+        Called as a project opens (folder set) or closes (folder None).
+        Drops running refreshes, which were for the previous contents. An
+        audio inventory with sizes_pending gets its size pass started here,
+        on the already-walked structure, so a load does not walk folder twice.
         """
-        self._drop_refresh()
+        self._drop_refreshes()
+        self._folder = folder
         self._audio = audio
+        self._analysis = analysis or NO_ANALYSIS
         if folder is not None and audio.sizes_pending:
-            self._start(folder, audio)
+            self._start_audio(folder, audio)
 
-    def _start(self, folder: Path, structure: AudioInventory | None) -> None:
+    def _start_audio(self, folder: Path, structure: AudioInventory | None) -> None:
         task = self._tasks.start(
             partial(_rebuild_audio, folder, structure), writes=False, scope=TaskScope.PROJECT, key=AUDIO_REFRESH_KEY
         )
-        self._task = task
+        self._audio_task = task
         if task is None:
             return
-        task.progress.connect(self._on_rebuilt)
-        task.succeeded.connect(self._on_rebuilt)
-        task.finished.connect(self._on_finished)
+        task.progress.connect(self._on_audio_rebuilt)
+        task.succeeded.connect(self._on_audio_rebuilt)
+        task.finished.connect(self._on_audio_finished)
 
-    def _drop_refresh(self) -> None:
-        task, self._task = self._task, None
-        # A drained task is deleted once its function returns, without a finished
-        if task is None or not shiboken6.isValid(task):
-            return
-        # Disconnected, not only cancelled, as a function that already returned still succeeds
-        task.progress.disconnect(self._on_rebuilt)
-        task.succeeded.disconnect(self._on_rebuilt)
-        task.finished.disconnect(self._on_finished)
-        task.cancel()
+    def _drop_refreshes(self) -> None:
+        audio, analysis = self._audio_task, self._analysis_task
+        self._audio_task = self._analysis_task = None
+        # A drained task is deleted once its function returns, without a finished.
+        # Disconnected, not only cancelled, as a function that already returned still succeeds.
+        if audio is not None and shiboken6.isValid(audio):
+            audio.progress.disconnect(self._on_audio_rebuilt)
+            audio.succeeded.disconnect(self._on_audio_rebuilt)
+            audio.finished.disconnect(self._on_audio_finished)
+            audio.cancel()
+        if analysis is not None and shiboken6.isValid(analysis):
+            analysis.succeeded.disconnect(self._on_analysis_rebuilt)
+            analysis.finished.disconnect(self._on_analysis_finished)
+            analysis.cancel()
 
     @Slot(object)
-    def _on_rebuilt(self, audio: AudioInventory) -> None:
+    def _on_audio_rebuilt(self, audio: AudioInventory) -> None:
         self._audio = audio
         self.audioChanged.emit(audio)
 
     @Slot()
-    def _on_finished(self) -> None:
-        self._task = None
+    def _on_audio_finished(self) -> None:
+        self._audio_task = None
+
+    @Slot(object)
+    def _on_analysis_rebuilt(self, analysis: AnalysisInventory) -> None:
+        self._analysis = analysis
+        self.analysisChanged.emit(analysis)
+
+    @Slot()
+    def _on_analysis_finished(self) -> None:
+        self._analysis_task = None

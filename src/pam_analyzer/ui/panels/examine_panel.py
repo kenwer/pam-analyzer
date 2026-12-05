@@ -28,7 +28,7 @@ from ...domain import (
     unique_snippet_filename,
 )
 from ...infrastructure import extract_snippet
-from ...session import CampaignModel
+from ...session import Project
 from ..app_state import AppState
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.detections_table_model import DetectionsTableModel
@@ -44,7 +44,7 @@ class ExaminePanel(QWidget):
     def __init__(
         self,
         app_state: AppState,
-        campaigns: CampaignModel,
+        project: Project,
         settings: AppSettings,
         parent: QWidget | None = None,
     ) -> None:
@@ -53,7 +53,8 @@ class ExaminePanel(QWidget):
         self.ui.setupUi(self)
 
         self._app_state = app_state
-        self._campaigns = AllCampaignsProxy(campaigns, self)
+        self._campaigns = AllCampaignsProxy(project.campaigns, self)
+        self._inventory = project.inventory
         self.ui.campaign_combo.setModel(self._campaigns)
         self._settings = settings
         self._model = DetectionsTableModel(self)
@@ -113,7 +114,7 @@ class ExaminePanel(QWidget):
         # Reload the currently-selected campaign whenever a fresh analysis
         # finishes (or a discovery rebuilds the on-disk result), so the user
         # doesn't have to bounce the campaign combo to see new rows.
-        self._app_state.analysisInventoryChanged.connect(self._schedule_reload)
+        self._inventory.analysisChanged.connect(self._schedule_reload)
 
         # Not currentIndexChanged, which a model change also emits (invariant 3)
         self.ui.campaign_combo.activated.connect(self._on_campaign_selected)
@@ -214,12 +215,11 @@ class ExaminePanel(QWidget):
     def _schedule_reload(self, *_args) -> None:
         """Coalesce a re-read of the current campaign to one pass per event-loop turn.
 
-        apply_loaded_project() resets the campaign model and emits analysisInventoryChanged
-        (plus a spurious mid-batch analysisInventoryChanged(None) while it clears
-        the previous session) in one synchronous burst, and each would otherwise
-        re-read every campaign's CSV from disk. Deferring to a single-shot timer
-        collapses the burst into one read against the final combo state. A genuine
-        analysis-finished event later triggers its own single reload the same way.
+        A campaign change and an analysis inventory refresh can arrive in one
+        burst, and each would otherwise re-read every campaign's CSV from disk.
+        Deferring to a single-shot timer collapses the burst into one read
+        against the final combo state. A project load resets the inventories
+        silently, so only its campaign model reset schedules a reload.
         Interactive combo changes stay synchronous: activated goes straight
         to _on_campaign_selected, not through here.
         """

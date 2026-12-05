@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import DetectedCard, ImportSource
 from pam_analyzer.runtime import TaskScope
-from pam_analyzer.session import inventory_store
+from pam_analyzer.session import InventoryStore, inventory_store
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.models.audio_inventory_tree_model import SIZE_PENDING
 from pam_analyzer.ui.panels.campaigns_panel import (
@@ -47,15 +47,15 @@ def state(services, project_with_campaign) -> AppState:
     return AppState(services.project.inventory, services.project.campaigns)
 
 
-def _wait_campaign_files(qtbot, state: AppState, name: str, count: int) -> None:
+def _wait_campaign_files(qtbot, inventory: InventoryStore, name: str, count: int) -> None:
     """Wait for an async refresh to land a campaign with the expected file count.
 
-    refresh_audio_inventory rebuilds off the UI thread and hands back the size-less
+    refresh_audio rebuilds off the UI thread and hands back the size-less
     tree first, so the file count (which the structure walk already knows) is visible
     before per-file sizes resolve. Every assertion here is structure-level, so waiting
     on the count is enough."""
     qtbot.waitUntil(
-        lambda: (inv := state.audio_inventory.for_campaign(name)) is not None
+        lambda: (inv := inventory.audio.for_campaign(name)) is not None
         and inv.file_count == count,
         timeout=2000,
     )
@@ -79,7 +79,7 @@ def _index_of(panel: CampaignsPanel, name: str):
 @pytest.fixture
 def panel(qtbot, services, state: AppState, project_with_campaign, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
-    p = CampaignsPanel(state, services.project.campaigns, services.audio_import, AppSettings())
+    p = CampaignsPanel(state, services.project, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     load_project(state, proj.folder)
     return p
@@ -87,7 +87,7 @@ def panel(qtbot, services, state: AppState, project_with_campaign, load_project)
 
 def test_panel_shows_empty_on_no_project(qtbot, services):
     state = AppState(services.project.inventory, services.project.campaigns)
-    p = CampaignsPanel(state, services.project.campaigns, services.audio_import, AppSettings())
+    p = CampaignsPanel(state, services.project, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     assert p._detail.ui.stack.currentWidget() is p._detail.ui.empty_page
 
@@ -133,10 +133,10 @@ def test_selecting_campaign_with_pending_sizes_does_not_crash(
 
     monkeypatch.setattr(inventory_store, "resolve_audio_sizes", _sizes_until_cancelled)
     state = AppState(services.project.inventory, services.project.campaigns)
-    panel = CampaignsPanel(state, services.project.campaigns, services.audio_import, AppSettings())
+    panel = CampaignsPanel(state, services.project, services.audio_import, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, proj.folder)  # structure-only pass: sizes stay pending
-    assert state.audio_inventory.sizes_pending is True
+    assert panel._inventory.audio.sizes_pending is True
 
     index = panel._model.index(0, 0)
     panel.ui.campaign_list.setCurrentIndex(index)
@@ -185,8 +185,8 @@ def test_inventory_tree_reflects_imported_files(
     (card / "week_01").mkdir(parents=True)
     (card / "week_01" / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
     (card / "week_01" / "20240102_120000.WAV").write_bytes(b"\x00" * 1024)
-    state.refresh_audio_inventory()
-    _wait_campaign_files(qtbot, state, "alpha", 2)
+    panel._inventory.refresh_audio()
+    _wait_campaign_files(qtbot, panel._inventory, "alpha", 2)
 
     # Select the campaign so the detail lands on the view page.
     index = panel._model.index(0, 0)
@@ -463,14 +463,14 @@ def test_inventory_clears_when_project_switches(
     _proj, campaign = project_with_campaign
     (campaign.folder / "MSD-X" / "week_01").mkdir(parents=True)
     (campaign.folder / "MSD-X" / "week_01" / "a.WAV").write_bytes(b"\x00" * 16)
-    state.refresh_audio_inventory()
-    _wait_campaign_files(qtbot, state, "alpha", 1)
+    panel._inventory.refresh_audio()
+    _wait_campaign_files(qtbot, panel._inventory, "alpha", 1)
 
     other = ProjectSettings(folder=tmp_path / "other")
     other.save()
     load_project(state, other.folder)
 
-    assert state.audio_inventory.campaigns == ()
+    assert panel._inventory.audio.campaigns == ()
 
 
 def test_new_button_shows_form_and_disables_while_editing(qtbot, panel: CampaignsPanel):
@@ -587,14 +587,14 @@ def test_rename_campaign_rekeys_audio_inventory(
     _proj, campaign = project_with_campaign
     (campaign.folder / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
     load_project(state, _proj.folder)
-    assert state.audio_inventory.for_campaign("alpha") is not None
+    assert services.project.inventory.audio.for_campaign("alpha") is not None
 
     services.project.campaigns.rename(campaign, "beta")
 
     qtbot.waitUntil(
-        lambda: state.audio_inventory.for_campaign("beta") is not None, timeout=2000
+        lambda: services.project.inventory.audio.for_campaign("beta") is not None, timeout=2000
     )
-    assert state.audio_inventory.for_campaign("alpha") is None
+    assert services.project.inventory.audio.for_campaign("alpha") is None
 
 
 def test_duplicate_name_check_ignores_unicode_normalization(panel: CampaignsPanel):
@@ -630,10 +630,10 @@ def test_overview_lists_campaign_and_its_arus(
     (card / "week_01").mkdir(parents=True)
     (card / "week_01" / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
     (card / "week_01" / "20240103_120000.WAV").write_bytes(b"\x00" * 1024)
-    state.refresh_audio_inventory()
+    panel._inventory.refresh_audio()
     # The overview rebuild is debounced by one event-loop tick (see
     # CampaignsPanel._refresh_overview_if_visible) so a project load that
-    # fires campaignsChanged and audioInventoryChanged together only rebuilds
+    # fires a model reset and audioChanged together only rebuilds
     # once instead of twice.
     qtbot.waitUntil(lambda: "ARU-7" in panel._detail.ui.overview_label.text(), timeout=1000)
 
@@ -767,7 +767,7 @@ def test_overview_includes_campaign_without_audio(panel: CampaignsPanel):
 def test_overview_empty_without_project(qtbot, services):
     """No project loaded means empty overview text and the fallback state."""
     state = AppState(services.project.inventory, services.project.campaigns)
-    p = CampaignsPanel(state, services.project.campaigns, services.audio_import, AppSettings())
+    p = CampaignsPanel(state, services.project, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     assert p._detail.ui.overview_label.text() == ""
     assert not p._detail.ui.overview_scroll.isVisibleTo(p._detail)

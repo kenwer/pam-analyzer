@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...domain import Campaign, FilterMode, LatLon
-from ...session import CampaignModel, CampaignPartlyCreated
+from ...session import CampaignPartlyCreated, Project
 from ...workers import ImportOrchestrator
 from ..app_state import AppState
 from ..models.campaign_overview import CampaignOverviewEntry
@@ -34,7 +34,7 @@ class CampaignsPanel(QWidget):
     def __init__(
         self,
         app_state: AppState,
-        campaigns: CampaignModel,
+        project: Project,
         orchestrator: ImportOrchestrator,
         settings: AppSettings,
         parent: QWidget | None = None,
@@ -50,7 +50,9 @@ class CampaignsPanel(QWidget):
         # The panel only reads a campaign's files (species lists, audio
         # counts). Every mutation goes through the model, which re-reads the
         # campaign folders afterwards.
-        self._campaigns = campaigns
+        self._project = project
+        self._campaigns = campaigns = project.campaigns
+        self._inventory = project.inventory
         self._orchestrator = orchestrator
         self._settings = settings
         try:
@@ -69,7 +71,7 @@ class CampaignsPanel(QWidget):
 
         self._detail = CampaignDetailWidget(
             app_state,
-            campaigns,
+            project,
             orchestrator,
             self.ui.detail_container,
         )
@@ -93,7 +95,9 @@ class CampaignsPanel(QWidget):
             self._campaigns.rowsInserted,
             self._campaigns.rowsRemoved,
             self._campaigns.dataChanged,
-            self._app_state.audioInventoryChanged,
+            self._inventory.audioChanged,
+            self._project.opened,
+            self._project.closed,
         ):
             signal.connect(self._refresh_overview_if_visible)
 
@@ -164,7 +168,7 @@ class CampaignsPanel(QWidget):
         self._detail.set_overview(entries)
 
     def _overview_entries(self) -> list[CampaignOverviewEntry]:
-        inventory = self._app_state.audio_inventory
+        inventory = self._inventory.audio
         return [
             CampaignOverviewEntry(
                 name=c.name,

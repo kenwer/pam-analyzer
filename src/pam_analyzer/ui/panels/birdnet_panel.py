@@ -33,7 +33,7 @@ from ...domain import (
 from ...domain import detection_schema as schema
 from ...domain.detection_store import annotated_row_count
 from ...orchestrators import ModelInstallOrchestrator
-from ...session import CampaignModel
+from ...session import Project
 from ...widgets.no_hover_style import disable_item_hover
 from ...workers import AnalysisWorker
 from ..app_state import AppState
@@ -71,7 +71,7 @@ class BirdNetPanel(QWidget):
     def __init__(
         self,
         app_state: AppState,
-        campaigns: CampaignModel,
+        project: Project,
         runners: Mapping[str, AnalysisRunner],
         model_install: ModelInstallOrchestrator,
         parent: QWidget | None = None,
@@ -83,7 +83,9 @@ class BirdNetPanel(QWidget):
         if not runners:
             raise ValueError("BirdNetPanel requires at least one analysis runner")
         self._app_state = app_state
-        self._campaigns = AllCampaignsProxy(campaigns, self)
+        self._project = project
+        self._inventory = project.inventory
+        self._campaigns = AllCampaignsProxy(project.campaigns, self)
         self.ui.campaign_combo.setModel(self._campaigns)
         self._runners = runners
         self._runner_key: str = next(iter(runners))
@@ -113,7 +115,7 @@ class BirdNetPanel(QWidget):
         self._set_status_page(_StatusPage.IDLE)
         self._render_project(app_state.project)
         self._on_campaigns_reset()
-        self._on_analysis_inventory_changed(app_state.analysis_inventory)
+        self._render_analysis_inventory()
 
     def _populate_model_combo(self) -> None:
         combo = self.ui.model_combo
@@ -170,7 +172,10 @@ class BirdNetPanel(QWidget):
         self._campaigns.modelReset.connect(self._on_campaigns_reset)
         for signal in (self._campaigns.rowsInserted, self._campaigns.rowsRemoved, self._campaigns.dataChanged):
             signal.connect(self._render_campaign_caption)
-        self._app_state.analysisInventoryChanged.connect(self._on_analysis_inventory_changed)
+        self._inventory.analysisChanged.connect(self._on_analysis_inventory_changed)
+        # A reset inventory is not announced, so render it once the project is in place
+        self._project.opened.connect(self._render_analysis_inventory)
+        self._project.closed.connect(self._render_analysis_inventory)
 
         self.ui.model_combo.currentIndexChanged.connect(self._on_model_changed)
         self.ui.campaign_combo.currentIndexChanged.connect(self._render_campaign_caption)
@@ -379,21 +384,16 @@ class BirdNetPanel(QWidget):
         The disk is the source of truth for what was produced: each finished
         campaign writes its CSV before the run moves on, so a fresh discovery
         surfaces the completed work whether the run completed, was cancelled,
-        or failed partway. refresh_analysis_inventory() drives the
-        results page through analysisInventoryChanged. This handler only adds
-        the status-specific message on top, and falls back to the idle page
-        when nothing was produced.
+        or failed partway. The inventory refresh started here arrives later
+        through analysisChanged and renders the results page. Until then the
+        panel leaves the progress page for the results it already had, and
+        this handler adds the status-specific message on top.
         """
         self._teardown_worker()
         self._refresh_model_status()
         self._app_state.analysisFinished.emit(outcome)
-        self._app_state.refresh_analysis_inventory()
-        # When the discovery snapshot did not change (a cancel before any CSV
-        # was written, over a project that had none to begin with), the signal
-        # stays silent, so the progress page would otherwise linger.
-        results = self._app_state.analysis_inventory
-        if results is None or not results.campaigns:
-            self._set_status_page(_StatusPage.IDLE)
+        self._inventory.refresh_analysis()
+        self._render_analysis_inventory()
         # A run can take hours, so a failure stays modal until acknowledged and a success toast stays until dismissed
         if outcome.status is RunStatus.FAILED:
             QMessageBox.warning(self, "Analysis failed", outcome.error or "unknown error")
@@ -412,11 +412,14 @@ class BirdNetPanel(QWidget):
             )
         QApplication.alert(self.window())
 
-    def _on_analysis_inventory_changed(self, results: AnalysisInventory | None) -> None:
+    def _render_analysis_inventory(self) -> None:
+        self._on_analysis_inventory_changed(self._inventory.analysis)
+
+    def _on_analysis_inventory_changed(self, results: AnalysisInventory) -> None:
         # A run currently in progress owns the status page; don't fight it.
         if self.is_busy():
             return
-        if results is None or not results.campaigns:
+        if not results.campaigns:
             self._results_model.clear()
             self._results_model.setHorizontalHeaderLabels(["Name", "Files"])
             self.ui.summary_label.clear()

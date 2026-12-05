@@ -89,7 +89,7 @@ def make_panel(services: Services, analysis_runners: dict[str, _FakeRunner]) -> 
     """Builds a panel on the services' model installs, as the main window does."""
 
     def make(state: AppState) -> BirdNetPanel:
-        return BirdNetPanel(state, services.project.campaigns, analysis_runners, services.model_install)
+        return BirdNetPanel(state, services.project, analysis_runners, services.model_install)
 
     return make
 
@@ -203,16 +203,22 @@ def _make_completed_outcome(state: AppState, count: int = 42) -> AnalysisRunResu
     )
 
 
-def test_on_finished_switches_to_results_page(panel: BirdNetPanel, state: AppState):
+def _finish(qtbot, panel: BirdNetPanel, outcome: AnalysisRunResult) -> None:
+    """End a run and wait for the analysis inventory refresh it starts."""
+    with qtbot.waitSignal(panel._inventory.analysisChanged, timeout=5000):
+        panel._on_finished(outcome)
+
+
+def test_on_finished_switches_to_results_page(qtbot, panel: BirdNetPanel, state: AppState):
     result = _make_completed_outcome(state)
-    panel._on_finished(result)
+    _finish(qtbot, panel, result)
 
     assert panel.ui.status_stack.currentIndex() == 2  # page_results
     assert "42" in panel.ui.summary_label.text()
 
 
-def test_completed_run_toasts_with_a_link_to_the_results(panel: BirdNetPanel, state: AppState, toasts):
-    panel._on_finished(_make_completed_outcome(state, count=1234))
+def test_completed_run_toasts_with_a_link_to_the_results(qtbot, panel: BirdNetPanel, state: AppState, toasts):
+    _finish(qtbot, panel, _make_completed_outcome(state, count=1234))
 
     [(kind, _title, text, kwargs)] = toasts
     assert kind == "success"
@@ -402,7 +408,7 @@ def test_run_is_refused_while_detection_edits_cannot_be_saved(
     assert [kind for kind, *_ in toasts] == ["warning"]
 
 
-def test_cancelled_run_still_shows_completed_campaigns(panel: BirdNetPanel, state: AppState):
+def test_cancelled_run_still_shows_completed_campaigns(qtbot, panel: BirdNetPanel, state: AppState):
     """A cancelled run must surface the campaigns that finished before the
     cancel. Their CSVs are already on disk, so the panel shows the results
     page, not a blank idle page. Regression test for the original bug: a
@@ -411,20 +417,38 @@ def test_cancelled_run_still_shows_completed_campaigns(panel: BirdNetPanel, stat
     _make_completed_outcome(state, count=7)
     # The runner stopped early: it carries no in-memory campaigns, only the
     # CANCELLED outcome. The completed work is discovered from disk.
-    panel._on_finished(AnalysisRunResult(status=RunStatus.CANCELLED))
+    _finish(qtbot, panel, AnalysisRunResult(status=RunStatus.CANCELLED))
 
     assert panel.ui.status_stack.currentIndex() == 2  # page_results
     assert "7" in panel.ui.summary_label.text()
 
 
-def test_cancelled_before_any_csv_returns_to_idle(panel: BirdNetPanel, state: AppState):
+def test_cancelled_before_any_csv_returns_to_idle(qtbot, panel: BirdNetPanel, state: AppState):
     """A cancel before any campaign wrote a CSV (and nothing on disk from a
     prior run) drops back to the idle page rather than lingering on progress.
     """
     panel.ui.status_stack.setCurrentIndex(1)  # progress page, as during a run
     panel._on_finished(AnalysisRunResult(status=RunStatus.CANCELLED))
 
+    # Before the inventory refresh lands, which renders the same empty inventory again
     assert panel.ui.status_stack.currentIndex() == 0  # page_idle
+    qtbot.waitSignal(panel._inventory.analysisChanged, timeout=5000).wait()
+    assert panel.ui.status_stack.currentIndex() == 0
+
+
+def test_finished_run_leaves_the_progress_page_before_the_refresh_lands(
+    qtbot, panel: BirdNetPanel, state: AppState
+):
+    """The previous results show at once, and the refresh then adds the new run's CSV."""
+    _finish(qtbot, panel, _make_completed_outcome(state, count=7))
+    _make_completed_outcome(state, count=9)
+    panel.ui.status_stack.setCurrentIndex(1)  # progress page, as during a run
+
+    panel._on_finished(AnalysisRunResult(status=RunStatus.CANCELLED))
+
+    assert panel.ui.status_stack.currentIndex() == 2  # page_results
+    assert "7 detections" in panel.ui.summary_label.text()
+    qtbot.waitUntil(lambda: "9 detections" in panel.ui.summary_label.text(), timeout=5000)
 
 
 def test_loads_previous_results_from_disk(qtbot, services, tmp_path: Path, load_project, make_panel):
@@ -449,8 +473,7 @@ def test_loads_previous_results_from_disk(qtbot, services, tmp_path: Path, load_
     load_project(state, proj.folder)
 
     assert panel.ui.status_stack.currentIndex() == 2  # page_results
-    assert state.analysis_inventory is not None
-    assert len(state.analysis_inventory.campaigns) == 1
+    assert len(services.project.inventory.analysis.campaigns) == 1
     # A single model carries no per-model breakdown (it would repeat the total).
     assert "3 detections" in panel.ui.summary_label.text()
     assert "[" not in panel.ui.summary_label.text()
@@ -528,7 +551,7 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Pa
         ),
         elapsed=0.5,
     )
-    panel._on_finished(fresh_perch)
+    _finish(qtbot, panel, fresh_perch)
 
     # Both CSVs are present: 2 BirdNET detections + 1 Perch = 3.
     assert panel.ui.status_stack.currentIndex() == 2  # page_results
@@ -540,22 +563,24 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Pa
     assert "[BirdNET-2.4: 2 detections, 1 CSV]   [Perch-2.0: 1 detection, 1 CSV]" in text
 
 
-def test_project_switch_clears_stale_results(panel: BirdNetPanel, state: AppState, tmp_path: Path, load_project):
+def test_project_switch_clears_stale_results(
+    qtbot, panel: BirdNetPanel, state: AppState, tmp_path: Path, load_project
+):
     """Opening a different project must drop the previous project's results.
 
     This locks in the cure for the original bug: panels showed stale BirdNET
     results from the previously opened project.
     """
-    panel._on_finished(_make_completed_outcome(state))
+    _finish(qtbot, panel, _make_completed_outcome(state))
     assert panel.ui.status_stack.currentIndex() == 2  # page_results
-    assert state.analysis_inventory is not None
+    assert panel._inventory.analysis.campaigns
 
     # Build a second project on disk and switch to it.
     other = ProjectSettings(folder=tmp_path / "other")
     other.save()
     load_project(state, other.folder)
 
-    assert state.analysis_inventory is None
+    assert panel._inventory.analysis.campaigns == ()
     assert panel.ui.status_stack.currentIndex() == 0  # page_idle
     assert panel._results_model.rowCount() == 0
     assert panel.ui.summary_label.text() == ""

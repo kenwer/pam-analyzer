@@ -4,7 +4,7 @@ from typing import Protocol
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
-from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
+from ..domain import AudioInventory, Campaign, ProjectSettings
 from ..infrastructure import ProjectLoadResult, load_project
 from ..runtime import Notifier, TaskRunner, TaskScope
 from .campaign_model import CampaignModel
@@ -17,7 +17,7 @@ LOADING_MESSAGE = "Already opening a project, please wait."
 
 
 class ProjectState(Protocol):
-    """The open project's settings, campaigns, inventories and review, which AppState still holds.
+    """The open project's settings and review, which AppState still holds.
 
     Project acts on them when it leaves or enters a project. Once Project
     holds that state itself, this interface goes away.
@@ -35,13 +35,7 @@ class ProjectState(Protocol):
         """Point the settings that name campaign old_name at new_name, or at none if it was deleted."""
         ...
 
-    def apply_loaded_project(
-        self,
-        project: ProjectSettings,
-        campaigns: list[Campaign],
-        audio_inventory: AudioInventory,
-        analysis_inventory: AnalysisInventory | None,
-    ) -> None: ...
+    def apply_loaded_project(self, project: ProjectSettings, campaigns: list[Campaign]) -> None: ...
 
     def create_project(self, folder: Path) -> bool:
         """Initialize folder as a project and make it the open one. False, after reporting why, if that failed."""
@@ -58,8 +52,9 @@ class Project(QObject):
     every one of them is refused with a message (invariant 9). Long-lived:
     switching folders resets it rather than replacing it.
 
-    It owns the CampaignModel and the InventoryStore, which AppState
-    fills and reads until Project takes over entering a project. A renamed
+    It owns the CampaignModel, which AppState fills until Project takes
+    over entering a project, and the InventoryStore, which it resets after
+    AppState applied the settings and campaigns (invariant 2). A renamed
     or deleted campaign updates the settings that name it before any view
     sees the row change (invariant 10), and every row change rebuilds the
     audio inventory, which is keyed by campaign name.
@@ -67,6 +62,7 @@ class Project(QObject):
 
     stateChanged = Signal()
     opened = Signal()  # after stateChanged, once a loaded or created project is the open one
+    closed = Signal()  # after stateChanged, once no project is open
 
     def __init__(self, tasks: TaskRunner, notifier: Notifier, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -154,6 +150,7 @@ class Project(QObject):
             return False
         if self._state is None or not self._state.create_project(folder):
             return False
+        self.inventory.reset(AudioInventory(), None, folder)
         self._enter(folder)
         return True
 
@@ -163,9 +160,11 @@ class Project(QObject):
             return False
         if self._state is not None:
             self._state.close_project()
+        self.inventory.reset(AudioInventory(), None, None)
         self._folder = None
         self._is_open = False
         self.stateChanged.emit()
+        self.closed.emit()
         return True
 
     def moving_files(self) -> AbstractContextManager[None]:
@@ -185,15 +184,13 @@ class Project(QObject):
 
     @Slot()
     def _on_campaign_rows_changed(self) -> None:
-        if self.campaigns.folder is not None:
-            self.inventory.refresh_audio(self.campaigns.folder)
+        self.inventory.refresh_audio()
 
     @Slot(object)
     def _on_load_succeeded(self, result: ProjectLoadResult) -> None:
         if self._state is not None:
-            self._state.apply_loaded_project(
-                result.project, result.campaigns, result.audio_inventory, result.analysis_inventory
-            )
+            self._state.apply_loaded_project(result.project, result.campaigns)
+        self.inventory.reset(result.audio_inventory, result.analysis_inventory, result.project.folder)
         self._loading_folder = None
         self._loading = False
         self._enter(result.project.folder)
