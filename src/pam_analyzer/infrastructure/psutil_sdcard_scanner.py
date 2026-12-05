@@ -1,5 +1,6 @@
 """SD card scanner backed by psutil disk_partitions()."""
 
+import functools
 import logging
 import re
 import subprocess
@@ -91,13 +92,14 @@ class PsutilSdCardScanner:
         elif sys.platform == "win32":
             import ctypes
             import time as _time
+            from ctypes import wintypes
 
             drive_letter = mountpoint[0]
             FSCTL_LOCK_VOLUME = 0x00090018
             FSCTL_DISMOUNT_VOLUME = 0x00090020
             IOCTL_STORAGE_EJECT_MEDIA = 0x2D4808
             INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
-            kernel32 = ctypes.windll.kernel32
+            kernel32 = _kernel32()
             handle = kernel32.CreateFileW(
                 f"\\\\.\\{drive_letter}:",
                 0x80000000,
@@ -108,24 +110,24 @@ class PsutilSdCardScanner:
                 None,
             )
             if handle == INVALID_HANDLE_VALUE:
-                raise OSError(f"Cannot open {drive_letter}: {ctypes.FormatError()}")
+                raise OSError(f"Cannot open {drive_letter}: {ctypes.FormatError(ctypes.get_last_error())}")
             try:
-                n = ctypes.c_uint32()
+                n = wintypes.DWORD()
                 for attempt in range(1, 11):
                     if kernel32.DeviceIoControl(handle, FSCTL_LOCK_VOLUME, None, 0, None, 0, ctypes.byref(n), None):
                         break
-                    err = kernel32.GetLastError()
+                    err = ctypes.get_last_error()
                     if err not in (5, 32) or attempt == 10:
                         raise OSError(f"FSCTL_LOCK_VOLUME failed: {ctypes.FormatError(err)}")
                     _time.sleep(0.5)
                 if not kernel32.DeviceIoControl(
                     handle, FSCTL_DISMOUNT_VOLUME, None, 0, None, 0, ctypes.byref(n), None
                 ):
-                    raise OSError(f"FSCTL_DISMOUNT_VOLUME failed: {ctypes.FormatError()}")
+                    raise OSError(f"FSCTL_DISMOUNT_VOLUME failed: {ctypes.FormatError(ctypes.get_last_error())}")
                 if not kernel32.DeviceIoControl(
                     handle, IOCTL_STORAGE_EJECT_MEDIA, None, 0, None, 0, ctypes.byref(n), None
                 ):
-                    raise OSError(f"IOCTL_STORAGE_EJECT_MEDIA failed: {ctypes.FormatError()}")
+                    raise OSError(f"IOCTL_STORAGE_EJECT_MEDIA failed: {ctypes.FormatError(ctypes.get_last_error())}")
             finally:
                 kernel32.CloseHandle(handle)
         else:
@@ -139,3 +141,39 @@ class PsutilSdCardScanner:
                     break
                 except (FileNotFoundError, subprocess.CalledProcessError):
                     continue
+
+
+@functools.cache
+def _kernel32():
+    """kernel32 with the volume-eject calls typed, so a 64-bit HANDLE is neither truncated nor misread."""
+    import ctypes
+    from ctypes import wintypes
+
+    # Tells the type checkers that WinDLL exists here, the caller only reaches this on Windows
+    assert sys.platform == "win32"
+    # Its own instance, so the types set here cannot clash with other callers of ctypes.windll.kernel32
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    kernel32.DeviceIoControl.restype = wintypes.BOOL
+    kernel32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPVOID,
+    ]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    return kernel32
