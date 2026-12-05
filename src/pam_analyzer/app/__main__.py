@@ -61,7 +61,6 @@ _STARTUP.mark("infrastructure imports")
 
 from ..orchestrators import UpdateSource  # noqa: E402
 from ..ui import resources_rc  # noqa: F401, E402  registers :/icons/* resources
-from ..ui.app_state import AppState  # noqa: E402
 from ..ui.main_window import MainWindow  # noqa: E402
 from ..ui.settings import AppSettings  # noqa: E402
 from .services import Services  # noqa: E402
@@ -81,9 +80,7 @@ def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[Ma
     analysis_runners = {r.model_key: r for r in (Birdnet24Runner(), Birdnet30Runner(), PerchRunner())} # Insertion order is the combo order
     services = Services(analysis_runners, update_source(compiled), AudioImporter(), PsutilSdCardScanner())
 
-    app_state = AppState(services.project.campaigns)
     window = MainWindow(
-        app_state,
         analysis_runners,
         services.audio_import,
         settings,
@@ -94,7 +91,6 @@ def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[Ma
         services.app_update,
         services.analysis,
     )
-    services.project.bind(app_state)
     return window, services
 
 

@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 
 from pam_analyzer.domain import DetectionStore
-from pam_analyzer.ui.review_session import ReviewSession
+from pam_analyzer.runtime import Notifier
+from pam_analyzer.session import ReviewSession
 
 pytestmark = pytest.mark.usefixtures("short_save_delays")
 
@@ -21,16 +22,25 @@ def alpha(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def review(alpha: Path) -> ReviewSession:
-    review = ReviewSession()
+def notifier() -> Notifier:
+    return Notifier()
+
+
+@pytest.fixture
+def review(alpha: Path, notifier: Notifier) -> ReviewSession:
+    review = ReviewSession(notifier)
     review.load_campaign(alpha)
     return review
 
 
 @pytest.fixture
-def errors(review: ReviewSession) -> list[str]:
+def errors(notifier: Notifier) -> list[str]:
     reported: list[str] = []
-    review.errorOccurred.connect(reported.append)
+
+    def record(_title: str, text: str) -> None:
+        reported.append(text)
+
+    notifier.error.connect(record)
     return reported
 
 
@@ -43,9 +53,9 @@ def _saved(campaign: Path) -> bool:
     return "true" in (campaign / "detections-test.csv").read_text(encoding="utf-8")
 
 
-def test_an_edit_is_saved_once_edits_pause(qtbot, review: ReviewSession, alpha: Path) -> None:
+def test_an_edit_is_saved_once_edits_pause(qtbot, review: ReviewSession, notifier: Notifier, alpha: Path) -> None:
     messages: list[str] = []
-    review.statusMessage.connect(messages.append)
+    notifier.message.connect(messages.append)
     _edit(review)
     assert not _saved(alpha)
     qtbot.waitUntil(lambda: _saved(alpha))

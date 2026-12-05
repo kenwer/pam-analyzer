@@ -24,11 +24,12 @@ from tests.conftest import (
     DEFAULT_MODEL_KEY,
     FAKE_MODEL_INFO,
     FakeRunner,
+    FlakySave,
     ImporterUntilCancelled,
     folder_card,
     wait_until_cancelled,
 )
-from tests.ui.conftest import FlakySave, RecordingWindow, make_main_window
+from tests.ui.conftest import RecordingWindow, make_main_window
 
 
 @pytest.fixture
@@ -228,7 +229,7 @@ def _window_downloading(qtbot, services, tmp_path: Path, load_project) -> Record
     w = make_main_window(services)
     qtbot.addWidget(w)
     ProjectSettings(folder=tmp_path).save()
-    load_project(w._app_state, tmp_path)
+    load_project(tmp_path)
     assert services.model_install.start(DEFAULT_MODEL_KEY)
     w.show()
     return w
@@ -277,7 +278,7 @@ def _window_running_analysis(qtbot, services, tmp_path: Path, load_project, runn
     qtbot.addWidget(w)
     Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST).create()
     ProjectSettings(folder=tmp_path).save()
-    load_project(w._app_state, tmp_path)
+    load_project(tmp_path)
     assert services.analysis.start(DEFAULT_MODEL_KEY, ("alpha",))
     qtbot.waitUntil(runner.running.is_set)
     w.show()
@@ -420,7 +421,7 @@ def test_closing_does_not_wait_for_an_audio_size_pass(
     week.mkdir(parents=True)
     (week / "20240101_120000.WAV").write_bytes(b"\x00" * 4096)
     ProjectSettings(folder=tmp_path).save()
-    load_project(window._app_state, tmp_path)  # starts the size pass
+    load_project(tmp_path)  # starts the size pass
     window.show()
     assert services.tasks.running_count() == 1
 
@@ -458,7 +459,7 @@ def test_invariant_1_the_tabs_lock_while_watching_for_sd_cards_with_no_task_runn
     campaign = Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST)
     campaign.create()
     ProjectSettings(folder=tmp_path).save()
-    load_project(window._app_state, tmp_path)
+    load_project(tmp_path)
     tab_bar = window.ui.tab_widget.tabBar()
 
     assert services.audio_import.start_watching(campaign)
@@ -512,8 +513,8 @@ def saved_project(tmp_path: Path) -> ProjectSettings:
 @pytest.fixture
 def edited_window(window: RecordingWindow, saved_project: ProjectSettings, load_project) -> RecordingWindow:
     """A window whose open project has a change that is not yet written."""
-    load_project(window._app_state, saved_project.folder)
-    window._app_state.save_project_fields(min_conf=0.42)
+    load_project(saved_project.folder)
+    window._project.edit(min_conf=0.42)
     assert ProjectSettings.load(saved_project.folder).min_conf != 0.42
     return window
 
@@ -523,11 +524,11 @@ def test_reopening_the_open_project_keeps_its_pending_changes(
 ) -> None:
     edited_window._open_folder(saved_project.folder, confirm_create=False)
     qtbot.waitUntil(lambda: not edited_window._project.loading)
-    assert edited_window._app_state.project is not None
-    assert edited_window._app_state.project.min_conf == 0.42
+    assert edited_window._project.settings is not None
+    assert edited_window._project.settings.min_conf == 0.42
 
 
-def test_quitting_writes_the_pending_project_changes(edited_window: RecordingWindow, saved_project: ProjectSettings) -> None:
+def test_invariant_4_quitting_writes_the_pending_project_changes(edited_window: RecordingWindow, saved_project: ProjectSettings) -> None:
     edited_window.close()
     assert ProjectSettings.load(saved_project.folder).min_conf == 0.42
 
@@ -542,7 +543,7 @@ def test_a_failed_save_when_quitting_shows_no_error(
     assert "locked by the sync client" in caplog.text
 
 
-def test_the_end_of_the_os_session_writes_the_pending_project_changes(
+def test_invariant_4_the_end_of_the_os_session_writes_the_pending_project_changes(
     qtbot, services, saved_project: ProjectSettings, load_project
 ) -> None:
     app = QCoreApplication.instance()
@@ -554,13 +555,13 @@ def test_the_end_of_the_os_session_writes_the_pending_project_changes(
     window = make_main_window(services)
     qtbot.addWidget(window)
     assert app.receivers(commit_data) == before + 1
-    load_project(window._app_state, saved_project.folder)
-    window._app_state.save_project_fields(min_conf=0.42)
+    load_project(saved_project.folder)
+    window._project.edit(min_conf=0.42)
     window._on_commit_data_request(cast(QSessionManager, None))
     assert ProjectSettings.load(saved_project.folder).min_conf == 0.42
 
 
-def test_leaving_the_app_writes_the_pending_project_changes(
+def test_invariant_4_deactivating_the_app_writes_the_pending_project_changes(
     edited_window: RecordingWindow, saved_project: ProjectSettings
 ) -> None:
     app = QCoreApplication.instance()
@@ -653,3 +654,21 @@ def test_notifier_messages_reach_the_status_bar_and_errors_a_toast(
 
     services.notifier.post_error("Could not save", "disk full")
     assert toasts[-1][:3] == ("error", "Could not save", "disk full")
+
+
+def test_a_migrated_legacy_project_replaces_its_recent_entry_once_it_opens(
+    qtbot, window: RecordingWindow, tmp_path: Path, monkeypatch
+) -> None:
+    audio_root = tmp_path / "audio"
+    (audio_root / "alpha").mkdir(parents=True)
+    pamproj = tmp_path / "demo.pamproj"
+    root = str(audio_root).replace("\\", "\\\\")
+    pamproj.write_text(f'[project]\naudio_recordings_path = "{root}"\n', encoding="utf-8")
+    window._remember(pamproj)
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *_args: main_window.QMessageBox.StandardButton.Yes)
+
+    with qtbot.waitSignal(window._project.opened, timeout=5000):
+        window._migrate_legacy(pamproj)
+
+    assert window._settings.recent_projects == [str(audio_root)]
+    assert window.ui.content_stack.currentWidget() is window.ui.tabs_page

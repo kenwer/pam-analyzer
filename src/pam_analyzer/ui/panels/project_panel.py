@@ -2,15 +2,14 @@
 SD-card regex and preferred species language."""
 
 import re
-from dataclasses import replace
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QSignalBlocker, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QWidget
 
 from ...domain import DEFAULT_MIN_CONF, DEFAULT_SPECIES_LANG, MAX_OVERLAP_S, ProjectSettings, paths
 from ...infrastructure.birdnet_taxonomy import normalize_lang_code
-from ..app_state import AppState
+from ...session import Project
 from ..links import link
 from .ui_project_panel import Ui_ProjectPanel
 
@@ -21,7 +20,7 @@ _INVALID_STYLE = "color: #c62828;"
 class ProjectPanel(QWidget):
     def __init__(
         self,
-        app_state: AppState,
+        project: Project,
         available_locales: tuple[str, ...],
         parent: QWidget | None = None,
     ) -> None:
@@ -29,34 +28,28 @@ class ProjectPanel(QWidget):
         self.ui = Ui_ProjectPanel()
         self.ui.setupUi(self)
 
-        self._app_state = app_state
+        self._project = project
         self._available_locales = available_locales
-        # Suppress edit handlers while we populate fields from a loaded project.
-        self._loading = False
 
         # Single source of truth for the overlap cap: size the slider from it.
         self.ui.overlap_slider.setMaximum(int(round(MAX_OVERLAP_S * 10)))
         self._populate_locale_combo()
         self._wire_signals()
-        self._render(app_state.project)
+        self._render(project.settings)
 
     # wiring
 
     def _wire_signals(self) -> None:
-        self._app_state.projectChanged.connect(self._render)
+        self._project.settingsChanged.connect(self._render)
+        self._project.opened.connect(self._correct_species_lang)
 
         # Validate live so the indicator reacts as the user types, but only
-        # commit the pattern when editing finishes. Committing on every
-        # keystroke would broadcast projectChanged (and the analysis/import/
-        # inventory signals) to every other panel, whose mid-keystroke
-        # re-render steals focus from this field.
+        # commit the pattern when editing finishes, so a half-typed pattern
+        # is never saved.
         self.ui.sdcard_pattern_edit.textChanged.connect(self._refresh_regex_indicator)
         self.ui.sdcard_pattern_edit.editingFinished.connect(self._on_sdcard_pattern_changed)
-        self.ui.species_lang_combo.currentTextChanged.connect(self._on_species_lang_changed)
+        self.ui.species_lang_combo.activated.connect(self._on_species_lang_activated)
         self.ui.folder_label.linkActivated.connect(self._open_folder)
-        # Sliders fire continuously while dragged, so these save silently
-        # (no projectChanged broadcast) to avoid re-rendering every panel
-        # mid-drag. See AppState.save_project_fields.
         self.ui.min_conf_slider.valueChanged.connect(self._on_min_conf_changed)
         self.ui.overlap_slider.valueChanged.connect(self._on_overlap_changed)
 
@@ -66,46 +59,48 @@ class ProjectPanel(QWidget):
 
     # rendering
 
-    def _render(self, project: ProjectSettings | None) -> None:
-        self._loading = True
-        try:
-            enabled = project is not None
-            for w in (
-                self.ui.sdcard_pattern_edit,
-                self.ui.species_lang_combo,
-                self.ui.min_conf_slider,
-                self.ui.overlap_slider,
-            ):
-                w.setEnabled(enabled)
+    @Slot(object)
+    def _render(self, settings: ProjectSettings | None) -> None:
+        """Show settings, touching only the widgets whose value differs, so a slider being dragged is left alone."""
+        enabled = settings is not None
+        for w in (
+            self.ui.sdcard_pattern_edit,
+            self.ui.species_lang_combo,
+            self.ui.min_conf_slider,
+            self.ui.overlap_slider,
+        ):
+            w.setEnabled(enabled)
 
-            if project is None:
-                self.ui.folder_label.clear()
-                self.ui.sdcard_pattern_edit.clear()
-                self.ui.species_lang_combo.setCurrentText("")
-                self._refresh_regex_indicator("")
-                self._set_slider_values(min_conf=DEFAULT_MIN_CONF, overlap=0.0)
-                return
+        if settings is None:
+            self.ui.folder_label.clear()
+            self._set_pattern("")
+            with QSignalBlocker(self.ui.species_lang_combo):
+                self.ui.species_lang_combo.setCurrentIndex(-1)
+            self._set_slider_values(min_conf=DEFAULT_MIN_CONF, overlap=0.0)
+            return
 
-            folder_text = paths.contract_user_path(str(project.folder))
-            self.ui.folder_label.setText(link("open", folder_text))
-            self.ui.sdcard_pattern_edit.setText(project.sdcard_name_pattern)
-            self._set_combo_value(project.preferred_species_lang)
-            self._set_slider_values(min_conf=project.min_conf, overlap=project.overlap)
+        folder_text = link("open", paths.contract_user_path(str(settings.folder)))
+        if self.ui.folder_label.text() != folder_text:
+            self.ui.folder_label.setText(folder_text)
+        self._set_pattern(settings.sdcard_name_pattern)
+        self._set_combo_value(settings.preferred_species_lang)
+        self._set_slider_values(min_conf=settings.min_conf, overlap=settings.overlap)
 
-            self._refresh_regex_indicator(project.sdcard_name_pattern)
-        finally:
-            self._loading = False
+    def _set_pattern(self, pattern: str) -> None:
+        edit = self.ui.sdcard_pattern_edit
+        if edit.text() != pattern:
+            with QSignalBlocker(edit):
+                edit.setText(pattern)
+        self._refresh_regex_indicator(pattern)
 
     def _set_slider_values(self, *, min_conf: float, overlap: float) -> None:
         for slider, value in (
             (self.ui.min_conf_slider, int(round(min_conf * 100))),
             (self.ui.overlap_slider, int(round(overlap * 10))),
         ):
-            slider.blockSignals(True)
-            try:
-                slider.setValue(value)
-            finally:
-                slider.blockSignals(False)
+            if slider.value() != value:
+                with QSignalBlocker(slider):
+                    slider.setValue(value)
         self._refresh_slider_labels()
 
     def _refresh_slider_labels(self) -> None:
@@ -113,64 +108,54 @@ class ProjectPanel(QWidget):
         self.ui.overlap_value.setText(f"{self.ui.overlap_slider.value() / 10:.1f}")
 
     def _set_combo_value(self, lang: str) -> None:
-        """Select the project's language, correcting one this build cannot offer.
+        """Select the project's language, or the default for one this build cannot offer.
 
         A legacy short code ("en") is normalized to its canonical form
         ("en_us") first, the same mapping the runner applies at analysis time.
         Anything still absent from the list is a language only some models
-        ship, so it falls back to the default. Saved rather than only shown,
-        so the panel does not display en_us while the next run still writes
-        names in a language it no longer offers.
+        ship. _correct_species_lang saves the fallback once the project is open.
         """
-        lang = normalize_lang_code(lang)
-        idx = self.ui.species_lang_combo.findText(lang)
-        if idx >= 0:
-            self.ui.species_lang_combo.setCurrentIndex(idx)
-            return
-        self.ui.species_lang_combo.setCurrentIndex(
-            max(self.ui.species_lang_combo.findText(DEFAULT_SPECIES_LANG), 0)
-        )
-        self._app_state.save_project_fields(preferred_species_lang=DEFAULT_SPECIES_LANG)
+        combo = self.ui.species_lang_combo
+        idx = combo.findText(normalize_lang_code(lang))
+        if idx < 0:
+            idx = max(combo.findText(DEFAULT_SPECIES_LANG), 0)
+        if combo.currentIndex() != idx:
+            with QSignalBlocker(combo):
+                combo.setCurrentIndex(idx)
+
+    @Slot()
+    def _correct_species_lang(self) -> None:
+        """Save the fallback for a language this build cannot offer.
+
+        Saved rather than only shown, so the panel does not display en_us
+        while the next run still writes names in a language it no longer
+        offers. On opened, as Project refuses edits while it enters a project.
+        """
+        settings = self._project.settings
+        if settings is not None and self.ui.species_lang_combo.findText(
+            normalize_lang_code(settings.preferred_species_lang)
+        ) < 0:
+            self._project.edit(preferred_species_lang=DEFAULT_SPECIES_LANG)
 
     def _on_sdcard_pattern_changed(self) -> None:
-        if self._loading:
-            return
-        self._apply(sdcard_name_pattern=self.ui.sdcard_pattern_edit.text())
+        self._project.edit(sdcard_name_pattern=self.ui.sdcard_pattern_edit.text())
 
-    def _on_species_lang_changed(self, value: str) -> None:
-        if self._loading or not value:
-            return
-        self._apply(preferred_species_lang=value)
+    @Slot(int)
+    def _on_species_lang_activated(self, index: int) -> None:
+        if value := self.ui.species_lang_combo.itemText(index):
+            self._project.edit(preferred_species_lang=value)
 
     def _on_min_conf_changed(self, value: int) -> None:
         self._refresh_slider_labels()
-        if self._loading:
-            return
-        self._app_state.save_project_fields(min_conf=value / 100.0)
+        self._project.edit(min_conf=value / 100.0)
 
     def _on_overlap_changed(self, value: int) -> None:
         self._refresh_slider_labels()
-        if self._loading:
-            return
-        self._app_state.save_project_fields(overlap=value / 10.0)
+        self._project.edit(overlap=value / 10.0)
 
     def _open_folder(self, _link: str) -> None:
-        project = self._app_state.project
-        if project is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(project.folder)))
-
-    # side-effects
-
-    def _apply(self, **changes: object) -> None:
-        """Replace the project in AppState with the modified copy."""
-        project = self._app_state.project
-        if project is None:
-            return
-        try:
-            new_project = replace(project, **changes)
-        except TypeError:
-            return
-        self._app_state.update_project(new_project)
+        if (folder := self._project.folder) is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _refresh_regex_indicator(self, value: str) -> None:
         if not value:

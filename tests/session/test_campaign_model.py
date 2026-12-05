@@ -12,16 +12,8 @@ from PySide6.QtTest import QAbstractItemModelTester
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import Campaign, ExamineView, FilterMode, LatLon, ProjectSettings, SpeciesFilter
 from pam_analyzer.session import CampaignModel, CampaignPartlyCreated, CampaignRole
-from pam_analyzer.ui.app_state import AppState
 
 HERE = LatLon(48.0, 11.0)
-
-
-@pytest.fixture
-def state(services: Services) -> AppState:
-    s = AppState(services.project.campaigns)
-    services.project.bind(s)
-    return s
 
 
 @pytest.fixture
@@ -33,7 +25,7 @@ def folder(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def model(qtbot, services: Services, state: AppState, folder: Path) -> Iterator[CampaignModel]:
+def model(qtbot, services: Services, folder: Path) -> Iterator[CampaignModel]:
     with qtbot.waitSignal(services.project.opened, timeout=5000):
         assert services.project.open(folder)
     # Checks every row signal the model emits against its contents
@@ -59,7 +51,7 @@ def events(model: CampaignModel) -> list[str]:
     return seen
 
 
-def test_a_load_fills_the_model_with_one_reset(qtbot, services: Services, state: AppState, folder: Path) -> None:
+def test_a_load_fills_the_model_with_one_reset(qtbot, services: Services, folder: Path) -> None:
     resets: list[None] = []
     services.project.campaigns.modelReset.connect(lambda: resets.append(None))
     with qtbot.waitSignal(services.project.opened, timeout=5000):
@@ -219,7 +211,7 @@ def test_closing_empties_the_model(services: Services, model: CampaignModel, eve
 
 
 def test_row_changes_rebuild_the_audio_inventory(
-    qtbot, services: Services, model: CampaignModel, state: AppState
+    qtbot, services: Services, model: CampaignModel
 ) -> None:
     qtbot.waitUntil(lambda: services.project.inventory.audio.for_campaign("alpha") is not None, timeout=5000)
 
@@ -230,9 +222,9 @@ def test_row_changes_rebuild_the_audio_inventory(
 
 
 def test_invariant_4_pending_settings_are_written_before_a_campaign_folder_is_renamed(
-    model: CampaignModel, state: AppState, folder: Path, monkeypatch
+    model: CampaignModel, services: Services, folder: Path, monkeypatch
 ) -> None:
-    state.save_project_fields(min_conf=0.42)
+    services.project.edit(min_conf=0.42)
     on_disk: list[float] = []
     real_rename = Campaign.rename
 
@@ -248,15 +240,15 @@ def test_invariant_4_pending_settings_are_written_before_a_campaign_folder_is_re
 
 
 def test_invariant_10_a_rename_updates_the_settings_before_any_view_sees_the_row_change(
-    model: CampaignModel, state: AppState
+    model: CampaignModel, services: Services
 ) -> None:
-    assert state.project is not None
-    state.save_project_fields(examine_view=ExamineView(campaign="alpha"))
+    assert services.project.settings is not None
+    services.project.edit(examine_view=ExamineView(campaign="alpha"))
     seen: list[str | None] = []
 
     def record(*_args: object) -> None:
-        assert state.project is not None
-        seen.append(state.project.examine_view.campaign)
+        assert services.project.settings is not None
+        seen.append(services.project.settings.examine_view.campaign)
 
     model.dataChanged.connect(record)
 
@@ -266,14 +258,14 @@ def test_invariant_10_a_rename_updates_the_settings_before_any_view_sees_the_row
 
 
 def test_invariant_10_a_delete_updates_the_settings_before_any_view_sees_the_row_change(
-    model: CampaignModel, state: AppState
+    model: CampaignModel, services: Services
 ) -> None:
-    state.save_project_fields(examine_view=ExamineView(campaign="alpha"))
+    services.project.edit(examine_view=ExamineView(campaign="alpha"))
     seen: list[str | None] = []
 
     def record(_parent: QModelIndex, _first: int, _last: int) -> None:
-        assert state.project is not None
-        seen.append(state.project.examine_view.campaign)
+        assert services.project.settings is not None
+        seen.append(services.project.settings.examine_view.campaign)
 
     model.rowsAboutToBeRemoved.connect(record)
 

@@ -1,30 +1,31 @@
 """The detections under review and the saving of their edits."""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, Signal
 
 from ..domain import DetectionStore
+from ..runtime import Notifier
 from .auto_saver import AutoSaver
 
 
 class ReviewSession(QObject):
     """The loaded DetectionStore and the single writer of its edits.
 
-    Owned by AppState. The Examine panel chooses what is loaded, shows the
+    Owned by Project. The Examine panel chooses what is loaded, shows the
     store and calls mark_edited() after each edit. Nothing else writes the
     store's CSVs. Every replacement of the store first saves the edits of the
-    one it replaces, and edits that still fail are lost, after being reported.
+    one it replaces, and edits that still fail are lost, after being reported
+    through the Notifier.
     """
 
     storeChanged = Signal()
-    statusMessage = Signal(str)
-    errorOccurred = Signal(str)
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    def __init__(self, notifier: Notifier, parent: QObject | None = None) -> None:
         super().__init__(parent)
+        self._notifier = notifier
         self._store = DetectionStore.empty()
         self._saver = AutoSaver(self._write, self)
         self._saver.saveFailed.connect(self._on_save_failed)
@@ -46,9 +47,13 @@ class ReviewSession(QObject):
         """Save the store's edits once edits pause."""
         self._saver.schedule()
 
-    def flush(self, *, wait: bool = False) -> bool:
-        """Write the pending edits now, and tell whether all are saved. See AutoSaver.flush."""
-        return self._saver.flush(wait=wait)
+    def flush(self, *, wait: bool = False, quiet: bool = False) -> bool:
+        """Write the pending edits now, and tell whether all are saved. See AutoSaver.flush.
+
+        quiet only logs a failure, for when a reported error could no longer be read.
+        """
+        with QSignalBlocker(self._saver) if quiet else nullcontext():
+            return self._saver.flush(wait=wait)
 
     def flush_and_discard(self) -> None:
         """Write the pending edits now and forget any that still fail, as the project is left."""
@@ -73,16 +78,16 @@ class ReviewSession(QObject):
         try:
             store = load()
         except Exception as exc:
-            self.errorOccurred.emit(f"Failed to load detections: {exc}")
+            self._notifier.post_error("Error", f"Failed to load detections: {exc}")
             store = DetectionStore.empty()
         self._store = store
         self.storeChanged.emit()
 
     def _on_save_failed(self, error: str) -> None:
-        self.errorOccurred.emit(f"Could not save the detection edits: {error}")
+        self._notifier.post_error("Error", f"Could not save the detection edits: {error}")
 
     def _write(self) -> None:
         # Each owning file is rewritten with all of its rows, including the ones
         # the table's filters hide.
         if saved := self._store.save_dirty():
-            self.statusMessage.emit(f"Saved {saved} edited detection(s).")
+            self._notifier.post_message(f"Saved {saved} edited detection(s).")

@@ -24,7 +24,7 @@ from pam_analyzer.infrastructure.http_download import DownloadCancelled, Downloa
 from pam_analyzer.orchestrators import RunPhase
 from pam_analyzer.orchestrators.analysis_orchestrator import CANCELLED_MESSAGE, FLUSH_REFUSAL, NO_CAMPAIGNS_REFUSAL
 from pam_analyzer.runtime import TaskScope
-from pam_analyzer.ui.app_state import AppState
+from pam_analyzer.session import Project
 from tests.conftest import DEFAULT_MODEL_KEY, FakeRunner, wait_until_cancelled
 
 LOOPS = 20
@@ -68,18 +68,16 @@ def analysis_runners(runner: _Runner) -> dict[str, _Runner]:
 
 
 @pytest.fixture
-def state(qtbot, services: Services, tmp_path: Path) -> AppState:
-    """An open project with the campaigns alpha and beta, settings and review held by AppState."""
+def project(qtbot, services: Services, tmp_path: Path) -> Project:
+    """An open project with the campaigns alpha and beta."""
     folder = tmp_path / "proj"
     for name in ("alpha", "beta"):
         Campaign(name=name, folder=folder / name, species_filter_mode=FilterMode.LIST).create()
     ProjectSettings(folder=folder, preferred_species_lang="de").save()
-    s = AppState(services.project.campaigns)
-    services.project.bind(s)
     assert services.project.open(folder)
     qtbot.waitSignal(services.project.stateChanged, timeout=5000).wait()
     assert services.project.is_open
-    return s
+    return services.project
 
 
 @pytest.fixture
@@ -106,7 +104,7 @@ def _write_reviewed_csv(campaign_folder: Path, verified: list[str]) -> Path:
     return path
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_a_run_gets_the_named_campaigns_and_the_project_language(qtbot, services: Services, runner: _Runner) -> None:
     result = _run(qtbot, services, ("beta",))
 
@@ -116,7 +114,7 @@ def test_a_run_gets_the_named_campaigns_and_the_project_language(qtbot, services
     assert call["preferred_lang"] == "de"
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_progress_and_install_progress_are_reemitted(qtbot, services: Services) -> None:
     installs: list[InstallProgress] = []
     snapshots: list[AnalysisProgressSnapshot] = []
@@ -129,7 +127,7 @@ def test_progress_and_install_progress_are_reemitted(qtbot, services: Services) 
     assert snapshots == [_SNAPSHOT]
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_a_finished_run_refreshes_the_analysis_inventory(qtbot, services: Services, runner: _Runner) -> None:
     def write_csv(_progress) -> None:
         (services.project.campaigns.campaigns[0].folder / f"detections-{DEFAULT_MODEL_KEY}.csv").write_text(
@@ -143,7 +141,7 @@ def test_a_finished_run_refreshes_the_analysis_inventory(qtbot, services: Servic
     assert len(blocker.args[0].campaigns) == 1
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_the_phase_follows_the_run(qtbot, services: Services, runner: _Runner) -> None:
     phases: list[RunPhase] = []
     services.analysis.phaseChanged.connect(phases.append)
@@ -159,7 +157,7 @@ def test_the_phase_follows_the_run(qtbot, services: Services, runner: _Runner) -
     assert phases == [RunPhase.RUNNING, RunPhase.CANCELLING, RunPhase.IDLE]
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_invariant_8_a_cancelled_run_reports_the_campaigns_it_finished(
     qtbot, services: Services, runner: _Runner, tmp_path: Path, messages: list[str]
 ) -> None:
@@ -181,7 +179,7 @@ def test_invariant_8_a_cancelled_run_reports_the_campaigns_it_finished(
     assert messages == [CANCELLED_MESSAGE]
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_invariant_1_the_run_holds_the_libsndfile_lock(qtbot, services: Services, runner: _Runner) -> None:
     """birdnet's own sf.info calls cannot be wrapped, so no audio_io call may run beside the runner."""
     blocked_during_run: list[bool] = []
@@ -201,13 +199,13 @@ def test_invariant_1_the_run_holds_the_libsndfile_lock(qtbot, services: Services
 
 
 def test_invariant_4_pending_detection_edits_are_written_before_the_run_rewrites_the_csv(
-    qtbot, services: Services, state: AppState, runner: _Runner
+    qtbot, services: Services, project: Project, runner: _Runner
 ) -> None:
     alpha = services.project.campaigns.campaigns[services.project.campaigns.row_of("alpha")]
     csv = _write_reviewed_csv(alpha.folder, ["", ""])
-    state.review.load_campaign(alpha.folder)
-    state.review.store.set_annotation(0, "Verified", "true")
-    state.review.mark_edited()
+    project.review.load_campaign(alpha.folder)
+    project.review.store.set_annotation(0, "Verified", "true")
+    project.review.mark_edited()
     seen: list[str] = []
     runner.during_run = lambda _progress: seen.append(csv.read_text(encoding="utf-8"))
 
@@ -217,12 +215,12 @@ def test_invariant_4_pending_detection_edits_are_written_before_the_run_rewrites
     assert ",true" in text
 
 
-def test_prepare_counts_the_reviews_after_writing_the_pending_edits(services: Services, state: AppState) -> None:
+def test_invariant_4_prepare_counts_the_reviews_after_writing_the_pending_edits(services: Services, project: Project) -> None:
     alpha = services.project.campaigns.campaigns[services.project.campaigns.row_of("alpha")]
     _write_reviewed_csv(alpha.folder, ["", "false", ""])
-    state.review.load_campaign(alpha.folder)
-    state.review.store.set_annotation(0, "Verified", "true")
-    state.review.mark_edited()
+    project.review.load_campaign(alpha.folder)
+    project.review.store.set_annotation(0, "Verified", "true")
+    project.review.mark_edited()
 
     preparation = services.analysis.prepare(DEFAULT_MODEL_KEY, ("alpha", "beta"))
 
@@ -230,7 +228,7 @@ def test_prepare_counts_the_reviews_after_writing_the_pending_edits(services: Se
     assert preparation.reviewed == (("alpha", 2),)
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_prepare_and_start_refuse_without_campaigns(services: Services, messages: list[str]) -> None:
     assert services.analysis.prepare(DEFAULT_MODEL_KEY, ()).refusal == NO_CAMPAIGNS_REFUSAL
     assert not services.analysis.start(DEFAULT_MODEL_KEY, ("gone",))
@@ -239,9 +237,9 @@ def test_prepare_and_start_refuse_without_campaigns(services: Services, messages
 
 
 def test_prepare_and_start_refuse_while_the_edits_cannot_be_saved(
-    services: Services, state: AppState, messages: list[str], monkeypatch
+    services: Services, project: Project, messages: list[str], monkeypatch
 ) -> None:
-    monkeypatch.setattr(state, "flush_review", lambda: False)
+    monkeypatch.setattr(project.review, "flush", lambda **_kwargs: False)
 
     assert services.analysis.prepare(DEFAULT_MODEL_KEY, ("alpha",)).refusal == FLUSH_REFUSAL
     assert not services.analysis.start(DEFAULT_MODEL_KEY, ("alpha",))
@@ -249,7 +247,7 @@ def test_prepare_and_start_refuse_while_the_edits_cannot_be_saved(
     assert services.analysis.phase is RunPhase.IDLE
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_start_is_refused_while_another_exclusive_activity_runs(services: Services, messages: list[str]) -> None:
     watcher = services.tasks.begin_activity("SD-card watcher", scope=TaskScope.PROJECT, exclusive=True)
     assert watcher is not None
@@ -261,7 +259,7 @@ def test_start_is_refused_while_another_exclusive_activity_runs(services: Servic
     watcher.end()
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_the_run_is_the_exclusive_activity(qtbot, services: Services, runner: _Runner) -> None:
     release = threading.Event()
     runner.during_run = lambda _progress: release.wait(5) and None
@@ -271,7 +269,7 @@ def test_the_run_is_the_exclusive_activity(qtbot, services: Services, runner: _R
         release.set()
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 @pytest.mark.parametrize(
     ("raised", "status"),
     [(RuntimeError("model failed to load"), RunStatus.FAILED), (CancelledError(), RunStatus.CANCELLED)],
@@ -288,7 +286,7 @@ def test_a_runner_that_raises_ends_with_a_result(qtbot, services: Services, runn
         assert result.error == "model failed to load"
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_a_failed_download_fails_the_run_without_running(qtbot, services: Services, runner: _Runner) -> None:
     runner.install_raises = DownloadError
 
@@ -299,7 +297,7 @@ def test_a_failed_download_fails_the_run_without_running(qtbot, services: Servic
     assert runner.calls == []
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_a_cancelled_download_skips_the_run(qtbot, services: Services, runner: _Runner) -> None:
     runner.install_raises = DownloadCancelled
 
@@ -307,7 +305,7 @@ def test_a_cancelled_download_skips_the_run(qtbot, services: Services, runner: _
     assert runner.calls == []
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_leaving_the_project_stops_the_run_and_waits_for_it(qtbot, services: Services, runner: _Runner) -> None:
     returned = threading.Event()
 
@@ -331,7 +329,7 @@ def test_leaving_the_project_stops_the_run_and_waits_for_it(qtbot, services: Ser
     assert finished == []  # the drained run's late result is dropped
 
 
-@pytest.mark.usefixtures("state")
+@pytest.mark.usefixtures("project")
 def test_start_cancel_and_leave_loop(qtbot, services: Services, runner: _Runner) -> None:
     runner.during_run = lambda progress: (
         AnalysisRunResult(status=RunStatus.CANCELLED) if wait_until_cancelled(progress.is_cancelled) else None

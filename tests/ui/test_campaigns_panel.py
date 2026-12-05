@@ -16,8 +16,7 @@ from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import DetectedCard
 from pam_analyzer.orchestrators import ImportState
 from pam_analyzer.runtime import TaskScope
-from pam_analyzer.session import InventoryStore, inventory_store
-from pam_analyzer.ui.app_state import AppState
+from pam_analyzer.session import InventoryStore, Project, inventory_store
 from pam_analyzer.ui.models.audio_inventory_tree_model import SIZE_PENDING
 from pam_analyzer.ui.panels.campaigns_panel import (
     CampaignSortOrder,
@@ -44,8 +43,8 @@ def project_with_campaign(tmp_path: Path) -> tuple[ProjectSettings, Campaign]:
 
 
 @pytest.fixture
-def state(services, project_with_campaign) -> AppState:
-    return AppState(services.project.campaigns)
+def state(services, project_with_campaign) -> Project:
+    return services.project
 
 
 def _wait_campaign_files(qtbot, inventory: InventoryStore, name: str, count: int) -> None:
@@ -78,17 +77,16 @@ def _index_of(panel: CampaignsPanel, name: str):
 
 
 @pytest.fixture
-def panel(qtbot, services, state: AppState, project_with_campaign, load_project) -> CampaignsPanel:
+def panel(qtbot, services, state: Project, project_with_campaign, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
-    p = CampaignsPanel(state, services.project, services.audio_import, AppSettings())
+    p = CampaignsPanel(services.project, services.audio_import, AppSettings())
     qtbot.addWidget(p)
-    load_project(state, proj.folder)
+    load_project(proj.folder)
     return p
 
 
 def test_panel_shows_empty_on_no_project(qtbot, services):
-    state = AppState(services.project.campaigns)
-    p = CampaignsPanel(state, services.project, services.audio_import, AppSettings())
+    p = CampaignsPanel(services.project, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     assert p._detail.ui.stack.currentWidget() is p._detail.ui.empty_page
 
@@ -133,10 +131,9 @@ def test_selecting_campaign_with_pending_sizes_does_not_crash(
     (card / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
 
     monkeypatch.setattr(inventory_store, "resolve_audio_sizes", _sizes_until_cancelled)
-    state = AppState(services.project.campaigns)
-    panel = CampaignsPanel(state, services.project, services.audio_import, AppSettings())
+    panel = CampaignsPanel(services.project, services.audio_import, AppSettings())
     qtbot.addWidget(panel)
-    load_project(state, proj.folder)  # structure-only pass: sizes stay pending
+    load_project(proj.folder)  # structure-only pass: sizes stay pending
     assert panel._inventory.audio.sizes_pending is True
 
     index = panel._model.index(0, 0)
@@ -176,12 +173,12 @@ def test_form_cancel_returns_to_view_when_editing(qtbot, panel: CampaignsPanel):
 
 
 def test_inventory_tree_reflects_imported_files(
-    qtbot, panel: CampaignsPanel, state: AppState, project_with_campaign
+    qtbot, panel: CampaignsPanel, state: Project, project_with_campaign
 ):
     """The inventory tree on the view page should populate from disk content."""
     _proj, campaign = project_with_campaign
 
-    # Drop some files into the campaign folder, then ask AppState to rescan.
+    # Drop some files into the campaign folder, then ask the inventory to rescan.
     card = campaign.folder / "MSD-TEST"
     (card / "week_01").mkdir(parents=True)
     (card / "week_01" / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
@@ -497,7 +494,7 @@ def test_open_campaign_folder_uses_desktop_services(
 
 
 def test_inventory_clears_when_project_switches(
-    qtbot, panel: CampaignsPanel, state: AppState, project_with_campaign, tmp_path: Path,
+    qtbot, panel: CampaignsPanel, state: Project, project_with_campaign, tmp_path: Path,
     load_project,
 ):
     _proj, campaign = project_with_campaign
@@ -508,7 +505,7 @@ def test_inventory_clears_when_project_switches(
 
     other = ProjectSettings(folder=tmp_path / "other")
     other.save()
-    load_project(state, other.folder)
+    load_project(other.folder)
 
     assert panel._inventory.audio.campaigns == ()
 
@@ -521,7 +518,7 @@ def test_new_button_shows_form_and_disables_while_editing(qtbot, panel: Campaign
 
 
 def test_project_close_clears_list(panel: CampaignsPanel):
-    panel._app_state.close_project()
+    panel._project.close()
     assert panel._model.rowCount() == 0
     assert panel._detail.ui.stack.currentWidget() is panel._detail.ui.empty_page
 
@@ -613,7 +610,7 @@ def test_rename_rejects_windows_hostile_name(
 
 
 def test_rename_campaign_rekeys_audio_inventory(
-    qtbot, services, state: AppState, project_with_campaign, load_project
+    qtbot, services, state: Project, project_with_campaign, load_project
 ):
     """Renaming rebuilds the audio inventory, not just the campaign list.
 
@@ -626,7 +623,7 @@ def test_rename_campaign_rekeys_audio_inventory(
     """
     _proj, campaign = project_with_campaign
     (campaign.folder / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
-    load_project(state, _proj.folder)
+    load_project(_proj.folder)
     assert services.project.inventory.audio.for_campaign("alpha") is not None
 
     services.project.campaigns.rename(campaign, "beta")
@@ -662,7 +659,7 @@ def test_delete_confirm_page_shows_audio_count(qtbot, panel: CampaignsPanel, pro
 
 
 def test_overview_lists_campaign_and_its_arus(
-    qtbot, panel: CampaignsPanel, state: AppState, project_with_campaign
+    qtbot, panel: CampaignsPanel, state: Project, project_with_campaign
 ):
     """With nothing selected, the overview text lists each campaign and its ARUs."""
     _proj, campaign = project_with_campaign
@@ -763,7 +760,7 @@ def test_list_focus_keeps_overview(qtbot, panel: CampaignsPanel):
 
 
 def test_loading_another_project_shows_overview(
-    qtbot, panel: CampaignsPanel, state: AppState, load_project, tmp_path: Path
+    qtbot, panel: CampaignsPanel, state: Project, load_project, tmp_path: Path
 ):
     """A project load lands on the overview even if a campaign of the previous project was open."""
     panel.ui.campaign_list.setCurrentIndex(panel._model.index(0, 0))
@@ -773,7 +770,7 @@ def test_loading_another_project_shows_overview(
     other.mkdir()
     ProjectSettings(folder=other).save()
     _add_campaign(ProjectSettings(folder=other), "gamma")
-    load_project(state, other)
+    load_project(other)
 
     assert _names(panel)[0] == "gamma"
     assert not panel.ui.campaign_list.selectionModel().hasSelection()
@@ -806,8 +803,7 @@ def test_overview_includes_campaign_without_audio(panel: CampaignsPanel):
 
 def test_overview_empty_without_project(qtbot, services):
     """No project loaded means empty overview text and the fallback state."""
-    state = AppState(services.project.campaigns)
-    p = CampaignsPanel(state, services.project, services.audio_import, AppSettings())
+    p = CampaignsPanel(services.project, services.audio_import, AppSettings())
     qtbot.addWidget(p)
     assert p._detail.ui.overview_label.text() == ""
     assert not p._detail.ui.overview_scroll.isVisibleTo(p._detail)

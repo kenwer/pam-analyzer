@@ -1,6 +1,6 @@
 """Composes the filesystem reads needed to open a project folder.
 
-Kept Qt-free and separate from AppState so the same sequence can run either
+Kept Qt-free and separate from Project so the same sequence can run either
 synchronously (tests, scripts) or on a background task (Project.open)
 without duplicating the read order in two places.
 """

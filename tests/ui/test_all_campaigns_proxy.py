@@ -10,7 +10,6 @@ from PySide6.QtWidgets import QComboBox
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.session import CampaignModel
-from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.models.all_campaigns_proxy import AllCampaignsProxy
 
 HERE = LatLon(48.0, 11.0)
@@ -18,8 +17,6 @@ HERE = LatLon(48.0, 11.0)
 
 @pytest.fixture
 def model(services: Services, tmp_path: Path) -> CampaignModel:
-    # Bound for the folder rename hook a rename or delete runs in
-    services.project.bind(AppState(services.project.campaigns))
     folder = ProjectSettings.create(tmp_path / "proj").folder
     model = services.project.campaigns
     model.reset((), folder)

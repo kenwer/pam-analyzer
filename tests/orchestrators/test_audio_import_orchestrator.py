@@ -23,7 +23,6 @@ from pam_analyzer.domain.audio_import import (
 from pam_analyzer.infrastructure import AudioImporter
 from pam_analyzer.orchestrators import AudioImportOrchestrator, ImportState
 from pam_analyzer.runtime import TaskScope
-from pam_analyzer.ui.app_state import AppState
 from tests.conftest import FakeScanner, ImporterUntilCancelled, campaign_of, folder_card
 
 
@@ -34,7 +33,6 @@ def campaign(qtbot, services: Services, tmp_path: Path) -> Campaign:
     campaign = Campaign(name="alpha", folder=folder / "alpha", species_filter_mode=FilterMode.LIST)
     campaign.create()
     ProjectSettings(folder=folder).save()
-    services.project.bind(AppState(services.project.campaigns))
     assert services.project.open(folder)
     qtbot.waitSignal(services.project.stateChanged, timeout=5000).wait()
     return campaign

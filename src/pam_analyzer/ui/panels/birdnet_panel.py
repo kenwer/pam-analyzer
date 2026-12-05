@@ -34,7 +34,6 @@ from ...domain import (
 from ...orchestrators import AnalysisOrchestrator, ModelInstallOrchestrator, RunPhase
 from ...session import Project
 from ...widgets.no_hover_style import disable_item_hover
-from ..app_state import AppState
 from ..links import link
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.birdnet_results_model import BirdnetResultsModel
@@ -56,7 +55,6 @@ class BirdNetPanel(QWidget):
 
     def __init__(
         self,
-        app_state: AppState,
         project: Project,
         runners: Mapping[str, AnalysisRunner],
         model_install: ModelInstallOrchestrator,
@@ -69,7 +67,6 @@ class BirdNetPanel(QWidget):
 
         if not runners:
             raise ValueError("BirdNetPanel requires at least one analysis runner")
-        self._app_state = app_state
         self._project = project
         self._inventory = project.inventory
         self._campaigns = AllCampaignsProxy(project.campaigns, self)
@@ -98,7 +95,7 @@ class BirdNetPanel(QWidget):
         self._select_runner(self._runner_key)
         self._wire_signals()
         self._set_status_page(_StatusPage.IDLE)
-        self._render_project(app_state.project)
+        self._render_settings(project.settings)
         self._on_campaigns_reset()
         self._render_analysis_inventory()
 
@@ -140,7 +137,7 @@ class BirdNetPanel(QWidget):
         """
         phase = self._analysis.phase
         idle = phase is RunPhase.IDLE
-        loaded = self._app_state.project is not None
+        loaded = self._project.settings is not None
         can_start = idle and loaded and self.ui.campaign_combo.count() > 0
         button = self.ui.run_button
         button.setText(f"{'Run' if idle else 'Stop'} {self._runner_key}")
@@ -150,7 +147,7 @@ class BirdNetPanel(QWidget):
             combo.setEnabled(idle and loaded)
 
     def _wire_signals(self) -> None:
-        self._app_state.projectChanged.connect(self._render_project)
+        self._project.settingsChanged.connect(self._render_settings)
         self._campaigns.modelReset.connect(self._on_campaigns_reset)
         for signal in (self._campaigns.rowsInserted, self._campaigns.rowsRemoved, self._campaigns.dataChanged):
             signal.connect(self._render_campaign_caption)
@@ -184,24 +181,25 @@ class BirdNetPanel(QWidget):
     @Slot(int)
     def _on_model_activated(self, index: int) -> None:
         if index >= 0:
-            self._app_state.save_project_fields(analysis_model=str(self.ui.model_combo.itemData(index)))
+            self._project.edit(analysis_model=str(self.ui.model_combo.itemData(index)))
 
-    def _render_project(self, project: ProjectSettings | None) -> None:
-        if project is None:
+    @Slot(object)
+    def _render_settings(self, settings: ProjectSettings | None) -> None:
+        if settings is None:
             self._set_status_page(_StatusPage.IDLE)
             self._render_run_controls()
             return
-        self._restore_model_from_project(project)
+        self._restore_model_from_settings(settings)
 
-    def _restore_model_from_project(self, project: ProjectSettings) -> None:
-        """Select the model the project was last saved with, if still available.
+    def _restore_model_from_settings(self, settings: ProjectSettings) -> None:
+        """Select the model the project was last saved with, if still available and not selected already.
 
         A project saved with a model that no longer ships (renamed, removed)
         keeps whatever is currently selected, and its saved value stays as it
         is, since only the user's choice of a model is saved.
         """
-        idx = self.ui.model_combo.findData(project.analysis_model)
-        if idx >= 0:
+        idx = self.ui.model_combo.findData(settings.analysis_model)
+        if idx >= 0 and idx != self.ui.model_combo.currentIndex():
             self.ui.model_combo.setCurrentIndex(idx)
 
     def _on_campaigns_reset(self) -> None:
@@ -212,7 +210,7 @@ class BirdNetPanel(QWidget):
     def _render_campaign_caption(self) -> None:
         """Describe the selected campaigns below the combo. Saves nothing, a model change also lands here."""
         index = self.ui.campaign_combo.currentIndex()
-        if self._app_state.project is None:
+        if self._project.settings is None:
             self._set_campaign_caption("")
         elif index < 0:
             self._set_campaign_caption("No campaigns found")

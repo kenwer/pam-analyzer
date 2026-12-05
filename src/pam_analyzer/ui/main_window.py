@@ -27,13 +27,12 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..domain import AnalysisRunner, ProjectSettings, logging_setup, paths, shared_locales
+from ..domain import AnalysisRunner, logging_setup, paths, shared_locales
 from ..infrastructure import (
     AudioRootNotFound,
     LegacyProject,
     find_legacy_pamproj,
     load_legacy,
-    migrate,
     models_folder,
 )
 from ..orchestrators import (
@@ -45,7 +44,6 @@ from ..orchestrators import (
 )
 from ..runtime import Notifier, TaskRunner, TaskScope
 from ..session import Project
-from .app_state import AppState
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
 from .dialogs.update_dialog import UpdateDialog
@@ -58,8 +56,6 @@ from .settings import AppSettings
 from .toasts import show_error_toast, show_info_toast, show_warning_toast
 from .ui_main_window import Ui_MainWindow
 
-_log = logging.getLogger(__name__)
-
 # How long quitting waits for the writing tasks, then main() exits without Qt teardown (invariant 7)
 _QUIT_TIMEOUT_S = 5.0
 
@@ -71,7 +67,6 @@ LOG_LEVEL_NAMES = ("Debug", "Info", "Warning", "Error", "Critical")
 class MainWindow(QMainWindow):
     def __init__(
         self,
-        app_state: AppState,
         analysis_runners: Mapping[str, AnalysisRunner],
         audio_import: AudioImportOrchestrator,
         settings: AppSettings,
@@ -88,14 +83,14 @@ class MainWindow(QMainWindow):
         self.ui.setupUi(self)
         self._widen_tab_selection_contrast()  # TODO: Recheck on the next Qt upgrade, this may be fixed upstream
 
-        self._app_state = app_state
-        app_state.setParent(self)
         self._settings = settings
         self._tasks = tasks
         self._notifier = notifier
         self._project = project
         self._app_update = app_update
         self._status_activity = ""  # the exclusive activity the persistent status shows
+        # The recent entry of a legacy file being migrated, replaced by its folder once that opens
+        self._migrating_pamproj: tuple[str, Path] | None = None
 
         self._shortcuts_dialog: ShortcutsDialog | None = None
 
@@ -106,7 +101,6 @@ class MainWindow(QMainWindow):
         welcome_layout.addWidget(self._welcome_panel)
 
         self._campaigns_panel = CampaignsPanel(
-            app_state,
             project,
             audio_import,
             settings,
@@ -115,7 +109,7 @@ class MainWindow(QMainWindow):
         self._mount_tab(self.ui.campaigns_tab, self._campaigns_panel, "Campaigns")
 
         available_locales = shared_locales(analysis_runners.values())
-        self._project_panel = ProjectPanel(app_state, available_locales, self.ui.project_tab)
+        self._project_panel = ProjectPanel(project, available_locales, self.ui.project_tab)
         self._mount_tab(self.ui.project_tab, self._project_panel, "Project")
 
         # The Import Audio tab is gone in step 3: imports now live inside the
@@ -125,12 +119,11 @@ class MainWindow(QMainWindow):
             self.ui.tab_widget.removeTab(import_idx)
 
         self._birdnet_panel = BirdNetPanel(
-            app_state, project, analysis_runners, model_install, analysis, self.ui.birdnet_tab
+            project, analysis_runners, model_install, analysis, self.ui.birdnet_tab
         )
         self._mount_tab(self.ui.birdnet_tab, self._birdnet_panel, "BirdNET")
 
         self._examine_panel = ExaminePanel(
-            app_state,
             project,
             settings,
             self.ui.examine_tab,
@@ -146,9 +139,8 @@ class MainWindow(QMainWindow):
         self._wire_state()
         self._wire_welcome()
         self._restore_geometry()
-        self._refresh_action_state(None)
+        self._on_project_state_changed()
         self._rebuild_recent_menu()
-        self.setWindowTitle(f"PAM Analyzer {__version__}")
         self._show_welcome()
 
     def _widen_tab_selection_contrast(self) -> None:
@@ -328,14 +320,12 @@ class MainWindow(QMainWindow):
         group.triggered.connect(self._on_log_level_chosen)
 
     def _wire_state(self) -> None:
-        self._app_state.statusMessage.connect(lambda msg: self.ui.status_bar.showMessage(msg, 5000))
-        self._app_state.errorOccurred.connect(lambda msg: show_error_toast(self, "Error", msg, duration=0))
         self._notifier.message.connect(self._show_message)
         self._notifier.error.connect(self._show_error)
         self._tasks.activitiesChanged.connect(self._on_activities_changed)
         self._project.stateChanged.connect(self._on_project_state_changed)
         self._project.opened.connect(self._on_project_opened)
-        self._app_state.projectChanged.connect(self._on_project_changed)
+        self._project.closed.connect(self._show_welcome)
         if isinstance(app := QApplication.instance(), QGuiApplication):
             # Qt 6 sends no closeEvent when the OS session ends, only commitDataRequest.
             app.commitDataRequest.connect(self._on_commit_data_request)
@@ -488,16 +478,30 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_project_state_changed(self) -> None:
+        settings = self._project.settings
+        self.ui.action_close.setEnabled(settings is not None)
+        title = f"PAM Analyzer {__version__}"
+        self.setWindowTitle(f"{title} - {settings.name}" if settings is not None else title)
         if self._project.loading:
             return
         self._welcome_panel.clear_loading()
+        if self._migrating_pamproj is not None and self._project.folder != self._migrating_pamproj[1]:
+            self._migrating_pamproj = None  # the migration or its load failed
         # A failed load leaves the open project open
         if self._project.is_open and self.ui.content_stack.currentWidget() is self.ui.welcome_page:
             self._show_tabs()
 
     @Slot()
     def _on_project_opened(self) -> None:
-        if (folder := self._project.folder) is not None:
+        self._show_tabs()
+        folder = self._project.folder
+        if folder is None:
+            return
+        if self._migrating_pamproj is not None:
+            self._settings.replace_recent_project(self._migrating_pamproj[0], str(folder))
+            self._migrating_pamproj = None
+            self._rebuild_recent_menu()
+        else:
             self._remember(folder)
 
     def _migrate_legacy(self, pamproj_path: Path) -> None:
@@ -528,32 +532,11 @@ class MainWindow(QMainWindow):
         if not self._confirm_leaving():
             return
         with self._wait_cursor():
-            if not self._project.leave():
-                return
-        try:
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                report = migrate(legacy)
-            finally:
-                # Restore before any dialog so the message box gets a normal cursor.
-                QApplication.restoreOverrideCursor()
-        except Exception as exc:  # surface any filesystem failure to the user
-            QMessageBox.warning(self, "Migration failed", str(exc))
-            return
-        _log.debug(
-            "migration finished: project_folder=%s moved_csvs=%d warnings=%d; "
-            "campaign_folders now=%s",
-            report.project_folder,
-            report.moved_csvs,
-            len(report.warnings),
-            [d.name for d in paths.campaign_folders(report.project_folder)],
-        )
-        if report.warnings:
-            QMessageBox.information(
-                self, "Migration finished with warnings", "\n".join(report.warnings)
-            )
-        self._settings.remove_recent_project(str(pamproj_path))
-        self._open_project(report.project_folder)
+            started = self._project.migrate_legacy(legacy)
+        if started:
+            self._migrating_pamproj = (str(pamproj_path), legacy.audio_root)
+            self.ui.content_stack.setCurrentWidget(self.ui.welcome_page)
+            self._welcome_panel.set_loading(legacy.audio_root.name)
 
     def _relocate_legacy_audio_root(self, pamproj_path: Path, recorded_path: str) -> LegacyProject | None:
         """Ask the user where the audio now lives when the recorded path isn't there.
@@ -680,15 +663,7 @@ class MainWindow(QMainWindow):
 
     # state reactions
 
-    def _on_project_changed(self, project: ProjectSettings | None) -> None:
-        self._refresh_action_state(project)
-        if project is None:
-            self.setWindowTitle(f"PAM Analyzer {__version__}")
-            self._show_welcome()
-        else:
-            self.setWindowTitle(f"PAM Analyzer {__version__} - {project.name}")
-            self._show_tabs()
-
+    @Slot()
     def _show_welcome(self) -> None:
         self._welcome_panel.set_recent_projects(self._settings.recent_projects)
         self.ui.content_stack.setCurrentWidget(self.ui.welcome_page)
@@ -698,9 +673,6 @@ class MainWindow(QMainWindow):
         # Always land on the Project tab when a new project loads.
         self.ui.tab_widget.setCurrentIndex(self.ui.tab_widget.indexOf(self._project_panel))
 
-    def _refresh_action_state(self, project: object) -> None:
-        self.ui.action_close.setEnabled(project is not None)
-
     # geometry / close
 
     def _restore_geometry(self) -> None:
@@ -709,12 +681,13 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geom)
 
     def _on_commit_data_request(self, _manager: QSessionManager) -> None:
-        self._app_state.flush_before_quitting()
+        # The session ends with the app, so an error shown now could no longer be read
+        self._project.flush(quiet=True)
 
     def _on_application_state_changed(self, state: Qt.ApplicationState) -> None:
         # The user may be about to copy or share the project folder.
         if state != Qt.ApplicationState.ApplicationActive:
-            self._app_state.flush()
+            self._project.flush()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Ask, write the pending edits, hide, then stop every task and wait for the writing ones.
@@ -730,7 +703,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._settings.window_geometry = self.saveGeometry()
-        self._app_state.flush_before_quitting()
+        self._project.flush(quiet=True)
         self.hide()
         self._tasks.drain()
         self._tasks.wait_for_writers(None, _QUIT_TIMEOUT_S)

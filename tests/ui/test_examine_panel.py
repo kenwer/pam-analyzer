@@ -37,15 +37,15 @@ from pam_analyzer.domain import (
 )
 from pam_analyzer.domain.detection_schema import COLUMN_NAMES
 from pam_analyzer.domain.filter_ops import FilterOp, default_op, label_for
-from pam_analyzer.ui.app_state import AppState
+from pam_analyzer.session import Project
 from pam_analyzer.ui.detection_table import DetectionTable
 from pam_analyzer.ui.models.detections_table_model import COLUMNS_BY_NAME, DetectionsTableModel
 from pam_analyzer.ui.panels.examine_panel import ExaminePanel
 from pam_analyzer.ui.settings import AppSettings
 from pam_analyzer.widgets.combo_delegate import ComboDelegate
 from pam_analyzer.widgets.filter_popups import SetPopup
-from tests.conftest import DEFAULT_MODEL_KEY
-from tests.ui.conftest import FlakySave, make_main_window
+from tests.conftest import DEFAULT_MODEL_KEY, FlakySave
+from tests.ui.conftest import make_main_window
 
 
 def _detection(panel: ExaminePanel, row: int) -> Detection:
@@ -122,10 +122,9 @@ def project(tmp_path: Path) -> ProjectSettings:
 
 @pytest.fixture
 def panel(qtbot, services, project: ProjectSettings, load_project) -> ExaminePanel:
-    state = AppState(services.project.campaigns)
-    panel = ExaminePanel(state, services.project, AppSettings())
+    panel = ExaminePanel(services.project, AppSettings())
     qtbot.addWidget(panel)
-    load_project(state, project.folder)
+    load_project(project.folder)
     # ExaminePanel coalesces its campaign reload onto a single-shot timer, so pump
     # the event loop once to let the detections load before the test inspects them.
     QCoreApplication.processEvents()
@@ -337,7 +336,7 @@ def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePan
         _pick_campaign(panel, "beta")
         assert panel._model.rowCount() == 0
     else:
-        panel._schedule_reload()  # what a finished analysis triggers
+        panel._reload_current_campaign()  # what a finished analysis triggers
         QCoreApplication.processEvents()
         assert panel._model.rowCount() == 3
 
@@ -350,10 +349,9 @@ def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePan
 
 def _new_panel(qtbot, services, load_project, folder: Path, settings: AppSettings | None = None) -> ExaminePanel:
     """A second panel on the project, as after an app restart."""
-    state = AppState(services.project.campaigns)
-    panel = ExaminePanel(state, services.project, settings or AppSettings())
+    panel = ExaminePanel(services.project, settings or AppSettings())
     qtbot.addWidget(panel)
-    load_project(state, folder)
+    load_project(folder)
     QCoreApplication.processEvents()
     return panel
 
@@ -371,7 +369,7 @@ def test_the_view_is_restored_when_the_project_is_opened_again(
     qtbot, services, panel: ExaminePanel, project: ProjectSettings, load_project
 ) -> None:
     _change_view(panel)
-    panel._app_state.flush()
+    panel._project.flush()
 
     reopened = _new_panel(qtbot, services, load_project, project.folder)
 
@@ -389,12 +387,12 @@ def test_the_view_does_not_carry_over_to_another_project(
 ) -> None:
     default_sort = panel.ui.detections_table.table().sortPriority()
     _change_view(panel)
-    panel._app_state.flush()
+    panel._project.flush()
     saved = paths.project_toml(project.folder).read_text()
     other = ProjectSettings.create(tmp_path / "other")
     other_toml = paths.project_toml(other.folder).read_text()
 
-    load_project(panel._app_state, other.folder)
+    load_project(other.folder)
     QCoreApplication.processEvents()
 
     assert not panel._model.has_filters()
@@ -415,7 +413,7 @@ def test_a_filter_being_typed_is_not_saved_into_the_next_project(
     qtbot.keyClicks(cell.edit, "MSD")
     assert cell.timer.isActive()
 
-    load_project(panel._app_state, other.folder)
+    load_project(other.folder)
 
     assert not cell.timer.isActive()
     assert ProjectSettings.load(other.folder).examine_view.table.filters == ()
@@ -426,7 +424,7 @@ def test_opening_a_project_without_campaigns_shows_no_detections(
 ) -> None:
     assert panel._model.rowCount() == 6
     other = ProjectSettings.create(tmp_path / "other")
-    load_project(panel._app_state, other.folder)
+    load_project(other.folder)
     QCoreApplication.processEvents()
     assert panel._model.rowCount() == 0
     assert panel.ui.info_label.text() == "0 detections"
@@ -441,26 +439,26 @@ def test_removing_the_last_campaign_shows_no_detections(services, panel: Examine
 
 
 def test_editing_a_project_setting_keeps_the_loaded_detections(panel: ExaminePanel) -> None:
-    store = panel._app_state.review.store
-    assert panel._app_state.project is not None
-    panel._app_state.update_project(replace(panel._app_state.project, preferred_species_lang="de"))
-    assert panel._app_state.review.store is store
+    store = panel._project.review.store
+    assert panel._project.settings is not None
+    panel._project.edit(preferred_species_lang="de")
+    assert panel._project.review.store is store
     assert panel._model.rowCount() == 6
 
 
 def test_clearing_the_filters_is_saved(panel: ExaminePanel, project: ProjectSettings) -> None:
     _change_view(panel)
-    panel._app_state.flush()
+    panel._project.flush()
     assert ProjectSettings.load(project.folder).examine_view.table.filters
     panel.ui.clear_filters_button.click()
-    panel._app_state.flush()
+    panel._project.flush()
     assert ProjectSettings.load(project.folder).examine_view.table.filters == ()
 
 
 def test_hiding_a_filtered_column_saves_both_changes(panel: ExaminePanel, project: ProjectSettings) -> None:
     _change_view(panel)
     panel.ui.detections_table.table().setColumnVisible(panel._model.index_of("ARU"), False)
-    panel._app_state.flush()
+    panel._project.flush()
     view = ProjectSettings.load(project.folder).examine_view
     assert view.table.filters == ()
     assert view.table.hidden_columns is not None and "ARU" in view.table.hidden_columns
@@ -479,23 +477,23 @@ def test_entries_for_absent_columns_outlive_changes_to_present_ones(
     table.table().setColumnFilter(panel._model.index_of("ARU"), "MSD-1", FilterOp.EQUALS)
     table.table().setColumnVisible(panel._model.index_of("Rank"), False)
 
-    panel._app_state.flush()
+    panel._project.flush()
     saved = ProjectSettings.load(project.folder).examine_view
     assert saved.table.filters == (absent, ColumnFilter("ARU", FilterOp.EQUALS, "MSD-1"))
     assert saved.table.hidden_columns == {"Rank", "Species_fr"}
 
     # Clearing one filter leaves the absent one alone. Clear all drops it too.
     table.table().setColumnFilter(panel._model.index_of("ARU"), "", FilterOp.EQUALS)
-    panel._app_state.flush()
+    panel._project.flush()
     assert ProjectSettings.load(project.folder).examine_view.table.filters == (absent,)
     table.table().clearFilters()
-    panel._app_state.flush()
+    panel._project.flush()
     assert ProjectSettings.load(project.folder).examine_view.table.filters == ()
 
 
 def test_the_chosen_campaign_is_restored_on_reopening(qtbot, services, panel: ExaminePanel, project: ProjectSettings, load_project) -> None:
     _pick_campaign(panel, "beta")
-    panel._app_state.flush()
+    panel._project.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign == "beta"
 
     reopened = _new_panel(qtbot, services, load_project, project.folder)
@@ -503,12 +501,12 @@ def test_the_chosen_campaign_is_restored_on_reopening(qtbot, services, panel: Ex
     assert reopened._model.rowCount() == 3
 
     _pick_campaign(reopened, None)
-    reopened._app_state.flush()
+    reopened._project.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign is None
 
 
 def test_the_chosen_campaign_follows_a_rename(services, panel: ExaminePanel, project: ProjectSettings) -> None:
-    state = panel._app_state
+    state = panel._project
     combo = panel.ui.campaign_combo
     _pick_campaign(panel, "beta")
     campaigns = services.project.campaigns
@@ -524,7 +522,7 @@ def test_the_chosen_campaign_follows_a_rename(services, panel: ExaminePanel, pro
 
 
 def test_deleting_the_chosen_campaign_forgets_it(services, panel: ExaminePanel, project: ProjectSettings) -> None:
-    state = panel._app_state
+    state = panel._project
     combo = panel.ui.campaign_combo
     _pick_campaign(panel, "beta")
     campaigns = services.project.campaigns
@@ -538,16 +536,16 @@ def test_deleting_the_chosen_campaign_forgets_it(services, panel: ExaminePanel, 
     assert ProjectSettings.load(project.folder).examine_view.campaign is None
 
 
-def _record_view_saves(state: AppState, monkeypatch) -> list[dict[str, object]]:
+def _record_view_saves(state: Project, monkeypatch) -> list[dict[str, object]]:
     """Record every settings write the panel asks for, still applying it."""
     saves: list[dict[str, object]] = []
-    save = state.save_project_fields
+    save = state.edit
 
     def record(**fields: object) -> None:
         saves.append(fields)
         save(**fields)
 
-    monkeypatch.setattr(state, "save_project_fields", record)
+    monkeypatch.setattr(state, "edit", record)
     return saves
 
 
@@ -557,7 +555,7 @@ def test_invariant_3_a_campaign_inserted_above_the_selection_writes_no_settings(
     _pick_campaign(panel, "beta")
     combo = panel.ui.campaign_combo
     row = combo.currentIndex()
-    saves = _record_view_saves(panel._app_state, monkeypatch)
+    saves = _record_view_saves(panel._project, monkeypatch)
 
     services.project.campaigns.create("gamma", FilterMode.LOCATION, LatLon(48.0, 11.0), "", "")
     QCoreApplication.processEvents()
@@ -571,7 +569,7 @@ def test_invariant_3_deleting_the_chosen_campaign_moves_the_selection_but_writes
     services, panel: ExaminePanel, monkeypatch
 ) -> None:
     _pick_campaign(panel, "beta")
-    saves = _record_view_saves(panel._app_state, monkeypatch)
+    saves = _record_view_saves(panel._project, monkeypatch)
     campaigns = services.project.campaigns
 
     campaigns.delete(campaigns.campaign(campaigns.row_of("beta")))
@@ -588,7 +586,7 @@ def test_a_saved_campaign_that_no_longer_exists_shows_all_campaigns(
     panel = _new_panel(qtbot, services, load_project, project.folder)
     assert panel.ui.campaign_combo.currentIndex() == 0
     assert panel._model.rowCount() == 6
-    panel._app_state.flush()
+    panel._project.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign == "gone"
 
 
@@ -622,16 +620,16 @@ def test_restoring_best_detections_announces_no_change(panel: ExaminePanel) -> N
 
 @pytest.mark.usefixtures("short_save_delays")
 def test_a_view_that_cannot_be_saved_still_applies_and_reports_one_error(
-    qtbot, panel: ExaminePanel, flaky_save: FlakySave
+    qtbot, services, panel: ExaminePanel, flaky_save: FlakySave
 ) -> None:
     flaky_save.failures = 999
     errors: list[str] = []
-    panel._app_state.errorOccurred.connect(errors.append)
+    services.notifier.error.connect(lambda _title, text: errors.append(text))
     _change_view(panel)
     assert errors == []
     assert panel._model.rowCount() == 2
-    assert panel._app_state.project is not None
-    assert panel._app_state.project.examine_view.table.filters
+    assert panel._project.settings is not None
+    assert panel._project.settings.examine_view.table.filters
     qtbot.waitUntil(lambda: errors != [])
     panel.ui.clear_filters_button.click()
     qtbot.wait(100)
@@ -713,7 +711,7 @@ def test_edit_verified_marks_row_dirty(panel: ExaminePanel) -> None:
     col = COLUMNS_BY_NAME["Verified"]
     idx = panel._model.index(0, col)
     assert panel._model.setData(idx, "true")
-    assert len(panel._app_state.review.store._dirty) == 1
+    assert len(panel._project.review.store._dirty) == 1
     assert _detection(panel, 0).verified.value == "true"
 
 
@@ -733,7 +731,7 @@ def test_autosave_debounces_and_persists(qtbot, panel: ExaminePanel, project) ->
     qtbot.waitUntil(lambda: "true" in csv_path.read_text(encoding="utf-8"), timeout=2000)
 
     # The autosave consumed the pending edits.
-    assert len(panel._app_state.review.store._dirty) == 0
+    assert len(panel._project.review.store._dirty) == 0
 
 
 @pytest.mark.usefixtures("short_save_delays")
@@ -763,7 +761,7 @@ def _mark_first_row_true(panel: ExaminePanel, project: ProjectSettings) -> Path:
     detection = panel._model.detection_at(0)
     assert detection is not None
     assert panel._model.setData(panel._model.index(0, COLUMNS_BY_NAME["Verified"]), "true")
-    assert panel._app_state.review.store._dirty
+    assert panel._project.review.store._dirty
     return project.folder / detection.campaign / f"detections-{DEFAULT_MODEL_KEY}.csv"
 
 
@@ -804,14 +802,14 @@ def test_switching_campaigns_saves_a_pending_edit(panel: ExaminePanel, project) 
 
 def test_closing_the_project_saves_a_pending_edit(panel: ExaminePanel, project) -> None:
     csv_path = _mark_first_row_true(panel, project)
-    panel._app_state.close_project()
+    panel._project.close()
     assert "true" in csv_path.read_text(encoding="utf-8")
 
 
 def test_quitting_saves_a_pending_edit(qtbot, services, project, load_project) -> None:
     window = make_main_window(services)
     qtbot.addWidget(window)
-    load_project(window._app_state, project.folder)
+    load_project(project.folder)
     QCoreApplication.processEvents()
     csv_path = _mark_first_row_true(window._examine_panel, project)
     window.close()
@@ -895,10 +893,9 @@ def test_padding_spinboxes_init_from_project(qtbot, services, project: ProjectSe
     p = replace(project, snippet_padding_before=1.5, snippet_padding_after=2.0)
     p.save()
 
-    state = AppState(services.project.campaigns)
-    panel = ExaminePanel(state, services.project, AppSettings())
+    panel = ExaminePanel(services.project, AppSettings())
     qtbot.addWidget(panel)
-    load_project(state, p.folder)
+    load_project(p.folder)
 
     assert panel.pad_before_spin.value() == pytest.approx(1.5)
     assert panel.pad_after_spin.value() == pytest.approx(2.0)
@@ -908,7 +905,7 @@ def test_changing_padding_persists_to_project_toml(panel: ExaminePanel, project:
     """Editing a padding spinbox writes the new value back to pam-analyzer.toml."""
     panel.pad_before_spin.setValue(3.5)
     panel.pad_after_spin.setValue(0.5)
-    panel._app_state.flush()
+    panel._project.flush()
 
     reloaded = ProjectSettings.load(project.folder)
     assert reloaded.snippet_padding_before == pytest.approx(3.5)
@@ -924,10 +921,9 @@ def test_project_toml_without_padding_loads_with_zero(
         encoding="utf-8",
     )
 
-    state = AppState(services.project.campaigns)
-    panel = ExaminePanel(state, services.project, AppSettings())
+    panel = ExaminePanel(services.project, AppSettings())
     qtbot.addWidget(panel)
-    load_project(state, tmp_path)
+    load_project(tmp_path)
 
     assert panel.pad_before_spin.value() == 0.0
     assert panel.pad_after_spin.value() == 0.0
@@ -938,13 +934,13 @@ def test_hidden_columns_are_saved_per_project(
 ) -> None:
     rank_col = COLUMNS_BY_NAME["Rank"]
     panel.ui.detections_table.table().setColumnVisible(rank_col, False)
-    panel._app_state.flush()
+    panel._project.flush()
 
     reopened = _new_panel(qtbot, services, load_project, project.folder)
     assert reopened.ui.detections_table._table.isColumnHidden(rank_col)
 
     other = ProjectSettings.create(tmp_path / "other")
-    load_project(reopened._app_state, other.folder)
+    load_project(other.folder)
     QCoreApplication.processEvents()
     assert not reopened.ui.detections_table._table.isColumnHidden(rank_col)
 
@@ -1081,7 +1077,7 @@ def _prepare_snippet_export(panel: ExaminePanel, project: ProjectSettings, tmp_p
         "pam_analyzer.ui.panels.examine_panel.QFileDialog.getExistingDirectory",
         lambda *_a, **_k: str(folder),
     )
-    for rel in panel._app_state.review.store.frame["File"].unique().to_list():
+    for rel in panel._project.review.store.frame["File"].unique().to_list():
         f = project.folder / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(b"")  # presence check only, the extractor is stubbed
@@ -1169,13 +1165,12 @@ def test_filter_inputs_visible_when_mounted_in_hidden_tab(
     qtbot, services, project: ProjectSettings, load_project
 ) -> None:
     """All filter inputs must be visible after switching to a tab that was hidden at setModel time."""
-    state = AppState(services.project.campaigns)
 
     # Mount ExaminePanel in a QTabWidget but keep a different tab active first.
     tabs = QTabWidget()
     dummy = QWidget()
     tabs.addTab(dummy, "Other")
-    panel = ExaminePanel(state, services.project, AppSettings())
+    panel = ExaminePanel(services.project, AppSettings())
     tabs.addTab(panel, "Examine")
     qtbot.addWidget(tabs)
     with qtbot.waitExposed(tabs):
@@ -1183,7 +1178,7 @@ def test_filter_inputs_visible_when_mounted_in_hidden_tab(
     tabs.setCurrentIndex(0)  # Examine tab is hidden
 
     # Load project while ExaminePanel is not visible. This triggers setModel.
-    load_project(state, project.folder)
+    load_project(project.folder)
 
     # Switch to Examine tab and let Qt settle geometry.
     tabs.setCurrentIndex(1)
@@ -1788,7 +1783,7 @@ def test_marking_several_rows_emits_one_data_change(panel: ExaminePanel, monkeyp
 
     assert changes == [(0, verified, 3, verified)]
     assert [d.verified.value for d in _visible(panel)][:4] == ["true", "", "true", "true"]
-    assert len(panel._app_state.review.store._dirty) == 3
+    assert len(panel._project.review.store._dirty) == 3
 
 
 def test_model_set_annotation_rejects_bad_input(panel: ExaminePanel) -> None:
@@ -1796,7 +1791,7 @@ def test_model_set_annotation_rejects_bad_input(panel: ExaminePanel) -> None:
     assert not panel._model.set_annotation([0, 1], "Species", "Crow")
     assert not panel._model.set_annotation([], "Verified", "true")
     assert not panel._model.set_annotation([0, 99], "Verified", "true")
-    assert len(panel._app_state.review.store._dirty) == 0
+    assert len(panel._project.review.store._dirty) == 0
 
 
 def test_selected_rows_after_select_all_does_not_query_every_cell(qtbot, panel: ExaminePanel, monkeypatch) -> None:
@@ -1848,7 +1843,7 @@ def test_right_click_position_opens_the_menu_for_the_cell_under_it(qtbot, panel:
 
 def test_the_player_restores_and_saves_the_playback_settings(qtbot, services) -> None:
     AppSettings().playback_volume = (0.4, False)
-    panel = ExaminePanel(AppState(services.project.campaigns), services.project, AppSettings())
+    panel = ExaminePanel(services.project, AppSettings())
     qtbot.addWidget(panel)
     menu = panel.ui.detections_table._player.output_menu
     assert menu._volume_slider.value() == 40

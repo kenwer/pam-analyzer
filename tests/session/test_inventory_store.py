@@ -14,7 +14,6 @@ from pam_analyzer.domain import (
     ProjectSettings,
 )
 from pam_analyzer.session import InventoryStore, inventory_store
-from pam_analyzer.ui.app_state import AppState
 from tests.conftest import campaign_of
 
 
@@ -262,10 +261,6 @@ def test_a_reset_drops_the_running_refreshes(
     assert opened_store.analysis.campaigns == ()
 
 
-def _bind(services: Services) -> None:
-    services.project.bind(AppState(services.project.campaigns))
-
-
 def _open(qtbot, services: Services, folder: Path) -> None:
     with qtbot.waitSignal(services.project.opened, timeout=5000):
         assert services.project.open(folder)
@@ -274,7 +269,6 @@ def _open(qtbot, services: Services, folder: Path) -> None:
 def test_invariant_5_a_refresh_for_the_old_project_delivers_nothing_after_a_switch(
     qtbot, services: Services, received: list[AudioInventory], tmp_path: Path, stuck_walk: threading.Event
 ) -> None:
-    _bind(services)
     _open(qtbot, services, ProjectSettings.create(tmp_path / "first").folder)
     services.project.inventory.refresh_audio()
 
@@ -289,7 +283,6 @@ def test_invariant_5_a_refresh_for_the_old_project_delivers_nothing_after_a_swit
 def test_invariant_5_an_analysis_refresh_for_the_old_project_delivers_nothing_after_a_switch(
     qtbot, services: Services, analysed: list[AnalysisInventory], tmp_path: Path, stuck_discovery: threading.Event
 ) -> None:
-    _bind(services)
     _open(qtbot, services, ProjectSettings.create(tmp_path / "first").folder)
     services.project.inventory.refresh_analysis()
 
@@ -304,7 +297,6 @@ def test_invariant_5_an_analysis_refresh_for_the_old_project_delivers_nothing_af
 def test_invariant_5_an_analysis_refresh_delivers_nothing_after_a_close(
     qtbot, services: Services, analysed: list[AnalysisInventory], tmp_path: Path, stuck_discovery: threading.Event
 ) -> None:
-    _bind(services)
     _open(qtbot, services, ProjectSettings.create(tmp_path / "first").folder)
     services.project.inventory.refresh_analysis()
 
@@ -321,7 +313,6 @@ def test_an_open_resets_the_inventories_silently_before_opened(
     qtbot, services: Services, analysed: list[AnalysisInventory], project_dir: Path
 ) -> None:
     ProjectSettings.create(project_dir)
-    _bind(services)
     at_opened: list[list[str]] = []
     services.project.opened.connect(lambda: at_opened.append(_names(services.project.inventory.analysis)))
 

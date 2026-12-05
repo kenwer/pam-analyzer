@@ -27,6 +27,7 @@ from pam_analyzer.domain import (
     Campaign,
     CampaignInventory,
     ModelInfo,
+    ProjectSettings,
     RunStatus,
 )
 from pam_analyzer.domain.audio_import import (
@@ -43,6 +44,7 @@ from pam_analyzer.infrastructure.update.feed import Update
 from pam_analyzer.infrastructure.update.install import LinuxAppInstall
 from pam_analyzer.orchestrators import UpdateSource
 from pam_analyzer.runtime import TaskRunner
+from pam_analyzer.session import auto_saver
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # Models come from `poe prewarm`, so a lib download during tests means a file it
@@ -289,3 +291,65 @@ def _stop_qt_threads():
             obj.requestInterruption()
             obj.quit()
             obj.wait()
+
+
+class FlakySave:
+    """Wraps ProjectSettings.save, failing the next `failures` calls like a file a sync client has locked."""
+
+    def __init__(self) -> None:
+        self.written: list[float] = []  # min_conf of each project written
+        self.failures = 0
+        self.attempts = 0
+        self._save = ProjectSettings.save
+
+    def __call__(self, project: ProjectSettings) -> None:
+        self.attempts += 1
+        if self.failures:
+            self.failures -= 1
+            raise PermissionError("locked by the sync client")
+        self._save(project)
+        self.written.append(project.min_conf)
+
+
+@pytest.fixture
+def flaky_save(monkeypatch) -> FlakySave:
+    flaky = FlakySave()
+    monkeypatch.setattr(ProjectSettings, "save", lambda project: flaky(project))
+    return flaky
+
+
+@pytest.fixture
+def short_save_delays(monkeypatch) -> None:
+    """Shrink AutoSaver's debounce and retry delays so tests can wait them out."""
+    monkeypatch.setattr(auto_saver, "DEBOUNCE_MS", 20)
+    monkeypatch.setattr(auto_saver, "MAX_WAIT_MS", 200)
+    monkeypatch.setattr(auto_saver, "RETRY_DELAYS_MS", (10, 10))
+    monkeypatch.setattr(auto_saver, "FLUSH_RETRY_S", 0.2)
+    monkeypatch.setattr(auto_saver, "FLUSH_RETRY_STEP_S", 0.01)
+
+
+@pytest.fixture
+def load_project(qtbot, services: Services):
+    """Open a project folder through services.project and its load task, as MainWindow does.
+
+    Returns a callable, load_project(folder), that returns once the load landed
+    and raises the error a failed load posted.
+    """
+
+    def _load(folder: Path) -> None:
+        errors: list[str] = []
+
+        def record(_title: str, text: str) -> None:
+            errors.append(text)
+
+        services.notifier.error.connect(record)
+        try:
+            assert services.project.open(folder)
+            # Returns as the load lands, unlike waitUntil, which keeps pumping events, such as the size pass's
+            qtbot.waitSignal(services.project.stateChanged, timeout=5000).wait()
+        finally:
+            services.notifier.error.disconnect(record)
+        if errors:
+            raise RuntimeError(errors[0])
+
+    return _load

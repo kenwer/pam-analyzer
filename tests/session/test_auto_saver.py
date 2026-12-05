@@ -1,6 +1,6 @@
 import pytest
 
-from pam_analyzer.ui.auto_saver import AutoSaver
+from pam_analyzer.session import AutoSaver
 
 pytestmark = pytest.mark.usefixtures("short_save_delays")
 

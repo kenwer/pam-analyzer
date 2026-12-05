@@ -142,7 +142,7 @@ class AnalysisOrchestrator(QObject):
         campaigns = self._campaigns(campaign_names)
         if self._project.settings is None or not campaigns:
             return Preparation(refusal=NO_CAMPAIGNS_REFUSAL)
-        if not self._project.flush_review():
+        if not self._project.review.flush(wait=True):
             return Preparation(refusal=FLUSH_REFUSAL)
         reviewed = tuple(
             (c.name, n)
@@ -161,7 +161,7 @@ class AnalysisOrchestrator(QObject):
             self._notifier.post_message(NO_CAMPAIGNS_REFUSAL)
             return False
         # Again, in case an edit slipped in since prepare()
-        if not self._project.flush_review():
+        if not self._project.review.flush(wait=True):
             self._notifier.post_message(FLUSH_REFUSAL)
             return False
         label = f"{model_key} analysis"

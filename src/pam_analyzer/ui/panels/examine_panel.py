@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import polars as pl
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtGui import QAction, QShowEvent
 from PySide6.QtWidgets import (
     QDoubleSpinBox,
@@ -29,7 +29,6 @@ from ...domain import (
 )
 from ...infrastructure import extract_snippet
 from ...session import Project
-from ..app_state import AppState
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.detections_table_model import DetectionsTableModel
 from ..settings import AppSettings
@@ -43,7 +42,6 @@ _DEFAULT_SORT = (SortColumn("ARU"), SortColumn("Species"), SortColumn("Confidenc
 class ExaminePanel(QWidget):
     def __init__(
         self,
-        app_state: AppState,
         project: Project,
         settings: AppSettings,
         parent: QWidget | None = None,
@@ -52,20 +50,18 @@ class ExaminePanel(QWidget):
         self.ui = Ui_ExaminePanel()
         self.ui.setupUi(self)
 
-        self._app_state = app_state
+        self._project = project
         self._campaigns = AllCampaignsProxy(project.campaigns, self)
         self._inventory = project.inventory
         self.ui.campaign_combo.setModel(self._campaigns)
         self._settings = settings
         self._model = DetectionsTableModel(self)
-        self._review = app_state.review
+        self._review = project.review
         # Full detection count per model for the loaded campaign, cached at
         # load time so the count line can show a per-model breakdown without
         # recounting the raw list on every filter keystroke. See
         # _model_breakdown.
         self._model_totals: Counter[str] = Counter()
-        # Guards a pending debounced reload of the current campaign (see _schedule_reload).
-        self._reload_pending = False
         self._project_folder: Path | None = None
         self._table = self.ui.detections_table.table()
 
@@ -90,6 +86,7 @@ class ExaminePanel(QWidget):
 
         self._set_controls_enabled(False)
         self._wire_signals()
+        self._on_settings_changed(project.settings)
         self._reload_detections()
 
     def showEvent(self, event: QShowEvent) -> None:
@@ -103,18 +100,14 @@ class ExaminePanel(QWidget):
         self.ui.detections_table.focusTable()
 
     def _wire_signals(self) -> None:
-        self._app_state.projectChanged.connect(self._on_project_changed)
-        for signal in (
-            self._campaigns.modelReset,
-            self._campaigns.rowsInserted,
-            self._campaigns.rowsRemoved,
-            self._campaigns.dataChanged,
-        ):
-            signal.connect(self._on_campaigns_changed)
-        # Reload the currently-selected campaign whenever a fresh analysis
-        # finishes (or a discovery rebuilds the on-disk result), so the user
-        # doesn't have to bounce the campaign combo to see new rows.
-        self._inventory.analysisChanged.connect(self._schedule_reload)
+        self._project.settingsChanged.connect(self._on_settings_changed)
+        self._project.opened.connect(self._reload_current_campaign)
+        # A reset is followed by opened, which reloads
+        self._campaigns.modelReset.connect(self._select_saved_campaign)
+        for signal in (self._campaigns.rowsInserted, self._campaigns.rowsRemoved, self._campaigns.dataChanged):
+            signal.connect(self._on_campaign_rows_changed)
+        # A finished analysis rewrote the CSVs, so the user need not bounce the combo to see new rows
+        self._inventory.analysisChanged.connect(self._reload_current_campaign)
 
         # Not currentIndexChanged, which a model change also emits (invariant 3)
         self.ui.campaign_combo.activated.connect(self._on_campaign_selected)
@@ -188,48 +181,39 @@ class ExaminePanel(QWidget):
 
     # state observers
 
-    def _on_project_changed(self, project: ProjectSettings | None) -> None:
-        folder = project.folder if project is not None else None
+    @Slot(object)
+    def _on_settings_changed(self, settings: ProjectSettings | None) -> None:
+        """Show settings, touching only what differs, so the widget that made an edit is left alone."""
+        folder = settings.folder if settings is not None else None
         if folder != self._project_folder:
-            # At once rather than with the deferred reload. Until then a pending
-            # filter input would save the old project's view into the new one.
-            # AppState already cleared the review, so the table is empty.
+            # As the settings arrive, before the campaigns, so a pending filter
+            # input cannot save the old project's view into the new one.
+            # Leaving the old project cleared the review, so the table is empty.
             self._project_folder = folder
             self._restore_view()
-        self._set_controls_enabled(project is not None)
-        self.ui.detections_table.setAudioRoot(project.folder if project is not None else None)
-        # Sync padding spinboxes + audio player from the new project.
-        before = float(getattr(project, "snippet_padding_before", 0.0) or 0.0)
-        after = float(getattr(project, "snippet_padding_after", 0.0) or 0.0)
-        self._set_padding_widgets(before, after)
-        self.ui.detections_table.setPlaybackPadding(before, after)
+            self._set_controls_enabled(settings is not None)
+            self.ui.detections_table.setAudioRoot(folder)
+        before = float(settings.snippet_padding_before or 0.0) if settings is not None else 0.0
+        after = float(settings.snippet_padding_after or 0.0) if settings is not None else 0.0
+        if (self.pad_before_spin.value(), self.pad_after_spin.value()) != (before, after):
+            self._set_padding_widgets(before, after)
+            self.ui.detections_table.setPlaybackPadding(before, after)
 
-    def _on_campaigns_changed(self) -> None:
+    @Slot()
+    def _select_saved_campaign(self) -> None:
         # A saved campaign that no longer exists falls back to All campaigns,
         # but stays saved until the user picks another one. A rename or
         # delete has already updated the saved campaign.
         self.ui.campaign_combo.setCurrentIndex(self._campaigns.row_of(self._view().campaign))
+
+    @Slot()
+    def _on_campaign_rows_changed(self) -> None:
+        self._select_saved_campaign()
         # The model re-read the folders, and a rename or delete dropped the review's store
-        self._schedule_reload()
+        self._reload_current_campaign()
 
-    def _schedule_reload(self, *_args) -> None:
-        """Coalesce a re-read of the current campaign to one pass per event-loop turn.
-
-        A campaign change and an analysis inventory refresh can arrive in one
-        burst, and each would otherwise re-read every campaign's CSV from disk.
-        Deferring to a single-shot timer collapses the burst into one read
-        against the final combo state. A project load resets the inventories
-        silently, so only its campaign model reset schedules a reload.
-        Interactive combo changes stay synchronous: activated goes straight
-        to _on_campaign_selected, not through here.
-        """
-        if self._reload_pending:
-            return
-        self._reload_pending = True
-        QTimer.singleShot(0, self, self._reload_current_campaign)
-
+    @Slot()
     def _reload_current_campaign(self) -> None:
-        self._reload_pending = False
         self._load_campaign(self.ui.campaign_combo.currentIndex())
 
     # handlers
@@ -241,12 +225,12 @@ class ExaminePanel(QWidget):
 
     def _load_campaign(self, index: int) -> None:
         # -1 when the project has no campaigns, 0 for All campaigns
-        project = self._app_state.project
+        folder = self._project.folder
         campaign = self._campaigns.campaign(index)
-        if project is None or index < 0:
+        if folder is None or index < 0:
             self._review.clear()
         elif campaign is None:
-            self._review.load_all_campaigns(project.folder)
+            self._review.load_all_campaigns(folder)
         else:
             self._review.load_campaign(campaign.folder)
 
@@ -267,8 +251,8 @@ class ExaminePanel(QWidget):
     # saved view
 
     def _view(self) -> ExamineView:
-        project = self._app_state.project
-        return project.examine_view if project is not None else ExamineView()
+        settings = self._project.settings
+        return settings.examine_view if settings is not None else ExamineView()
 
     def _restore_view(self) -> None:
         view = self._view()
@@ -277,7 +261,7 @@ class ExaminePanel(QWidget):
         self._push_best_detections()
 
     def _save_view(self, **changes: object) -> None:
-        self._app_state.save_project_fields(examine_view=replace(self._view(), **changes))
+        self._project.edit(examine_view=replace(self._view(), **changes))
 
     def _on_best_detections_changed(self) -> None:
         self._push_best_detections()
@@ -336,9 +320,7 @@ class ExaminePanel(QWidget):
         before = float(self.pad_before_spin.value())
         after = float(self.pad_after_spin.value())
         self.ui.detections_table.setPlaybackPadding(before, after)
-        self._app_state.save_project_fields(
-            snippet_padding_before=before, snippet_padding_after=after
-        )
+        self._project.edit(snippet_padding_before=before, snippet_padding_after=after)
 
     # export
 
@@ -376,7 +358,7 @@ class ExaminePanel(QWidget):
 
     def _export_snippets(self, rows: list[int]) -> None:
         """Export one audio snippet per model row in *rows*."""
-        project = self._app_state.project
+        project = self._project.settings
         if project is None:
             return
         total = len(rows)

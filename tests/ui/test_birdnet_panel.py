@@ -22,7 +22,7 @@ from pam_analyzer.domain import (
 )
 from pam_analyzer.infrastructure.http_download import DownloadCancelled, DownloadError
 from pam_analyzer.orchestrators import RunPhase
-from pam_analyzer.ui.app_state import AppState
+from pam_analyzer.session import Project
 from pam_analyzer.ui.panels import birdnet_panel
 from pam_analyzer.ui.panels.birdnet_panel import BirdNetPanel, _campaign_names_caption, ask_application_modal
 from tests.conftest import ALT_MODEL_KEY, DEFAULT_MODEL_KEY, FAKE_MODEL_INFO
@@ -89,11 +89,11 @@ def analysis_runners() -> dict[str, _FakeRunner]:
 
 
 @pytest.fixture
-def make_panel(services: Services, analysis_runners: dict[str, _FakeRunner]) -> Callable[[AppState], BirdNetPanel]:
+def make_panel(services: Services, analysis_runners: dict[str, _FakeRunner]) -> Callable[[], BirdNetPanel]:
     """Builds a panel on the services' model installs, as the main window does."""
 
-    def make(state: AppState) -> BirdNetPanel:
-        return BirdNetPanel(state, services.project, analysis_runners, services.model_install, services.analysis)
+    def make() -> BirdNetPanel:
+        return BirdNetPanel(services.project, analysis_runners, services.model_install, services.analysis)
 
     return make
 
@@ -132,22 +132,21 @@ def project_and_campaigns(tmp_path: Path):
 
 
 @pytest.fixture
-def state(services, project_and_campaigns) -> AppState:
-    return AppState(services.project.campaigns)
+def state(services, project_and_campaigns) -> Project:
+    return services.project
 
 
 @pytest.fixture
-def panel(qtbot, state: AppState, project_and_campaigns, load_project, make_panel) -> BirdNetPanel:
+def panel(qtbot, state: Project, project_and_campaigns, load_project, make_panel) -> BirdNetPanel:
     proj, _ = project_and_campaigns
-    p = make_panel(state)
+    p = make_panel()
     qtbot.addWidget(p)
-    load_project(state, proj.folder)
+    load_project(proj.folder)
     return p
 
 
 def test_panel_loads_disabled_without_project(qtbot, services, make_panel):
-    state = AppState(services.project.campaigns)
-    p = make_panel(state)
+    p = make_panel()
     qtbot.addWidget(p)
 
     assert not p.ui.run_button.isEnabled()
@@ -177,11 +176,11 @@ def test_campaign_caption_shows_species_list_for_list_campaign(panel: BirdNetPan
     assert "Species list" in panel.ui.campaign_caption_label.text()
 
 
-def _make_completed_outcome(state: AppState, count: int = 42) -> AnalysisRunResult:
+def _make_completed_outcome(state: Project, count: int = 42) -> AnalysisRunResult:
     """Plant a real CSV inside the alpha campaign folder so the disk-discovery
     after the run picks it up, and return a matching COMPLETED
     AnalysisRunResult for the run that produced it."""
-    project = state.project
+    project = state.settings
     assert project is not None
     campaign_dir = project.folder / "alpha"
     campaign_dir.mkdir(parents=True, exist_ok=True)
@@ -226,7 +225,7 @@ def _busy(panel: BirdNetPanel) -> bool:
     return panel._analysis.phase is not RunPhase.IDLE
 
 
-def test_a_finished_run_switches_to_results_page(qtbot, panel: BirdNetPanel, state: AppState):
+def test_a_finished_run_switches_to_results_page(qtbot, panel: BirdNetPanel, state: Project):
     result = _make_completed_outcome(state)
     _finish(qtbot, panel, result)
 
@@ -234,7 +233,7 @@ def test_a_finished_run_switches_to_results_page(qtbot, panel: BirdNetPanel, sta
     assert "42" in panel.ui.summary_label.text()
 
 
-def test_completed_run_toasts_with_a_link_to_the_results(qtbot, panel: BirdNetPanel, state: AppState, toasts):
+def test_completed_run_toasts_with_a_link_to_the_results(qtbot, panel: BirdNetPanel, state: Project, toasts):
     _finish(qtbot, panel, _make_completed_outcome(state, count=1234))
 
     [(kind, _title, text, kwargs)] = toasts
@@ -400,7 +399,7 @@ def test_run_does_not_ask_without_reviews_of_the_selected_model(
 
 
 def test_run_saves_pending_detection_edits_before_asking_about_reviews(
-    panel: BirdNetPanel, state: AppState, project_and_campaigns, questions
+    panel: BirdNetPanel, state: Project, project_and_campaigns, questions
 ):
     _, campaigns = project_and_campaigns
     _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, ["", ""])
@@ -418,7 +417,7 @@ def test_run_saves_pending_detection_edits_before_asking_about_reviews(
 
 @pytest.mark.usefixtures("short_save_delays")
 def test_run_is_refused_while_detection_edits_cannot_be_saved(
-    panel: BirdNetPanel, state: AppState, project_and_campaigns, questions, toasts, monkeypatch
+    panel: BirdNetPanel, services: Services, state: Project, project_and_campaigns, questions, toasts, monkeypatch
 ):
     def fail(_store: DetectionStore) -> int:
         raise PermissionError("read-only")
@@ -430,7 +429,7 @@ def test_run_is_refused_while_detection_edits_cannot_be_saved(
     state.review.store.set_annotation(0, "Verified", "true")
     state.review.mark_edited()
     errors: list[str] = []
-    state.errorOccurred.connect(errors.append)
+    services.notifier.error.connect(lambda _title, text: errors.append(text))
     asked, _ = questions
     _select_campaign(panel, "alpha")
 
@@ -442,7 +441,7 @@ def test_run_is_refused_while_detection_edits_cannot_be_saved(
     assert [kind for kind, *_ in toasts] == ["warning"]
 
 
-def test_cancelled_run_still_shows_completed_campaigns(qtbot, panel: BirdNetPanel, state: AppState):
+def test_cancelled_run_still_shows_completed_campaigns(qtbot, panel: BirdNetPanel, state: Project):
     """A cancelled run must surface the campaigns that finished before the
     cancel. Their CSVs are already on disk, so the panel shows the results
     page, not a blank idle page. Regression test for the original bug: a
@@ -457,7 +456,7 @@ def test_cancelled_run_still_shows_completed_campaigns(qtbot, panel: BirdNetPane
     assert "7" in panel.ui.summary_label.text()
 
 
-def test_cancelled_before_any_csv_returns_to_idle(qtbot, panel: BirdNetPanel, state: AppState):
+def test_cancelled_before_any_csv_returns_to_idle(qtbot, panel: BirdNetPanel, state: Project):
     """A cancel before any campaign wrote a CSV (and nothing on disk from a
     prior run) drops back to the idle page rather than lingering on progress.
     """
@@ -471,7 +470,7 @@ def test_cancelled_before_any_csv_returns_to_idle(qtbot, panel: BirdNetPanel, st
 
 
 def test_finished_run_leaves_the_progress_page_before_the_refresh_lands(
-    qtbot, panel: BirdNetPanel, state: AppState
+    qtbot, panel: BirdNetPanel, state: Project
 ):
     """The previous results show at once, and the refresh then adds the new run's CSV."""
     _finish(qtbot, panel, _make_completed_outcome(state, count=7))
@@ -504,11 +503,10 @@ def test_loads_previous_results_from_disk(qtbot, services, tmp_path: Path, load_
         encoding="utf-8",
     )
 
-    state = AppState(services.project.campaigns)
-    panel = make_panel(state)
+    panel = make_panel()
     qtbot.addWidget(panel)
 
-    load_project(state, proj.folder)
+    load_project(proj.folder)
 
     assert panel.ui.status_stack.currentIndex() == 2  # page_results
     assert len(services.project.inventory.analysis.campaigns) == 1
@@ -536,10 +534,9 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, services, tmp_pat
     pc = campaign_dir / "detections-Perch-2.0.csv"
     pc.write_text("Species,Confidence\nCrow,0.7\nJay,0.6\n", encoding="utf-8")
 
-    state = AppState(services.project.campaigns)
-    panel = make_panel(state)
+    panel = make_panel()
     qtbot.addWidget(panel)
-    load_project(state, proj.folder)
+    load_project(proj.folder)
 
     # Both rows visible: 1 (BirdNET 2.4) + 2 (Perch) = 3 detections, even
     # though neither model ships any more.
@@ -568,10 +565,9 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Pa
     perch_csv = campaign_dir / "detections-Perch-2.0.csv"
     perch_csv.write_text("Species,Confidence\nCrow,0.7\n", encoding="utf-8")
 
-    state = AppState(services.project.campaigns)
-    panel = make_panel(state)
+    panel = make_panel()
     qtbot.addWidget(panel)
-    load_project(state, proj.folder)
+    load_project(proj.folder)
 
     # Simulate Perch finishing: the runner has already written its CSV, and
     # The finished run triggers a fresh on-disk discovery.
@@ -602,7 +598,7 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Pa
 
 
 def test_project_switch_clears_stale_results(
-    qtbot, panel: BirdNetPanel, state: AppState, tmp_path: Path, load_project
+    qtbot, panel: BirdNetPanel, state: Project, tmp_path: Path, load_project
 ):
     """Opening a different project must drop the previous project's results.
 
@@ -616,7 +612,7 @@ def test_project_switch_clears_stale_results(
     # Build a second project on disk and switch to it.
     other = ProjectSettings(folder=tmp_path / "other")
     other.save()
-    load_project(state, other.folder)
+    load_project(other.folder)
 
     assert panel._inventory.analysis.campaigns == ()
     assert panel.ui.status_stack.currentIndex() == 0  # page_idle
@@ -645,7 +641,7 @@ def test_selecting_a_model_switches_runner_and_persists(panel: BirdNetPanel, pro
 
     assert panel._runner.model_key == ALT_MODEL_KEY
     assert panel.ui.run_button.text() == f"Run {ALT_MODEL_KEY}"
-    panel._app_state.flush()
+    panel._project.flush()
     assert ProjectSettings.load(proj.folder).analysis_model == ALT_MODEL_KEY
 
 
@@ -663,13 +659,13 @@ def test_invariant_3_a_model_selected_by_code_writes_no_settings(
     proj, _ = project_and_campaigns
     other = ProjectSettings(folder=tmp_path / "other", analysis_model=ALT_MODEL_KEY)
     other.save()
-    load_project(panel._app_state, other.folder)
+    load_project(other.folder)
     assert panel._runner.model_key == ALT_MODEL_KEY
 
     combo = panel.ui.model_combo
     combo.setCurrentIndex(combo.findData(DEFAULT_MODEL_KEY))
     assert panel._runner.model_key == DEFAULT_MODEL_KEY
-    panel._app_state.flush()
+    panel._project.flush()
 
     assert ProjectSettings.load(other.folder).analysis_model == ALT_MODEL_KEY
     assert ProjectSettings.load(proj.folder).analysis_model == proj.analysis_model
@@ -685,10 +681,9 @@ def test_project_saved_with_an_unknown_model_falls_back(qtbot, services, tmp_pat
     folder.mkdir()
     ProjectSettings(folder=folder, analysis_model="Perch-2.0").save()
 
-    state = AppState(services.project.campaigns)
-    p = make_panel(state)
+    p = make_panel()
     qtbot.addWidget(p)
-    load_project(state, folder)
+    load_project(folder)
 
     assert p._runner.model_key == DEFAULT_MODEL_KEY
     assert ProjectSettings.load(folder).analysis_model == "Perch-2.0"
@@ -726,9 +721,9 @@ def test_campaign_caption_shortens_a_long_list():
     assert _campaign_names_caption(names[:3]) == "c0, c1, c2"
 
 
-def test_info_panel_not_downloaded_status(qtbot, state: AppState, analysis_runners, make_panel):
+def test_info_panel_not_downloaded_status(qtbot, state: Project, analysis_runners, make_panel):
     analysis_runners[DEFAULT_MODEL_KEY].download_bytes = 5 * 1024 * 1024
-    p = make_panel(state)
+    p = make_panel()
     qtbot.addWidget(p)
     assert p._model_status.status_label.text() == "Model not downloaded (5 MB)"
 
@@ -756,7 +751,7 @@ def test_progress_page_prepares_once_the_run_download_completes(panel: BirdNetPa
 
 
 @pytest.fixture
-def missing_panel(qtbot, state: AppState, project_and_campaigns, load_project, services, analysis_runners, make_panel):
+def missing_panel(qtbot, state: Project, project_and_campaigns, load_project, services, analysis_runners, make_panel):
     """A panel whose two engines both still need 5 MB.
 
     Not handed to qtbot.addWidget: pytest-qt deletes those widgets before
@@ -765,8 +760,8 @@ def missing_panel(qtbot, state: AppState, project_and_campaigns, load_project, s
     """
     for runner in analysis_runners.values():
         runner.download_bytes = 5 * 1024 * 1024
-    p = make_panel(state)
-    load_project(state, project_and_campaigns[0].folder)
+    p = make_panel()
+    load_project(project_and_campaigns[0].folder)
     yield p
     for runner in analysis_runners.values():
         runner.release.set()

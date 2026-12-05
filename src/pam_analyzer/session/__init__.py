@@ -1,7 +1,17 @@
 """The open project's live state: Project and its parts. Imports only QtCore from PySide6."""
 
+from .auto_saver import AutoSaver
 from .campaign_model import CampaignModel, CampaignPartlyCreated, CampaignRole
 from .inventory_store import InventoryStore
-from .project import Project, ProjectState
+from .project import Project
+from .review_session import ReviewSession
 
-__all__ = ["CampaignModel", "CampaignPartlyCreated", "CampaignRole", "InventoryStore", "Project", "ProjectState"]
+__all__ = [
+    "AutoSaver",
+    "CampaignModel",
+    "CampaignPartlyCreated",
+    "CampaignRole",
+    "InventoryStore",
+    "Project",
+    "ReviewSession",
+]

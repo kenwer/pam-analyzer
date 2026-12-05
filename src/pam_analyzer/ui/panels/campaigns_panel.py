@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
 from ...domain import Campaign, FilterMode, LatLon
 from ...orchestrators import AudioImportOrchestrator, ImportState
 from ...session import CampaignPartlyCreated, Project
-from ..app_state import AppState
 from ..models.campaign_overview import CampaignOverviewEntry
 from ..models.campaign_sort_proxy import SORT_ORDER_LABELS, CampaignSortOrder, CampaignSortProxy
 from ..settings import AppSettings
@@ -33,7 +32,6 @@ _log = logging.getLogger(__name__)
 class CampaignsPanel(QWidget):
     def __init__(
         self,
-        app_state: AppState,
         project: Project,
         audio_import: AudioImportOrchestrator,
         settings: AppSettings,
@@ -46,7 +44,6 @@ class CampaignsPanel(QWidget):
         for button in (self.ui.overview_button, self.ui.new_button):
             button.setFont(QApplication.font())  # Give the QToolButtons the regular UI font
 
-        self._app_state = app_state
         # The panel only reads a campaign's files (species lists, audio
         # counts). Every mutation goes through the model, which re-reads the
         # campaign folders afterwards.
@@ -86,7 +83,9 @@ class CampaignsPanel(QWidget):
         self._setup_shortcuts()
 
     def _wire_signals(self) -> None:
-        self._app_state.projectChanged.connect(self._on_project_changed)
+        # A reset model drops the selection silently, so land on the overview
+        self._project.opened.connect(self._return_to_overview)
+        self._project.closed.connect(self._return_to_overview)
         # Keep the empty-state overview fresh while it is the visible page
         # (e.g. after an import finishes or a campaign is added elsewhere).
         for signal in (
@@ -124,13 +123,6 @@ class CampaignsPanel(QWidget):
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         esc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         esc.activated.connect(self._on_escape)
-
-    # AppState reactions
-
-    def _on_project_changed(self, _project: object) -> None:
-        # projectChanged precedes the campaign model's reset, so land on the
-        # overview, which the reset then refreshes.
-        self._return_to_overview()
 
     # empty-state overview
 

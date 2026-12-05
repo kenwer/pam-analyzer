@@ -10,19 +10,11 @@ from PySide6.QtCore import QCoreApplication
 
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import ProjectSettings
-from pam_analyzer.infrastructure import ProjectLoadResult
+from pam_analyzer.infrastructure import LegacyProject, ProjectLoadResult, load_legacy
 from pam_analyzer.runtime import TaskContext, TaskScope
 from pam_analyzer.session import Project
 from pam_analyzer.session import project as project_module
-from pam_analyzer.ui.app_state import AppState
 from tests.conftest import wait_until_cancelled
-
-
-@pytest.fixture
-def state(services: Services) -> AppState:
-    s = AppState(services.project.campaigns)
-    services.project.bind(s)
-    return s
 
 
 @pytest.fixture
@@ -80,7 +72,6 @@ def _wait_idle(qtbot, services: Services) -> None:
     QCoreApplication.processEvents()
 
 
-@pytest.mark.usefixtures("state")
 def test_opening_loads_the_folder_and_announces_it(qtbot, services: Services, first: ProjectSettings) -> None:
     project = services.project
     events: list[str] = []
@@ -96,7 +87,7 @@ def test_opening_loads_the_folder_and_announces_it(qtbot, services: Services, fi
 
 
 def test_a_failed_load_reports_the_folder_and_keeps_the_open_project(
-    qtbot, services: Services, state: AppState, first: ProjectSettings, tmp_path: Path, errors: list[str], monkeypatch
+    qtbot, services: Services, first: ProjectSettings, tmp_path: Path, errors: list[str], monkeypatch
 ) -> None:
     _open(qtbot, services.project, first.folder)
 
@@ -109,11 +100,11 @@ def test_a_failed_load_reports_the_folder_and_keeps_the_open_project(
     assert errors == ["Failed to open unplugged: share unavailable"]
     assert services.project.is_open
     assert services.project.folder == first.folder
-    assert state.project is not None and state.project.folder == first.folder
+    assert services.project.settings is not None and services.project.settings.folder == first.folder
 
 
 def test_creating_and_closing_leave_the_open_project_first(
-    qtbot, services: Services, state: AppState, first: ProjectSettings, tmp_path: Path
+    qtbot, services: Services, first: ProjectSettings, tmp_path: Path
 ) -> None:
     _open(qtbot, services.project, first.folder)
     drained: list[TaskScope] = []
@@ -124,20 +115,20 @@ def test_creating_and_closing_leave_the_open_project_first(
     with qtbot.waitSignal(services.project.opened, timeout=0):
         assert services.project.create(created)
     assert services.project.folder == created
-    assert state.project is not None and state.project.folder == created
+    assert services.project.settings is not None and services.project.settings.folder == created
 
     assert services.project.close()
     assert not services.project.is_open
     assert services.project.folder is None
-    assert state.project is None
+    assert services.project.settings is None
     assert drained == [TaskScope.PROJECT, TaskScope.PROJECT]
 
 
 def test_invariant_4_pending_settings_are_written_before_a_load_reads_the_folder(
-    qtbot, services: Services, state: AppState, first: ProjectSettings, monkeypatch
+    qtbot, services: Services, first: ProjectSettings, monkeypatch
 ) -> None:
     _open(qtbot, services.project, first.folder)
-    state.save_project_fields(min_conf=0.42)
+    services.project.edit(min_conf=0.42)
     read: list[float] = []
     load = project_module.load_project
 
@@ -150,20 +141,19 @@ def test_invariant_4_pending_settings_are_written_before_a_load_reads_the_folder
     _open(qtbot, services.project, first.folder)
 
     assert read == [0.42]
-    assert state.project is not None and state.project.min_conf == 0.42
+    assert services.project.settings is not None and services.project.settings.min_conf == 0.42
 
 
 def test_invariant_4_pending_settings_are_written_before_campaign_files_move(
-    qtbot, services: Services, state: AppState, first: ProjectSettings
+    qtbot, services: Services, first: ProjectSettings
 ) -> None:
     _open(qtbot, services.project, first.folder)
-    state.save_project_fields(min_conf=0.42)
+    services.project.edit(min_conf=0.42)
 
     with services.project.moving_files():
         assert ProjectSettings.load(first.folder).min_conf == 0.42
 
 
-@pytest.mark.usefixtures("state")
 def test_invariant_5_no_work_leaks_into_next_project(
     qtbot, services: Services, first: ProjectSettings, second: ProjectSettings
 ) -> None:
@@ -193,7 +183,6 @@ def test_invariant_5_no_work_leaks_into_next_project(
     assert late == []
 
 
-@pytest.mark.usefixtures("state")
 def test_invariant_6_leaving_waits_for_writers_and_abandons_readers(qtbot, services: Services) -> None:
     tasks = services.tasks
     written = threading.Event()
@@ -229,7 +218,6 @@ def test_invariant_6_leaving_waits_for_writers_and_abandons_readers(qtbot, servi
     assert results == []
 
 
-@pytest.mark.usefixtures("state")
 def test_invariant_7_leaving_gives_up_on_a_stuck_writer_after_the_deadline(services: Services, monkeypatch) -> None:
     monkeypatch.setattr(project_module, "LEAVE_TIMEOUT_S", 0.2)
     release = threading.Event()
@@ -249,7 +237,6 @@ def test_invariant_7_leaving_gives_up_on_a_stuck_writer_after_the_deadline(servi
         release.set()
 
 
-@pytest.mark.usefixtures("state")
 def test_invariant_9_one_project_load_at_a_time(
     qtbot,
     services: Services,
@@ -279,3 +266,67 @@ def test_invariant_9_one_project_load_at_a_time(
     assert errors == ["Failed to open first: drive released"]
     assert project.open(second.folder)  # the next load is accepted
     qtbot.waitUntil(lambda: not project.loading, timeout=5000)
+
+
+def _legacy(tmp_path: Path) -> LegacyProject:
+    audio_root = tmp_path / "audio"
+    (audio_root / "alpha").mkdir(parents=True)
+    pamproj = tmp_path / "demo.pamproj"
+    root = str(audio_root).replace("\\", "\\\\")
+    pamproj.write_text(f'[project]\naudio_recordings_path = "{root}"\n', encoding="utf-8")
+    return load_legacy(pamproj)
+
+
+def test_migrating_a_legacy_project_leaves_the_open_one_then_opens_the_result(
+    qtbot, services: Services, first: ProjectSettings, tmp_path: Path
+) -> None:
+    project = services.project
+    _open(qtbot, project, first.folder)
+    legacy = _legacy(tmp_path)
+    drained: list[TaskScope] = []
+    services.tasks.draining.connect(drained.append)
+
+    with qtbot.waitSignal(project.opened, timeout=5000):
+        assert project.migrate_legacy(legacy)
+        assert project.loading
+        assert not project.open(first.folder)  # invariant 9
+
+    assert drained == [TaskScope.PROJECT]
+    assert project.folder == legacy.audio_root
+    assert (legacy.audio_root / "pam-analyzer.toml").exists()
+    assert not project.loading
+
+
+def test_a_failed_migration_reports_it_and_keeps_the_open_project(
+    qtbot, services: Services, first: ProjectSettings, tmp_path: Path, errors: list[str], monkeypatch
+) -> None:
+    project = services.project
+    _open(qtbot, project, first.folder)
+
+    def fail(_legacy: LegacyProject) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(project_module, "migrate", fail)
+    assert project.migrate_legacy(_legacy(tmp_path))
+    qtbot.waitUntil(lambda: not project.loading, timeout=5000)
+
+    assert errors == ["disk full"]
+    assert project.folder == first.folder
+
+
+def test_invariant_4_pending_detection_edits_are_written_before_a_load_reads_the_folder(
+    qtbot, services: Services, first: ProjectSettings
+) -> None:
+    alpha = first.folder / "alpha"
+    alpha.mkdir()
+    csv = alpha / "detections-test.csv"
+    csv.write_text("Species\r\nRobin\r\n", encoding="utf-8")
+    _open(qtbot, services.project, first.folder)
+    review = services.project.review
+    review.load_campaign(alpha)
+    review.store.set_annotation(0, "Verified", "true")
+    review.mark_edited()
+
+    _open(qtbot, services.project, first.folder)
+
+    assert "true" in csv.read_text(encoding="utf-8")

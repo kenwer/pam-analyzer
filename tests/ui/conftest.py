@@ -1,22 +1,11 @@
-"""Shared fixtures for tests/ui.
-
-AppState has one entry point for a loaded project: apply_loaded_project().
-There is no synchronous load_project() shortcut, so opening a project in a
-test goes through Project.open and its task, as MainWindow does, rather
-than a second, harness-only path.
-"""
-
-from pathlib import Path
+"""Shared fixtures for tests/ui."""
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QSettings
 from PySide6.QtGui import QCloseEvent
 
 from pam_analyzer.app.services import Services
-from pam_analyzer.domain import ProjectSettings
-from pam_analyzer.ui import auto_saver
 from pam_analyzer.ui import toasts as toasts_module
-from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.main_window import MainWindow
 from pam_analyzer.ui.settings import AppSettings
 from tests.conftest import DEFAULT_MODEL_KEY, FakeRunner
@@ -33,9 +22,7 @@ class RecordingWindow(MainWindow):
 
 
 def make_main_window(services: Services, runner: FakeRunner | None = None) -> RecordingWindow:
-    app_state = AppState(services.project.campaigns)
-    window = RecordingWindow(
-        app_state,
+    return RecordingWindow(
         {DEFAULT_MODEL_KEY: runner or FakeRunner()},
         services.audio_import,
         AppSettings(),
@@ -46,43 +33,6 @@ def make_main_window(services: Services, runner: FakeRunner | None = None) -> Re
         services.app_update,
         services.analysis,
     )
-    services.project.bind(app_state)
-    return window
-
-
-class FlakySave:
-    """Wraps ProjectSettings.save, failing the next `failures` calls like a file a sync client has locked."""
-
-    def __init__(self) -> None:
-        self.written: list[float] = []  # min_conf of each project written
-        self.failures = 0
-        self.attempts = 0
-        self._save = ProjectSettings.save
-
-    def __call__(self, project: ProjectSettings) -> None:
-        self.attempts += 1
-        if self.failures:
-            self.failures -= 1
-            raise PermissionError("locked by the sync client")
-        self._save(project)
-        self.written.append(project.min_conf)
-
-
-@pytest.fixture
-def flaky_save(monkeypatch) -> FlakySave:
-    flaky = FlakySave()
-    monkeypatch.setattr(ProjectSettings, "save", lambda project: flaky(project))
-    return flaky
-
-
-@pytest.fixture
-def short_save_delays(monkeypatch) -> None:
-    """Shrink AutoSaver's debounce and retry delays so tests can wait them out."""
-    monkeypatch.setattr(auto_saver, "DEBOUNCE_MS", 20)
-    monkeypatch.setattr(auto_saver, "MAX_WAIT_MS", 200)
-    monkeypatch.setattr(auto_saver, "RETRY_DELAYS_MS", (10, 10))
-    monkeypatch.setattr(auto_saver, "FLUSH_RETRY_S", 0.2)
-    monkeypatch.setattr(auto_saver, "FLUSH_RETRY_STEP_S", 0.01)
 
 
 @pytest.fixture(autouse=True)
@@ -125,31 +75,3 @@ def toasts(monkeypatch) -> list[tuple[str, str, str, dict]]:
 
     monkeypatch.setattr(toasts_module, "_show_toast", record)
     return shown
-
-
-@pytest.fixture
-def load_project(qtbot, services: Services):
-    """Load a project folder into state through services.project, as MainWindow does.
-
-    Returns a callable, load_project(state, folder), so a test body reads
-    like the old state.load_project(folder) it replaces.
-    """
-
-    def _load(state: AppState, folder: Path) -> None:
-        errors: list[str] = []
-
-        def record(_title: str, text: str) -> None:
-            errors.append(text)
-
-        services.notifier.error.connect(record)
-        services.project.bind(state)
-        try:
-            assert services.project.open(folder)
-            # Returns as the load lands, unlike waitUntil, which keeps pumping events, such as the size pass's
-            qtbot.waitSignal(services.project.stateChanged, timeout=5000).wait()
-        finally:
-            services.notifier.error.disconnect(record)
-        if errors:
-            raise RuntimeError(errors[0])
-
-    return _load

@@ -23,7 +23,6 @@ from PySide6.QtWidgets import QDialog, QWidget
 from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import CardImportResult, DetectedCard
 from pam_analyzer.orchestrators import ImportState
-from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.dialogs.folder_import_dialog import FolderImportDialog
 from pam_analyzer.ui.panels.campaign_detail_widget import _toast_import_result
 from pam_analyzer.ui.panels.campaigns_panel import CampaignsPanel
@@ -89,10 +88,9 @@ def project_with_campaign(tmp_path: Path) -> tuple[ProjectSettings, Campaign]:
 @pytest.fixture
 def panel(qtbot, services, project_with_campaign, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
-    state = AppState(services.project.campaigns)
-    p = CampaignsPanel(state, services.project, services.audio_import, AppSettings())
+    p = CampaignsPanel(services.project, services.audio_import, AppSettings())
     qtbot.addWidget(p)
-    load_project(state, proj.folder)
+    load_project(proj.folder)
     return p
 
 
