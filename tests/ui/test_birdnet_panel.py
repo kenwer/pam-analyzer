@@ -128,8 +128,8 @@ def project_and_campaigns(tmp_path: Path):
 
 
 @pytest.fixture
-def state(project_and_campaigns) -> AppState:
-    return AppState()
+def state(services, project_and_campaigns) -> AppState:
+    return AppState(services.project.inventory)
 
 
 @pytest.fixture
@@ -141,8 +141,8 @@ def panel(qtbot, state: AppState, project_and_campaigns, load_project, make_pane
     return p
 
 
-def test_panel_loads_disabled_without_project(qtbot, make_panel):
-    state = AppState()
+def test_panel_loads_disabled_without_project(qtbot, services, make_panel):
+    state = AppState(services.project.inventory)
     p = make_panel(state)
     qtbot.addWidget(p)
 
@@ -430,7 +430,7 @@ def test_cancelled_before_any_csv_returns_to_idle(panel: BirdNetPanel, state: Ap
     assert panel.ui.status_stack.currentIndex() == 0  # page_idle
 
 
-def test_loads_previous_results_from_disk(qtbot, tmp_path: Path, load_project, make_panel):
+def test_loads_previous_results_from_disk(qtbot, services, tmp_path: Path, load_project, make_panel):
     """Opening a project that already has detection CSVs should surface them
     in the BirdNET panel without the user re-running analysis."""
     proj = ProjectSettings(folder=tmp_path / "loaded")
@@ -445,7 +445,7 @@ def test_loads_previous_results_from_disk(qtbot, tmp_path: Path, load_project, m
         encoding="utf-8",
     )
 
-    state = AppState()
+    state = AppState(services.project.inventory)
     panel = make_panel(state)
     qtbot.addWidget(panel)
 
@@ -459,7 +459,7 @@ def test_loads_previous_results_from_disk(qtbot, tmp_path: Path, load_project, m
     assert "[" not in panel.ui.summary_label.text()
 
 
-def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, tmp_path: Path, load_project, make_panel):
+def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, services, tmp_path: Path, load_project, make_panel):
     """All CSVs in a campaign are listed at once, whatever produced them.
 
     A campaign analyzed before the move to BirdNET v3.0 still holds its
@@ -478,7 +478,7 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, tmp_path: Path, l
     pc = campaign_dir / "detections-Perch-2.0.csv"
     pc.write_text("Species,Confidence\nCrow,0.7\nJay,0.6\n", encoding="utf-8")
 
-    state = AppState()
+    state = AppState(services.project.inventory)
     panel = make_panel(state)
     qtbot.addWidget(panel)
     load_project(state, proj.folder)
@@ -489,7 +489,7 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, tmp_path: Path, l
     assert panel._results_model.rowCount() == 2
 
 
-def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, tmp_path: Path, load_project, make_panel):
+def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Path, load_project, make_panel):
     """A finished run leaves CSVs from retired models visible alongside it.
 
     Regression test: the in-memory result used to be replaced with only the
@@ -510,7 +510,7 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, tmp_path: Path, load_p
     perch_csv = campaign_dir / "detections-Perch-2.0.csv"
     perch_csv.write_text("Species,Confidence\nCrow,0.7\n", encoding="utf-8")
 
-    state = AppState()
+    state = AppState(services.project.inventory)
     panel = make_panel(state)
     qtbot.addWidget(panel)
     load_project(state, proj.folder)
@@ -590,7 +590,7 @@ def test_selecting_a_model_switches_runner_and_persists(panel: BirdNetPanel, pro
     assert ProjectSettings.load(proj.folder).analysis_model == ALT_MODEL_KEY
 
 
-def test_project_saved_with_an_unknown_model_falls_back(qtbot, tmp_path, load_project, make_panel):
+def test_project_saved_with_an_unknown_model_falls_back(qtbot, services, tmp_path, load_project, make_panel):
     """A project naming a retired engine (e.g. Perch) must still open.
 
     The stored value is left untouched rather than overwritten, so the
@@ -600,7 +600,7 @@ def test_project_saved_with_an_unknown_model_falls_back(qtbot, tmp_path, load_pr
     folder.mkdir()
     ProjectSettings(folder=folder, analysis_model="Perch-2.0").save()
 
-    state = AppState()
+    state = AppState(services.project.inventory)
     p = make_panel(state)
     qtbot.addWidget(p)
     load_project(state, folder)

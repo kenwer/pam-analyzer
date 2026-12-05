@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSignalBlocker, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, Signal, Slot
 
 from ..domain import (
     AnalysisInventory,
@@ -22,7 +22,7 @@ from ..domain import (
     ProjectSettings,
 )
 from ..infrastructure import discover_analysis_inventory
-from ..workers import AudioInventoryRefresher
+from ..session import InventoryStore
 from .auto_saver import AutoSaver
 from .review_session import ReviewSession
 
@@ -56,20 +56,14 @@ class AppState(QObject):
     importResultsChanged = Signal(list)  # list[CardImportResult]
     audioInventoryChanged = Signal(object)  # AudioInventory
 
-    def __init__(
-        self,
-        parent: QObject | None = None,
-        *,
-        audio_refresher: AudioInventoryRefresher | None = None,
-    ) -> None:
+    def __init__(self, inventory: InventoryStore, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._project: ProjectSettings | None = None
         self._campaigns: list[Campaign] = []
         self._analysis_inventory: AnalysisInventory | None = None
         self._import_results: list[CardImportResult] = []
-        self._audio_inventory: AudioInventory = AudioInventory()
-        self._audio_refresher = audio_refresher or AudioInventoryRefresher(self)
-        self._audio_refresher.inventoryReady.connect(self.apply_resolved_audio_sizes)
+        self._inventory = inventory
+        self._inventory.audioChanged.connect(self._on_audio_refreshed)
         self._written_toml: bytes | None = None
         self._saver = AutoSaver(self._write_project, self)
         self._saver.saveFailed.connect(self._on_save_failed)
@@ -95,7 +89,7 @@ class AppState(QObject):
 
     @property
     def audio_inventory(self) -> AudioInventory:
-        return self._audio_inventory
+        return self._inventory.audio
 
     def apply_loaded_project(
         self,
@@ -111,20 +105,15 @@ class AppState(QObject):
         There is no synchronous alternative, so opening a project always goes
         through a real task, in the UI and in tests alike.
 
-        The infrastructure load_project's audio pass is structure-only (see
-        project_loader), so a bundle with audio arrives with sizes_pending
-        true. apply_loaded_project is the single funnel every load goes
-        through, so it is where the follow-up size resolution is triggered,
-        rather than leaving each caller to remember to call
-        resolve_pending_audio_sizes itself.
+        The audio inventory of a load has no sizes yet (see project_loader).
+        The InventoryStore resolves them on a task and announces the result
+        through audioInventoryChanged.
         """
         self._apply_project(project)
         self._apply_campaigns(campaigns)
-        self._set_audio_inventory(audio_inventory)
+        self._set_audio_inventory(audio_inventory, project.folder)
         self.set_analysis_inventory(analysis_inventory)
         self.statusMessage.emit(f"Opened {project.name}")
-        if audio_inventory.sizes_pending:
-            self.resolve_pending_audio_sizes(project.folder, audio_inventory)
 
     def create_project(self, folder: Path) -> bool:
         """Initialize folder as a project and open it. False, after reporting why, if that failed."""
@@ -226,26 +215,13 @@ class AppState(QObject):
     def refresh_audio_inventory(self) -> None:
         """Rebuild the audio inventory from disk after the file set may have changed.
 
-        The rebuild (structure walk plus per-file size stat) runs off the UI thread
-        via the refresher, which walks the tree and stats every file. It hands the
-        size-less tree back first, then the fully sized inventory, through
-        apply_resolved_audio_sizes.
+        The InventoryStore rebuilds it on a task and announces the size-less
+        tree first, then the sized inventory, through audioInventoryChanged.
         """
         if self._project is None:
-            self._set_audio_inventory(AudioInventory())
+            self._set_audio_inventory(AudioInventory(), None)
             return
-        self._audio_refresher.refresh(self._project.folder)
-
-    def resolve_pending_audio_sizes(self, folder: Path, inventory: AudioInventory) -> None:
-        """Resolve per-file sizes for an inventory whose structure is already known.
-
-        Used right after a project opens: load_project has already walked
-        the tree (see project_loader), so the caller hands that size-less
-        inventory back here rather than paying for a second walk. Runs off the
-        UI thread through the same refresher as refresh_audio_inventory(). The
-        result lands in apply_resolved_audio_sizes.
-        """
-        self._audio_refresher.refresh(folder, inventory)
+        self._inventory.refresh_audio(self._project.folder)
 
     def create_campaign(
         self, campaign: Campaign, species_text: str, must_have_text: str
@@ -331,23 +307,12 @@ class AppState(QObject):
         self.refresh_campaigns()
         self.refresh_audio_inventory()
 
-    def apply_resolved_audio_sizes(self, folder: Path, inventory: AudioInventory) -> None:
-        """Swap in an audio inventory a worker rebuilt off the UI thread.
+    @Slot(object)
+    def _on_audio_refreshed(self, inventory: AudioInventory) -> None:
+        self.audioInventoryChanged.emit(inventory)
 
-        Two callers feed this slot, both through AudioInventoryRefresher. Project
-        open applies a size-less inventory first (see load_project), and
-        apply_loaded_project automatically calls resolve_pending_audio_sizes(),
-        which resolves its sizes and hands them here. A post-import or
-        post-mutation refresh_audio_inventory() call walks the tree from
-        scratch and hands over the size-less tree and then the fully sized
-        inventory.
-        """
-        if self._project is None or self._project.folder != folder:
-            return
-        self._set_audio_inventory(inventory)
-
-    def _set_audio_inventory(self, inventory: AudioInventory) -> None:
-        self._audio_inventory = inventory
+    def _set_audio_inventory(self, inventory: AudioInventory, folder: Path | None) -> None:
+        self._inventory.reset_audio(inventory, folder)
         self.audioInventoryChanged.emit(inventory)
 
     def refresh_campaigns(self) -> None:
@@ -375,9 +340,11 @@ class AppState(QObject):
         if self._import_results:
             self._import_results = []
             self.importResultsChanged.emit([])
-        if self._audio_inventory.campaigns:
-            self._audio_inventory = AudioInventory()
-            self.audioInventoryChanged.emit(self._audio_inventory)
+        had_audio = bool(self._inventory.audio.campaigns)
+        # Always reset, as it also drops a refresh still running for the previous project
+        self._inventory.reset_audio(AudioInventory(), None)
+        if had_audio:
+            self.audioInventoryChanged.emit(self._inventory.audio)
         self.projectChanged.emit(project)
 
     def _apply_campaigns(self, campaigns: list[Campaign]) -> None:

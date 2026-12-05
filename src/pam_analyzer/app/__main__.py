@@ -85,7 +85,7 @@ def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[Ma
     audio_importer = AudioImporter()
     import_orchestrator = ImportOrchestrator(audio_importer, sdcard_scanner)
 
-    app_state = AppState()
+    app_state = AppState(services.project.inventory)
     window = MainWindow(
         app_state,
         analysis_runners,

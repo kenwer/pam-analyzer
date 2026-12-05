@@ -93,9 +93,9 @@ def scanner() -> FakeScanner:
 
 
 @pytest.fixture
-def panel(qtbot, project_with_campaign, scanner: FakeScanner, load_project) -> CampaignsPanel:
+def panel(qtbot, services, project_with_campaign, scanner: FakeScanner, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
-    state = AppState()
+    state = AppState(services.project.inventory)
     orchestrator = ImportOrchestrator(AudioImporter(), scanner)
     p = CampaignsPanel(state, orchestrator, AppSettings())
     qtbot.addWidget(p)

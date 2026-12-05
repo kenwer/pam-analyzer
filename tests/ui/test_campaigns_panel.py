@@ -4,7 +4,6 @@ import dataclasses
 import os
 import time
 import unicodedata
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -13,9 +12,10 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
-from pam_analyzer.domain import AudioInventory, Campaign, FilterMode, LatLon, ProjectSettings
+from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import DetectedCard, ImportSource
 from pam_analyzer.infrastructure import AudioImporter
+from pam_analyzer.session import inventory_store
 from pam_analyzer.ui.app_state import AppState
 from pam_analyzer.ui.models.audio_inventory_tree_model import SIZE_PENDING
 from pam_analyzer.ui.panels.campaigns_panel import (
@@ -23,21 +23,8 @@ from pam_analyzer.ui.panels.campaigns_panel import (
     CampaignsPanel,
 )
 from pam_analyzer.ui.settings import AppSettings
-from pam_analyzer.workers import AudioInventoryRefresher, ImportOrchestrator
-from tests.conftest import FakeScanner, stop_worker_threads
-
-
-class _NeverResolvingRefresher(AudioInventoryRefresher):
-    """A refresher stand-in whose refresh() never emits inventoryReady.
-
-    Lets a test observe the transient size-less state deterministically:
-    apply_loaded_project now kicks off the real size pass automatically, and
-    for tiny test fixtures it can finish fast enough to race qtbot's
-    event-pumping waitUntil and flip a "still pending" assertion mid-test.
-    """
-
-    def refresh(self, folder: Path, inventory: AudioInventory | None = None) -> None:
-        pass
+from pam_analyzer.workers import ImportOrchestrator
+from tests.conftest import FakeScanner, wait_until_cancelled
 
 
 @pytest.fixture
@@ -57,12 +44,8 @@ def project_with_campaign(tmp_path: Path) -> tuple[ProjectSettings, Campaign]:
 
 
 @pytest.fixture
-def state(project_with_campaign) -> Iterator[AppState]:
-    s = AppState()
-    yield s
-    # refresh_audio_inventory now rebuilds on a worker thread. Drain any in-flight
-    # rebuild so a worker cannot outlive the test and segfault during teardown.
-    stop_worker_threads(s)
+def state(services, project_with_campaign) -> AppState:
+    return AppState(services.project.inventory)
 
 
 def _wait_campaign_files(qtbot, state: AppState, name: str, count: int) -> None:
@@ -96,8 +79,8 @@ def panel(
     return p
 
 
-def test_panel_shows_empty_on_no_project(qtbot):
-    state = AppState()
+def test_panel_shows_empty_on_no_project(qtbot, services):
+    state = AppState(services.project.inventory)
     orchestrator = ImportOrchestrator(AudioImporter(), FakeScanner())
     p = CampaignsPanel(state, orchestrator, AppSettings())
     qtbot.addWidget(p)
@@ -122,24 +105,29 @@ def test_selecting_campaign_opens_view_page(qtbot, panel: CampaignsPanel):
     assert "Location" in panel._detail.ui.view_filter_label.text()
 
 
+def _sizes_until_cancelled(inventory, is_cancelled):
+    wait_until_cancelled(is_cancelled)
+    return inventory
+
+
 def test_selecting_campaign_with_pending_sizes_does_not_crash(
-    qtbot, project_with_campaign, scanner: FakeScanner, load_project
+    qtbot, services, project_with_campaign, scanner: FakeScanner, load_project, monkeypatch
 ):
     """Opening a project applies a size-less inventory (total_bytes None) until
-    the AudioInventoryRefresher's size pass finishes. Selecting a campaign with
+    the InventoryStore's size pass finishes. Selecting a campaign with
     audio in that window must render the size placeholder, not crash on
     format_bytes(None).
 
-    Uses a refresher stand-in that never resolves rather than the shared
-    `state` fixture's real one, so the pending window is deterministic instead
-    of racing the real background worker (see _NeverResolvingRefresher).
+    The size pass blocks until cancelled, so the pending window is
+    deterministic instead of racing the real task.
     """
     proj, campaign = project_with_campaign
     card = campaign.folder / "MSD-TEST" / "week_01"
     card.mkdir(parents=True)
     (card / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
 
-    state = AppState(audio_refresher=_NeverResolvingRefresher())
+    monkeypatch.setattr(inventory_store, "resolve_audio_sizes", _sizes_until_cancelled)
+    state = AppState(services.project.inventory)
     orchestrator = ImportOrchestrator(AudioImporter(), scanner)
     panel = CampaignsPanel(state, orchestrator, AppSettings())
     qtbot.addWidget(panel)
@@ -758,9 +746,9 @@ def test_overview_includes_campaign_without_audio(panel: CampaignsPanel):
     assert "no audio imported" in text
 
 
-def test_overview_empty_without_project(qtbot):
+def test_overview_empty_without_project(qtbot, services):
     """No project loaded means empty overview text and the fallback state."""
-    state = AppState()
+    state = AppState(services.project.inventory)
     orchestrator = ImportOrchestrator(AudioImporter(), FakeScanner())
     p = CampaignsPanel(state, orchestrator, AppSettings())
     qtbot.addWidget(p)

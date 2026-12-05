@@ -121,8 +121,8 @@ def project(tmp_path: Path) -> ProjectSettings:
 
 
 @pytest.fixture
-def panel(qtbot, project: ProjectSettings, load_project) -> ExaminePanel:
-    state = AppState()
+def panel(qtbot, services, project: ProjectSettings, load_project) -> ExaminePanel:
+    state = AppState(services.project.inventory)
     panel = ExaminePanel(state, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, project.folder)
@@ -340,9 +340,9 @@ def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePan
     assert not verified.edit.isEnabled()
 
 
-def _new_panel(qtbot, load_project, folder: Path, settings: AppSettings | None = None) -> ExaminePanel:
+def _new_panel(qtbot, services, load_project, folder: Path, settings: AppSettings | None = None) -> ExaminePanel:
     """A second panel on the project, as after an app restart."""
-    state = AppState()
+    state = AppState(services.project.inventory)
     panel = ExaminePanel(state, settings or AppSettings())
     qtbot.addWidget(panel)
     load_project(state, folder)
@@ -360,12 +360,12 @@ def _change_view(panel: ExaminePanel) -> None:
 
 
 def test_the_view_is_restored_when_the_project_is_opened_again(
-    qtbot, panel: ExaminePanel, project: ProjectSettings, load_project
+    qtbot, services, panel: ExaminePanel, project: ProjectSettings, load_project
 ) -> None:
     _change_view(panel)
     panel._app_state.flush()
 
-    reopened = _new_panel(qtbot, load_project, project.folder)
+    reopened = _new_panel(qtbot, services, load_project, project.folder)
 
     assert _filter_input(reopened, "ARU").edit.text() == "MSD-1"
     assert reopened.ui.detections_table.table().viewState().sort == (SortColumn("Confidence", descending=True),)
@@ -457,12 +457,12 @@ def test_hiding_a_filtered_column_saves_both_changes(panel: ExaminePanel, projec
 
 
 def test_entries_for_absent_columns_outlive_changes_to_present_ones(
-    qtbot, project: ProjectSettings, load_project
+    qtbot, services, project: ProjectSettings, load_project
 ) -> None:
     absent = ColumnFilter("Species_de", FilterOp.CONTAINS, "Rot")
     view = ExamineView(TableViewState(filters=(absent,), hidden_columns=frozenset({"Species_fr"})))
     replace(project, examine_view=view).save()
-    panel = _new_panel(qtbot, load_project, project.folder)
+    panel = _new_panel(qtbot, services, load_project, project.folder)
     assert panel._model.rowCount() == 6
 
     table = panel.ui.detections_table
@@ -483,13 +483,13 @@ def test_entries_for_absent_columns_outlive_changes_to_present_ones(
     assert ProjectSettings.load(project.folder).examine_view.table.filters == ()
 
 
-def test_the_chosen_campaign_is_restored_on_reopening(qtbot, panel: ExaminePanel, project: ProjectSettings, load_project) -> None:
+def test_the_chosen_campaign_is_restored_on_reopening(qtbot, services, panel: ExaminePanel, project: ProjectSettings, load_project) -> None:
     combo = panel.ui.campaign_combo
     combo.setCurrentIndex(combo.findData("beta"))
     panel._app_state.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign == "beta"
 
-    reopened = _new_panel(qtbot, load_project, project.folder)
+    reopened = _new_panel(qtbot, services, load_project, project.folder)
     assert reopened.ui.campaign_combo.currentData() == "beta"
     assert reopened._model.rowCount() == 3
 
@@ -528,27 +528,27 @@ def test_deleting_the_chosen_campaign_forgets_it(panel: ExaminePanel, project: P
 
 
 def test_a_saved_campaign_that_no_longer_exists_shows_all_campaigns(
-    qtbot, project: ProjectSettings, load_project
+    qtbot, services, project: ProjectSettings, load_project
 ) -> None:
     replace(project, examine_view=ExamineView(campaign="gone")).save()
-    panel = _new_panel(qtbot, load_project, project.folder)
+    panel = _new_panel(qtbot, services, load_project, project.folder)
     assert panel.ui.campaign_combo.currentIndex() == 0
     assert panel._model.rowCount() == 6
     panel._app_state.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign == "gone"
 
 
-def test_a_saved_operator_the_column_does_not_offer_is_skipped(qtbot, project: ProjectSettings, load_project) -> None:
+def test_a_saved_operator_the_column_does_not_offer_is_skipped(qtbot, services, project: ProjectSettings, load_project) -> None:
     view = ExamineView(TableViewState(filters=(ColumnFilter("ARU", FilterOp.DATE_RANGE, "x"),)))
     replace(project, examine_view=view).save()
-    panel = _new_panel(qtbot, load_project, project.folder)
+    panel = _new_panel(qtbot, services, load_project, project.folder)
     assert not panel._model.has_filters()
     assert panel._model.rowCount() == 6
 
 
-def test_a_saved_count_beyond_the_spin_box_is_clamped(qtbot, project: ProjectSettings, load_project) -> None:
+def test_a_saved_count_beyond_the_spin_box_is_clamped(qtbot, services, project: ProjectSettings, load_project) -> None:
     replace(project, examine_view=ExamineView(best=BestDetections(count=10**12))).save()
-    panel = _new_panel(qtbot, load_project, project.folder)
+    panel = _new_panel(qtbot, services, load_project, project.folder)
     spin = panel.ui.best_box.ui.max_per_spin
     assert spin.value() == spin.maximum()
     assert panel._model.rowCount() == 6
@@ -837,13 +837,13 @@ def test_single_click_on_comment_accepts_typing_until_return(qtbot, panel: Exami
     QCoreApplication.processEvents()
 
 
-def test_padding_spinboxes_init_from_project(qtbot, project: ProjectSettings, load_project) -> None:
+def test_padding_spinboxes_init_from_project(qtbot, services, project: ProjectSettings, load_project) -> None:
     """Loading a project populates the padding spinboxes from its TOML values."""
     # Bake non-zero padding into the project file.
     p = replace(project, snippet_padding_before=1.5, snippet_padding_after=2.0)
     p.save()
 
-    state = AppState()
+    state = AppState(services.project.inventory)
     panel = ExaminePanel(state, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, p.folder)
@@ -864,7 +864,7 @@ def test_changing_padding_persists_to_project_toml(panel: ExaminePanel, project:
 
 
 def test_project_toml_without_padding_loads_with_zero(
-    qtbot, tmp_path: Path, load_project
+    qtbot, services, tmp_path: Path, load_project
 ) -> None:
     """A pam-analyzer.toml written before snippet_padding_* existed must still load."""
     paths.project_toml(tmp_path).write_text(
@@ -872,7 +872,7 @@ def test_project_toml_without_padding_loads_with_zero(
         encoding="utf-8",
     )
 
-    state = AppState()
+    state = AppState(services.project.inventory)
     panel = ExaminePanel(state, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, tmp_path)
@@ -882,13 +882,13 @@ def test_project_toml_without_padding_loads_with_zero(
 
 
 def test_hidden_columns_are_saved_per_project(
-    qtbot, panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, load_project
+    qtbot, services, panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, load_project
 ) -> None:
     rank_col = COLUMNS_BY_NAME["Rank"]
     panel.ui.detections_table.table().setColumnVisible(rank_col, False)
     panel._app_state.flush()
 
-    reopened = _new_panel(qtbot, load_project, project.folder)
+    reopened = _new_panel(qtbot, services, load_project, project.folder)
     assert reopened.ui.detections_table._table.isColumnHidden(rank_col)
 
     other = ProjectSettings.create(tmp_path / "other")
@@ -898,11 +898,11 @@ def test_hidden_columns_are_saved_per_project(
 
 
 def test_a_project_without_hidden_columns_uses_those_an_older_version_saved(
-    qtbot, project: ProjectSettings, load_project
+    qtbot, services, project: ProjectSettings, load_project
 ) -> None:
     settings = AppSettings()
     settings._settings.setValue("examine/hidden_columns", ["Rank"])
-    panel = _new_panel(qtbot, load_project, project.folder, settings)
+    panel = _new_panel(qtbot, services, load_project, project.folder, settings)
     assert panel.ui.detections_table.table().hiddenColumnNames() == ["Rank"]
 
 
@@ -1114,10 +1114,10 @@ def test_combo_delegate_species_choices_reflect_data(panel: ExaminePanel) -> Non
 
 
 def test_filter_inputs_visible_when_mounted_in_hidden_tab(
-    qtbot, project: ProjectSettings, load_project
+    qtbot, services, project: ProjectSettings, load_project
 ) -> None:
     """All filter inputs must be visible after switching to a tab that was hidden at setModel time."""
-    state = AppState()
+    state = AppState(services.project.inventory)
 
     # Mount ExaminePanel in a QTabWidget but keep a different tab active first.
     tabs = QTabWidget()
@@ -1794,9 +1794,9 @@ def test_right_click_position_opens_the_menu_for_the_cell_under_it(qtbot, panel:
     QCoreApplication.processEvents()
 
 
-def test_the_player_restores_and_saves_the_playback_settings(qtbot) -> None:
+def test_the_player_restores_and_saves_the_playback_settings(qtbot, services) -> None:
     AppSettings().playback_volume = (0.4, False)
-    panel = ExaminePanel(AppState(), AppSettings())
+    panel = ExaminePanel(AppState(services.project.inventory), AppSettings())
     qtbot.addWidget(panel)
     menu = panel.ui.detections_table._player.output_menu
     assert menu._volume_slider.value() == 40

@@ -15,15 +15,14 @@ from pam_analyzer.runtime import TaskContext, TaskScope
 from pam_analyzer.session import Project
 from pam_analyzer.session import project as project_module
 from pam_analyzer.ui.app_state import AppState
-from tests.conftest import stop_worker_threads, wait_until_cancelled
+from tests.conftest import wait_until_cancelled
 
 
 @pytest.fixture
-def state(services: Services) -> Iterator[AppState]:
-    s = AppState()
+def state(services: Services) -> AppState:
+    s = AppState(services.project.inventory)
     services.project.bind(s)
-    yield s
-    stop_worker_threads(s)
+    return s
 
 
 @pytest.fixture

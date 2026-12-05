@@ -37,7 +37,7 @@ class RecordingWindow(MainWindow):
 def make_main_window(
     services: Services, runner: FakeRunner | None = None, importer: AudioImporter | None = None
 ) -> RecordingWindow:
-    app_state = AppState()
+    app_state = AppState(services.project.inventory)
     window = RecordingWindow(
         app_state,
         {DEFAULT_MODEL_KEY: runner or FakeRunner()},

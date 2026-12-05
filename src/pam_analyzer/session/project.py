@@ -7,6 +7,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
 from ..infrastructure import ProjectLoadResult, load_project
 from ..runtime import Notifier, TaskRunner, TaskScope
+from .inventory_store import InventoryStore
 
 # A hung network mount delays a project switch by at most this (invariant 7)
 LEAVE_TIMEOUT_S = 5.0
@@ -51,6 +52,9 @@ class Project(QObject):
     through leave(), so none of them can skip a step. While a load runs,
     every one of them is refused with a message (invariant 9). Long-lived:
     switching folders resets it rather than replacing it.
+
+    It owns the InventoryStore, which AppState fills and reads until
+    Project takes over entering a project.
     """
 
     stateChanged = Signal()
@@ -60,6 +64,7 @@ class Project(QObject):
         super().__init__(parent)
         self._tasks = tasks
         self._notifier = notifier
+        self.inventory = InventoryStore(tasks, self)
         self._state: ProjectState | None = None
         self._loading = False
         self._is_open = False

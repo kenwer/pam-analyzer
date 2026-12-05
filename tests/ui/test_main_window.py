@@ -14,11 +14,11 @@ from pam_analyzer.app.services import Services
 from pam_analyzer.domain import AnalysisRunResult, Campaign, FilterMode, ProjectSettings, RunStatus, paths
 from pam_analyzer.infrastructure.http_download import DownloadCancelled
 from pam_analyzer.runtime import TaskContext, TaskScope
+from pam_analyzer.session import inventory_store
 from pam_analyzer.session import project as project_module
 from pam_analyzer.ui import main_window
 from pam_analyzer.ui.main_window import MainWindow
 from pam_analyzer.widgets.spectrogram_widget import SpectrogramWidget
-from pam_analyzer.workers import audio_inventory_refresher
 from tests.conftest import (
     DEFAULT_MODEL_KEY,
     FAKE_MODEL_INFO,
@@ -371,13 +371,13 @@ def test_the_welcome_page_shows_the_load_until_it_fails(
 
 
 def test_closing_does_not_wait_for_an_audio_size_pass(
-    window: RecordingWindow, qtbot, tmp_path: Path, load_project, monkeypatch, confirm_stop
+    window: RecordingWindow, services: Services, qtbot, tmp_path: Path, load_project, monkeypatch, confirm_stop
 ) -> None:
     def _sizes_until_cancelled(inventory, is_cancelled):
         wait_until_cancelled(is_cancelled)
         return inventory
 
-    monkeypatch.setattr(audio_inventory_refresher, "resolve_audio_sizes", _sizes_until_cancelled)
+    monkeypatch.setattr(inventory_store, "resolve_audio_sizes", _sizes_until_cancelled)
     Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST).create()
     week = tmp_path / "alpha" / "MSD-X" / "week_01"
     week.mkdir(parents=True)
@@ -385,12 +385,12 @@ def test_closing_does_not_wait_for_an_audio_size_pass(
     ProjectSettings(folder=tmp_path).save()
     load_project(window._app_state, tmp_path)  # starts the size pass
     window.show()
-    assert window.running_threads()
+    assert services.tasks.running_count() == 1
 
     assert window.close()
 
     assert confirm_stop == []
-    qtbot.waitUntil(lambda: not window.running_threads())  # the close still interrupted it
+    qtbot.waitUntil(lambda: services.tasks.running_count() == 0)  # the close still cancelled it
 
 
 def test_closing_during_a_folder_import_does_not_start_the_next_card(qtbot, services, tmp_path: Path, confirm_stop) -> None:

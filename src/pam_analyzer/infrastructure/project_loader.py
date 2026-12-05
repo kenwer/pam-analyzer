@@ -37,7 +37,7 @@ def load_project(folder: Path) -> ProjectLoadResult:
     discover_audio_inventory: it reads counts, the tree, and date ranges but
     leaves per-file sizes unresolved (total_bytes is None). Statting every
     file is the slowest part on a network mount, so the caller resolves sizes
-    afterward on a separate thread (see workers.AudioInventoryRefresher.refresh,
+    afterward on a separate thread (see session.InventoryStore.reset_audio,
     given this already-walked inventory) and lets the UI show the tree in the
     meantime.
     """
