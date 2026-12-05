@@ -133,7 +133,7 @@ def project_and_campaigns(tmp_path: Path):
 
 @pytest.fixture
 def state(services, project_and_campaigns) -> AppState:
-    return AppState(services.project.inventory, services.project.campaigns)
+    return AppState(services.project.campaigns)
 
 
 @pytest.fixture
@@ -146,7 +146,7 @@ def panel(qtbot, state: AppState, project_and_campaigns, load_project, make_pane
 
 
 def test_panel_loads_disabled_without_project(qtbot, services, make_panel):
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     p = make_panel(state)
     qtbot.addWidget(p)
 
@@ -504,7 +504,7 @@ def test_loads_previous_results_from_disk(qtbot, services, tmp_path: Path, load_
         encoding="utf-8",
     )
 
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     panel = make_panel(state)
     qtbot.addWidget(panel)
 
@@ -536,7 +536,7 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, services, tmp_pat
     pc = campaign_dir / "detections-Perch-2.0.csv"
     pc.write_text("Species,Confidence\nCrow,0.7\nJay,0.6\n", encoding="utf-8")
 
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     panel = make_panel(state)
     qtbot.addWidget(panel)
     load_project(state, proj.folder)
@@ -568,7 +568,7 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Pa
     perch_csv = campaign_dir / "detections-Perch-2.0.csv"
     perch_csv.write_text("Species,Confidence\nCrow,0.7\n", encoding="utf-8")
 
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     panel = make_panel(state)
     qtbot.addWidget(panel)
     load_project(state, proj.folder)
@@ -685,7 +685,7 @@ def test_project_saved_with_an_unknown_model_falls_back(qtbot, services, tmp_pat
     folder.mkdir()
     ProjectSettings(folder=folder, analysis_model="Perch-2.0").save()
 
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     p = make_panel(state)
     qtbot.addWidget(p)
     load_project(state, folder)

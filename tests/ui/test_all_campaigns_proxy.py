@@ -19,7 +19,7 @@ HERE = LatLon(48.0, 11.0)
 @pytest.fixture
 def model(services: Services, tmp_path: Path) -> CampaignModel:
     # Bound for the folder rename hook a rename or delete runs in
-    services.project.bind(AppState(services.project.inventory, services.project.campaigns))
+    services.project.bind(AppState(services.project.campaigns))
     folder = ProjectSettings.create(tmp_path / "proj").folder
     model = services.project.campaigns
     model.reset((), folder)

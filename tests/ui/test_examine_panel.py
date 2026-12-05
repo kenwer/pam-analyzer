@@ -122,7 +122,7 @@ def project(tmp_path: Path) -> ProjectSettings:
 
 @pytest.fixture
 def panel(qtbot, services, project: ProjectSettings, load_project) -> ExaminePanel:
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     panel = ExaminePanel(state, services.project, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, project.folder)
@@ -350,7 +350,7 @@ def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePan
 
 def _new_panel(qtbot, services, load_project, folder: Path, settings: AppSettings | None = None) -> ExaminePanel:
     """A second panel on the project, as after an app restart."""
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     panel = ExaminePanel(state, services.project, settings or AppSettings())
     qtbot.addWidget(panel)
     load_project(state, folder)
@@ -895,7 +895,7 @@ def test_padding_spinboxes_init_from_project(qtbot, services, project: ProjectSe
     p = replace(project, snippet_padding_before=1.5, snippet_padding_after=2.0)
     p.save()
 
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     panel = ExaminePanel(state, services.project, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, p.folder)
@@ -924,7 +924,7 @@ def test_project_toml_without_padding_loads_with_zero(
         encoding="utf-8",
     )
 
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     panel = ExaminePanel(state, services.project, AppSettings())
     qtbot.addWidget(panel)
     load_project(state, tmp_path)
@@ -1169,7 +1169,7 @@ def test_filter_inputs_visible_when_mounted_in_hidden_tab(
     qtbot, services, project: ProjectSettings, load_project
 ) -> None:
     """All filter inputs must be visible after switching to a tab that was hidden at setModel time."""
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
 
     # Mount ExaminePanel in a QTabWidget but keep a different tab active first.
     tabs = QTabWidget()
@@ -1848,7 +1848,7 @@ def test_right_click_position_opens_the_menu_for_the_cell_under_it(qtbot, panel:
 
 def test_the_player_restores_and_saves_the_playback_settings(qtbot, services) -> None:
     AppSettings().playback_volume = (0.4, False)
-    panel = ExaminePanel(AppState(services.project.inventory, services.project.campaigns), services.project, AppSettings())
+    panel = ExaminePanel(AppState(services.project.campaigns), services.project, AppSettings())
     qtbot.addWidget(panel)
     menu = panel.ui.detections_table._player.output_menu
     assert menu._volume_slider.value() == 40

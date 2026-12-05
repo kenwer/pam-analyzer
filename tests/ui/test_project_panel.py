@@ -15,7 +15,7 @@ _LOCALES = ("de", "en_uk", "en_us", "fr")
 
 @pytest.fixture
 def state(services) -> AppState:
-    return AppState(services.project.inventory, services.project.campaigns)
+    return AppState(services.project.campaigns)
 
 
 @pytest.fixture

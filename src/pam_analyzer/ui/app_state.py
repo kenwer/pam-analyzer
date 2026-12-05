@@ -11,8 +11,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QSignalBlocker, Signal
 
-from ..domain import Campaign, CardImportResult, ProjectSettings
-from ..session import CampaignModel, InventoryStore
+from ..domain import Campaign, ProjectSettings
+from ..session import CampaignModel
 from .auto_saver import AutoSaver
 from .review_session import ReviewSession
 
@@ -34,16 +34,11 @@ class AppState(QObject):
     projectChanged = Signal(object)  # ProjectSettings | None
     statusMessage = Signal(str)
     errorOccurred = Signal(str)
-    importStarted = Signal(str, object)  # campaign name, ImportSource (which flavor of import)
-    importFinished = Signal()
-    importResultsChanged = Signal(list)  # list[CardImportResult]
 
-    def __init__(self, inventory: InventoryStore, campaigns: CampaignModel, parent: QObject | None = None) -> None:
+    def __init__(self, campaigns: CampaignModel, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._project: ProjectSettings | None = None
         self._campaigns = campaigns
-        self._import_results: list[CardImportResult] = []
-        self._inventory = inventory
         self._written_toml: bytes | None = None
         self._saver = AutoSaver(self._write_project, self)
         self._saver.saveFailed.connect(self._on_save_failed)
@@ -88,7 +83,7 @@ class AppState(QObject):
         """Apply a user edit of the open project and broadcast projectChanged.
 
         Deliberately does not go through _apply_project: that clears
-        session-derived state (the review, import results), which is only
+        session-derived state (the review), which is only
         correct when switching projects. A settings edit cannot change the
         project folder, so nothing derived needs to be rebuilt.
         """
@@ -144,15 +139,6 @@ class AppState(QObject):
         with QSignalBlocker(self._saver), QSignalBlocker(self._review):
             self.flush(wait=True)
 
-    def append_import_result(self, result: CardImportResult) -> None:
-        self._import_results.append(result)
-        self.importResultsChanged.emit(list(self._import_results))
-        # An import finished (success or error): files may have landed, so the
-        # on-disk inventory probably changed. Re-scan rather than trying to
-        # mutate the cached snapshot, since the diff is small and correctness
-        # matters more than the rescan cost here.
-        self._inventory.refresh_audio()
-
     def follow_campaign(self, old_name: str, new_name: str | None) -> None:
         """Point the project's settings at a renamed or deleted (None) campaign.
 
@@ -169,9 +155,6 @@ class AppState(QObject):
         self._review.clear()
         self._project = project
         self._written_toml = project.to_toml() if project is not None else None
-        if self._import_results:
-            self._import_results = []
-            self.importResultsChanged.emit([])
         self.projectChanged.emit(project)
 
     def _edit_project(self, project: ProjectSettings) -> bool:

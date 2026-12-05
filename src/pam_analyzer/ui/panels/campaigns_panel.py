@@ -18,8 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 from ...domain import Campaign, FilterMode, LatLon
+from ...orchestrators import AudioImportOrchestrator, ImportState
 from ...session import CampaignPartlyCreated, Project
-from ...workers import ImportOrchestrator
 from ..app_state import AppState
 from ..models.campaign_overview import CampaignOverviewEntry
 from ..models.campaign_sort_proxy import SORT_ORDER_LABELS, CampaignSortOrder, CampaignSortProxy
@@ -35,7 +35,7 @@ class CampaignsPanel(QWidget):
         self,
         app_state: AppState,
         project: Project,
-        orchestrator: ImportOrchestrator,
+        audio_import: AudioImportOrchestrator,
         settings: AppSettings,
         parent: QWidget | None = None,
     ) -> None:
@@ -53,7 +53,7 @@ class CampaignsPanel(QWidget):
         self._project = project
         self._campaigns = campaigns = project.campaigns
         self._inventory = project.inventory
-        self._orchestrator = orchestrator
+        self._audio_import = audio_import
         self._settings = settings
         try:
             sort_order = CampaignSortOrder(settings.campaign_sort_order)
@@ -70,9 +70,8 @@ class CampaignsPanel(QWidget):
         self._overview_refresh_pending = False
 
         self._detail = CampaignDetailWidget(
-            app_state,
             project,
-            orchestrator,
+            audio_import,
             self.ui.detail_container,
         )
         self.ui.detail_layout.addWidget(self._detail)
@@ -200,10 +199,10 @@ class CampaignsPanel(QWidget):
     def _on_new(self) -> None:
         if self._list_locked:
             return
-        if self._orchestrator.is_busy():
-            if not self._confirm_stop_watching():
+        if self._audio_import.state is not ImportState.IDLE:
+            if not self._confirm_stop_import():
                 return
-            self._orchestrator.stop()
+            self._audio_import.stop()
         self.ui.campaign_list.clearSelection()
         self._detail.open_new()
 
@@ -217,11 +216,12 @@ class CampaignsPanel(QWidget):
         if campaign is None:
             self._show_overview()
             return
-        if self._orchestrator.is_busy():
-            if not self._confirm_stop_watching():
+        importing = self._audio_import.state is not ImportState.IDLE
+        if importing and campaign.name != self._audio_import.campaign_name:
+            if not self._confirm_stop_import():
                 self._revert_selection(deselected)
                 return
-            self._orchestrator.stop()
+            self._audio_import.stop()
         self._open_view(campaign)
 
     def _revert_selection(self, deselected) -> None:
@@ -418,12 +418,13 @@ class CampaignsPanel(QWidget):
             return
         self._select_row(self._campaigns.row_of(new_name))
 
-    def _confirm_stop_watching(self) -> bool:
+    def _confirm_stop_import(self) -> bool:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Switch campaign?")
-        label = self._orchestrator.busy_label() or "background task"
-        box.setText(f"An {label} is running. Switching campaigns will stop it.")
+        box.setText(
+            f'An audio import into "{self._audio_import.campaign_name}" is running. Switching campaigns will stop it.'
+        )
         switch_btn = box.addButton("Switch campaign", QMessageBox.ButtonRole.DestructiveRole)
         keep_btn = box.addButton("Keep running", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(keep_btn)

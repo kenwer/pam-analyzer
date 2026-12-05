@@ -1,5 +1,5 @@
-"""Orchestrates SD card and manual-folder audio import: card detection, queue
-processing, conflict negotiation, and the listing and copy tasks.
+"""Orchestrates SD card and folder audio import: card detection, the card queue,
+conflicts, and the scan, listing and copy tasks.
 
 State machine:
     IDLE -> WATCHING: start_watching() or start_folder_import() called
@@ -13,11 +13,8 @@ State machine:
     any busy state -> IDLE: stop(), also when TaskRunner drains the project scope
 
 start_watching() arms the SD poll timer. start_folder_import() shares the same
-queue-draining machinery but never starts the timer, so a folder batch cannot
-be re-offered cards by the SD scanner. self._batch_source tracks which entry
-point started the current run so the queue-drained tail (_continue_queue) knows
-whether to keep watching for a card (SD) or drop back to IDLE (folder, a
-one-shot batch).
+queue machinery but never starts the timer, so the SD scanner cannot add cards
+to a folder batch, and the state returns to IDLE once its queue is done.
 
 Each session holds an exclusive PROJECT activity, so the tabs lock and the
 switch and quit prompts list it. A listing or copy task outlives stop() until
@@ -28,11 +25,11 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, auto
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from ..domain import Campaign
 from ..domain.audio_import import (
@@ -44,22 +41,27 @@ from ..domain.audio_import import (
     ImportProgress,
     ImportSource,
     SdCardScanner,
+    discover_folder_cards,
 )
 from ..infrastructure import AudioImporter
 from ..runtime import Activity, Notifier, Task, TaskContext, TaskRunner, TaskScope
+from ..session import Project
 
 _log = logging.getLogger(__name__)
 
 SD_WATCHER_LABEL = "SD-card watcher"
 FOLDER_IMPORT_LABEL = "folder import"
+POLL_INTERVAL_MS = 2000
+SCAN_KEY = "folder-scan"
+NO_PROJECT_REFUSAL = "Open a project before importing audio."
 
 
-class _State(Enum):
-    IDLE = "idle"
-    WATCHING = "watching"
-    LISTING = "listing"
-    AWAITING_CONFLICT = "awaiting_conflict"
-    COPYING = "copying"
+class ImportState(Enum):
+    IDLE = auto()
+    WATCHING = auto()
+    LISTING = auto()
+    AWAITING_CONFLICT = auto()
+    COPYING = auto()
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,18 @@ class _PendingCopy:
     files: list[Path]
     dest_dir: Path
     identical: tuple[str, ...]
+
+
+def find_folder_cards(
+    importer: AudioImporter, roots: tuple[Path, ...], _context: TaskContext
+) -> tuple[tuple[DetectedCard, ...], tuple[int, ...]]:
+    """Find the cards in the dropped folders and count each card's files."""
+    cards = tuple(c for root in roots for c in discover_folder_cards(root, importer.has_direct_audio))
+    return cards, tuple(len(importer.list_card_files(c.mountpoint)) for c in cards)
+
+
+def scan_sd_cards(scanner: SdCardScanner, pattern: str, _context: TaskContext) -> list[DetectedCard]:
+    return scanner.scan(pattern)
 
 
 def list_card(importer: AudioImporter, card_root: Path, dest_dir: Path, _context: TaskContext) -> _Listing:
@@ -120,19 +134,26 @@ def _error_result(card: DetectedCard, error: str) -> CardImportResult:
     )
 
 
-class ImportOrchestrator(QObject):
-    watching_started = Signal(str)          # campaign name
-    watching_stopped = Signal()
-    folder_import_started = Signal(str)     # campaign name
-    folder_import_stopped = Signal()
-    card_started = Signal(object, int)      # DetectedCard, file_count
-    progress = Signal(object)               # ImportProgress
-    result_ready = Signal(object)           # CardImportResult
-    conflict_detected = Signal(object, object)  # DetectedCard, ConflictReport
-    queue_changed = Signal(list)            # list[DetectedCard]
+class AudioImportOrchestrator(QObject):
+    """Imports audio from SD cards or dropped folders into a campaign, one card at a time.
+
+    It never calls into a view. A conflict is announced with conflictDetected,
+    and the view answers with resolve_conflict() or skip_card(). A cancelled
+    copy still reports the files it copied (invariant 8), and every finished
+    card is followed by an audio inventory refresh. Leaving the project stops
+    it through on_draining, and the leave waits for a copy, which writes.
+    """
+
+    stateChanged = Signal(object)  # ImportState
+    queueChanged = Signal(object)  # tuple[DetectedCard, ...], the cards waiting
+    conflictDetected = Signal(object, object)  # DetectedCard, ConflictReport
+    foldersScanned = Signal(object, object)  # tuple[DetectedCard, ...], tuple[int, ...] of file counts
+    progress = Signal(object)  # ImportProgress, a first one with no file done when a copy starts
+    cardFinished = Signal(object)  # CardImportResult, also after a cancel
 
     def __init__(
         self,
+        project: Project,
         tasks: TaskRunner,
         notifier: Notifier,
         importer: AudioImporter,
@@ -140,6 +161,7 @@ class ImportOrchestrator(QObject):
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
+        self._project = project
         self._tasks = tasks
         self._notifier = notifier
         self._importer = importer
@@ -148,54 +170,77 @@ class ImportOrchestrator(QObject):
         self._pattern: str = ""
         self._overwrite: bool = False
         self._clear_after: bool = False
-        self._state = _State.IDLE
+        self._state = ImportState.IDLE
         self._activity: Activity | None = None
-        self._batch_source = ImportSource.SD_CARD
+        self._source = ImportSource.SD_CARD
+        # Tells a poll result which session it belongs to
+        self._session = 0
         self._queue = CardQueue()
+        self._queue_shown: tuple[DetectedCard, ...] = ()
         self._pending: _PendingCopy | None = None
         # The listing or copy in flight, kept after stop() until it returns
         self._task: Task | None = None
         self._task_stopped = False
+        # Kept until it returns, even past stop(), so a scan stuck on a hung drive never runs twice
+        self._poll_task: Task | None = None
         self._poll_timer = QTimer(self)
-        self._poll_timer.setInterval(2000)
+        self._poll_timer.setInterval(POLL_INTERVAL_MS)
         self._poll_timer.timeout.connect(self._on_poll)
 
-    def start_watching(self, campaign: Campaign, pattern: str) -> bool:
+    def _get_state(self) -> ImportState:
+        return self._state
+
+    state = Property(object, _get_state, notify=stateChanged)
+
+    @property
+    def campaign_name(self) -> str:
+        """The campaign being imported into, "" while idle."""
+        return self._campaign.name if self._campaign is not None and self._activity is not None else ""
+
+    @property
+    def source(self) -> ImportSource:
+        """Whether the current or last session watches for SD cards or imports folders."""
+        return self._source
+
+    @property
+    def queue(self) -> tuple[DetectedCard, ...]:
+        """The cards waiting to be imported, in order."""
+        return tuple(self._queue.pending)
+
+    def start_watching(self, campaign: Campaign) -> bool:
         """Watch for SD cards and import each into campaign. False, after posting why, if refused."""
-        _log.debug("start_watching: campaign=%r pattern=%r", campaign.name, pattern)
-        if not self._begin(SD_WATCHER_LABEL):
+        settings = self._project.settings
+        if settings is None:
+            self._notifier.post_message(NO_PROJECT_REFUSAL)
             return False
-        self._campaign = campaign
-        self._pattern = pattern
-        self._batch_source = ImportSource.SD_CARD
-        self._queue.reset()
-        self._state = _State.WATCHING
+        if not self._begin(SD_WATCHER_LABEL, campaign, ImportSource.SD_CARD):
+            return False
+        _log.debug("start_watching: campaign=%r pattern=%r", campaign.name, settings.sdcard_name_pattern)
+        self._pattern = settings.sdcard_name_pattern
+        self._set_state(ImportState.WATCHING)
+        self._emit_queue()
         self._poll_timer.start()
-        self.watching_started.emit(campaign.name)
         return True
 
-    def start_folder_import(self, campaign: Campaign, cards: list[DetectedCard]) -> bool:
-        """Import a pre-confirmed batch of folder-sourced cards. False, after posting why, if refused.
+    def scan_folders(self, roots: tuple[Path, ...]) -> None:
+        """Find the cards in roots and count their files on a task. foldersScanned follows."""
+        task = self._tasks.start(partial(find_folder_cards, self._importer, tuple(roots)), writes=False, key=SCAN_KEY)
+        if task is None:
+            return
+        task.succeeded.connect(self._on_folders_scanned)
+        task.failed.connect(self._on_folder_scan_failed)
 
-        Reuses the same queue, conflict and copy pipeline as SD watching, but
-        never starts the poll timer, so the SD scanner cannot add cards to
-        this batch. The queue drains once and the state returns to IDLE
-        (see _continue_queue), unlike SD watching, which stays armed for the
-        next card until stopped.
-        """
-        if not self._begin(FOLDER_IMPORT_LABEL):
+    def start_folder_import(self, campaign: Campaign, cards: tuple[DetectedCard, ...]) -> bool:
+        """Import a batch of folder cards the user confirmed. False, after posting why, if refused."""
+        if not self._begin(FOLDER_IMPORT_LABEL, campaign, ImportSource.FOLDER):
             return False
-        self._campaign = campaign
-        self._batch_source = ImportSource.FOLDER
-        self._queue.reset()
-        self._queue.offer(cards)
-        self._state = _State.WATCHING
-        self.folder_import_started.emit(campaign.name)
-        self.queue_changed.emit(list(self._queue.pending))
+        self._queue.offer(list(cards))
+        self._set_state(ImportState.WATCHING)
+        self._emit_queue()
         self._continue_queue()
         return True
 
-    def _begin(self, label: str) -> bool:
+    def _begin(self, label: str, campaign: Campaign, source: ImportSource) -> bool:
         activity = self._tasks.begin_activity(label, scope=TaskScope.PROJECT, exclusive=True)
         if activity is None:
             # Empty only while the project scope drains, when nobody is there to read a message
@@ -203,16 +248,14 @@ class ImportOrchestrator(QObject):
                 self._notifier.post_message(f"Cannot start the {label} while the {running} is running.")
             return False
         self._activity = activity
+        self._campaign = campaign
+        self._source = source
+        self._session += 1
+        self._queue.reset()
         return True
 
-    def list_card_files(self, folder: Path) -> list[Path]:
-        return self._importer.list_card_files(folder)
-
-    def has_direct_audio(self, folder: Path) -> bool:
-        return self._importer.has_direct_audio(folder)
-
     def stop(self) -> None:
-        """End the import session at once, SD-watching or folder batch alike.
+        """End the import session at once, SD watching or folder batch alike.
 
         A running copy is cancelled and still reports what it copied once it
         returns (invariant 8). No other card starts before that.
@@ -220,64 +263,95 @@ class ImportOrchestrator(QObject):
         if self._activity is None:
             return
         self._poll_timer.stop()
+        if self._poll_task is not None:
+            self._poll_task.cancel()
         if self._task is not None:
             self._task.cancel()
             self._task_stopped = True
         self._pending = None
         activity, self._activity = self._activity, None
         activity.end()
-        self._state = _State.IDLE
-        if self._batch_source is ImportSource.FOLDER:
-            self.folder_import_stopped.emit()
-        else:
-            self.watching_stopped.emit()
+        self._set_state(ImportState.IDLE)
 
     @Slot(object)
     def on_draining(self, scope: TaskScope) -> None:
-        """Connected to TaskRunner.draining. Stops the session, and forgets its task, whose signals are dropped."""
+        """Connected to TaskRunner.draining. Stops the session and forgets its tasks, whose signals are dropped."""
         if scope is TaskScope.PROJECT:
             self.stop()
             self._task = None
             self._task_stopped = False
+            self._poll_task = None
 
     def set_options(self, overwrite: bool, clear_after: bool) -> None:
+        """Apply from the next card on."""
         self._overwrite = overwrite
         self._clear_after = clear_after
 
     def resolve_conflict(self, resolutions: dict[str, ConflictChoice]) -> None:
         pending = self._pending
-        if self._state != _State.AWAITING_CONFLICT or pending is None:
+        if self._state is not ImportState.AWAITING_CONFLICT or pending is None:
             return
         self._pending = None
         self._start_copy(pending, resolutions)
 
     def skip_card(self) -> None:
-        if self._state != _State.AWAITING_CONFLICT:
+        if self._state is not ImportState.AWAITING_CONFLICT:
             return
         self._pending = None
-        self._state = _State.WATCHING
+        self._set_state(ImportState.WATCHING)
         self._continue_queue()
 
-    def is_busy(self) -> bool:
-        return self._activity is not None
+    def _set_state(self, state: ImportState) -> None:
+        if state is not self._state:
+            self._state = state
+            self.stateChanged.emit(state)
 
-    def busy_label(self) -> str | None:
-        return self._activity.label if self._activity is not None else None
+    def _emit_queue(self) -> None:
+        queue = self.queue
+        if queue != self._queue_shown:
+            self._queue_shown = queue
+            self.queueChanged.emit(queue)
 
+    @Slot()
     def _on_poll(self) -> None:
-        if self._campaign is None or self._state != _State.WATCHING:
+        if self._state is not ImportState.WATCHING or self._poll_task is not None:
+            return  # a slow volume lookup still runs, superseding it would strand one pool thread per tick
+        task = self._tasks.start(partial(scan_sd_cards, self._scanner, self._pattern), writes=False)
+        if task is None:
             return
-        cards = self._scanner.scan(self._pattern)
+        self._poll_task = task
+        task.succeeded.connect(partial(self._on_polled, self._session))
+        task.failed.connect(self._on_poll_failed)
+        task.finished.connect(partial(self._on_poll_finished, task))
+
+    def _on_polled(self, session: int, cards: list[DetectedCard]) -> None:
+        if session != self._session or self._activity is None:
+            return
         before = len(self._queue.pending)
         self._queue.offer(cards)
-        # scan() already logs a per-poll summary; only log here when offer()
-        # actually grew the queue, since that (not "poll happened") is the
-        # event worth seeing without wading through one line every 2s.
+        # scan() logs a summary per poll, so log only when the queue grew
         if len(self._queue.pending) > before:
-            _log.debug("_on_poll: queue now %s", [c.name for c in self._queue.pending])
-        self.queue_changed.emit(list(self._queue.pending))
-        if self._queue.pending:
+            _log.debug("_on_polled: queue now %s", [c.name for c in self._queue.pending])
+        self._emit_queue()
+        if self._state is ImportState.WATCHING:
             self._start_next()
+
+    @Slot(str)
+    def _on_poll_failed(self, message: str) -> None:
+        _log.warning("scanning for SD cards failed: %s", message)
+
+    def _on_poll_finished(self, task: Task) -> None:
+        if self._poll_task is task:
+            self._poll_task = None
+
+    @Slot(object)
+    def _on_folders_scanned(self, scan: tuple[tuple[DetectedCard, ...], tuple[int, ...]]) -> None:
+        cards, file_counts = scan
+        self.foldersScanned.emit(cards, file_counts)
+
+    @Slot(str)
+    def _on_folder_scan_failed(self, message: str) -> None:
+        self._notifier.post_error("Import from folder", f"Could not read the dropped folder: {message}")
 
     def _start_next(self) -> None:
         if self._task is not None:
@@ -292,9 +366,9 @@ class ImportOrchestrator(QObject):
             return  # the project scope drains, which stops this session
         self._queue.pop()
         _log.debug("_start_next: card=%r mountpoint=%s", card.name, card.mountpoint)
-        self.queue_changed.emit(list(self._queue.pending))
-        self._state = _State.LISTING
         self._task = task
+        self._emit_queue()
+        self._set_state(ImportState.LISTING)
         task.succeeded.connect(partial(self._on_listed, task, card, dest_dir))
         task.failed.connect(partial(self._on_card_failed, task, card))
         task.cancelled.connect(partial(self._on_listing_cancelled, task))
@@ -317,9 +391,9 @@ class ImportOrchestrator(QObject):
         )
         if task is None:
             return  # the project scope drains, which stops this session
-        self._state = _State.COPYING
         self._task = task
-        self.card_started.emit(card, len(pending.files))
+        self._set_state(ImportState.COPYING)
+        self.progress.emit(ImportProgress(card, 0, len(pending.files), 0.0))
         task.progress.connect(partial(self._on_progress, task))
         task.succeeded.connect(partial(self._on_copied, task))
         task.failed.connect(partial(self._on_card_failed, task, card))
@@ -348,8 +422,8 @@ class ImportOrchestrator(QObject):
         pending = _PendingCopy(card, listing.files, dest_dir, report.identical)
         if report.conflicts and not self._overwrite:
             self._pending = pending
-            self._state = _State.AWAITING_CONFLICT
-            self.conflict_detected.emit(card, report)
+            self._set_state(ImportState.AWAITING_CONFLICT)
+            self.conflictDetected.emit(card, report)
             return
         self._start_copy(pending, {c.filename: ConflictChoice.REPLACE for c in report.conflicts})
 
@@ -378,16 +452,18 @@ class ImportOrchestrator(QObject):
 
     def _finish_card(self, result: CardImportResult) -> None:
         self._task_stopped = False
-        self.result_ready.emit(result)
+        # Files may have landed even when the copy failed or was cancelled
+        self._project.inventory.refresh_audio()
+        self.cardFinished.emit(result)
         self._continue_queue()
 
     def _continue_queue(self) -> None:
         """Start the next card, or end a folder batch whose queue is done."""
-        if self._state in (_State.LISTING, _State.COPYING):
-            self._state = _State.WATCHING
-        if self._state != _State.WATCHING:
+        if self._state in (ImportState.LISTING, ImportState.COPYING):
+            self._set_state(ImportState.WATCHING)
+        if self._state is not ImportState.WATCHING:
             return
         if self._queue.pending:
             self._start_next()
-        elif self._batch_source is ImportSource.FOLDER:
+        elif self._source is ImportSource.FOLDER:
             self.stop()

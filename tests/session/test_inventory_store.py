@@ -263,7 +263,7 @@ def test_a_reset_drops_the_running_refreshes(
 
 
 def _bind(services: Services) -> None:
-    services.project.bind(AppState(services.project.inventory, services.project.campaigns))
+    services.project.bind(AppState(services.project.campaigns))
 
 
 def _open(qtbot, services: Services, folder: Path) -> None:

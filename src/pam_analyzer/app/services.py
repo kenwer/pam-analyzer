@@ -5,10 +5,15 @@ from PySide6.QtCore import QObject
 from ..domain import AnalysisRunner
 from ..domain.audio_import import SdCardScanner
 from ..infrastructure import AudioImporter
-from ..orchestrators import AnalysisOrchestrator, AppUpdateOrchestrator, ModelInstallOrchestrator, UpdateSource
+from ..orchestrators import (
+    AnalysisOrchestrator,
+    AppUpdateOrchestrator,
+    AudioImportOrchestrator,
+    ModelInstallOrchestrator,
+    UpdateSource,
+)
 from ..runtime import Notifier, TaskRunner
 from ..session import Project
-from ..workers import ImportOrchestrator
 
 
 class Services(QObject):
@@ -36,7 +41,9 @@ class Services(QObject):
             self.project, self.tasks, self.notifier, self.model_install, analysis_runners, self
         )
         self.app_update = AppUpdateOrchestrator(self.tasks, self.notifier, update_source, self)
-        self.audio_import = ImportOrchestrator(self.tasks, self.notifier, audio_importer, sd_scanner, self)
+        self.audio_import = AudioImportOrchestrator(
+            self.project, self.tasks, self.notifier, audio_importer, sd_scanner, self
+        )
         self.tasks.draining.connect(self.model_install.on_draining)
         self.tasks.draining.connect(self.analysis.on_draining)
         self.tasks.draining.connect(self.app_update.on_draining)

@@ -28,7 +28,6 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..domain import AnalysisRunner, ProjectSettings, logging_setup, paths, shared_locales
-from ..domain.audio_import import ImportSource
 from ..infrastructure import (
     AudioRootNotFound,
     LegacyProject,
@@ -37,10 +36,15 @@ from ..infrastructure import (
     migrate,
     models_folder,
 )
-from ..orchestrators import AnalysisOrchestrator, AppUpdateOrchestrator, ModelInstallOrchestrator, UpdateState
+from ..orchestrators import (
+    AnalysisOrchestrator,
+    AppUpdateOrchestrator,
+    AudioImportOrchestrator,
+    ModelInstallOrchestrator,
+    UpdateState,
+)
 from ..runtime import Notifier, TaskRunner, TaskScope
 from ..session import Project
-from ..workers import ImportOrchestrator
 from .app_state import AppState
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
@@ -69,7 +73,7 @@ class MainWindow(QMainWindow):
         self,
         app_state: AppState,
         analysis_runners: Mapping[str, AnalysisRunner],
-        audio_import: ImportOrchestrator,
+        audio_import: AudioImportOrchestrator,
         settings: AppSettings,
         tasks: TaskRunner,
         notifier: Notifier,
@@ -332,8 +336,6 @@ class MainWindow(QMainWindow):
         self._project.stateChanged.connect(self._on_project_state_changed)
         self._project.opened.connect(self._on_project_opened)
         self._app_state.projectChanged.connect(self._on_project_changed)
-        self._app_state.importStarted.connect(self._on_import_started)
-        self._app_state.importFinished.connect(self._on_import_finished)
         if isinstance(app := QApplication.instance(), QGuiApplication):
             # Qt 6 sends no closeEvent when the OS session ends, only commitDataRequest.
             app.commitDataRequest.connect(self._on_commit_data_request)
@@ -351,7 +353,7 @@ class MainWindow(QMainWindow):
     def _on_activities_changed(self) -> None:
         self._update_tab_lock()
         label = str(self._tasks.exclusive_activity)
-        # Only on a change, as a non-exclusive install beginning or ending must not replace the import's status
+        # Only on a change, as a non-exclusive install beginning or ending must not replace the persistent status
         if label == self._status_activity:
             return
         self._status_activity = label
@@ -359,17 +361,6 @@ class MainWindow(QMainWindow):
             self.ui.status_bar.showMessage(f"{label[:1].upper()}{label[1:]} running...", 0)
         else:
             self.ui.status_bar.clearMessage()
-
-    def _on_import_started(self, campaign_name: str, source: ImportSource) -> None:
-        message = (
-            f"Importing audio from folder (campaign: {campaign_name})…"
-            if source is ImportSource.FOLDER
-            else f"Watching for SD cards (campaign: {campaign_name})…"
-        )
-        self.ui.status_bar.showMessage(message, 0)
-
-    def _on_import_finished(self) -> None:
-        self.ui.status_bar.clearMessage()
 
     def _update_tab_lock(self) -> None:
         locked = bool(self._tasks.exclusive_activity)

@@ -439,7 +439,7 @@ def test_invariant_6_quitting_waits_for_a_card_copy(
     campaign = Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST)
     campaign.create()
     assert services.audio_import.start_folder_import(
-        campaign, [folder_card(tmp_path, "CardA"), folder_card(tmp_path, "CardB")]
+        campaign, (folder_card(tmp_path, "CardA"), folder_card(tmp_path, "CardB"))
     )
     qtbot.waitUntil(lambda: audio_importer.imported == ["CardA"])
     w.show()
@@ -450,6 +450,28 @@ def test_invariant_6_quitting_waits_for_a_card_copy(
     assert audio_importer.returned == ["CardA"]  # the close blocked until the copy returned
     qtbot.waitUntil(lambda: w.closed)
     assert audio_importer.imported == ["CardA"]  # the drained copy's result started no next card
+
+
+def test_invariant_1_the_tabs_lock_while_watching_for_sd_cards_with_no_task_running(
+    window: RecordingWindow, services: Services, tmp_path: Path, load_project
+) -> None:
+    campaign = Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST)
+    campaign.create()
+    ProjectSettings(folder=tmp_path).save()
+    load_project(window._app_state, tmp_path)
+    tab_bar = window.ui.tab_widget.tabBar()
+
+    assert services.audio_import.start_watching(campaign)
+
+    assert services.tasks.running_count() == 0
+    current = window.ui.tab_widget.currentIndex()
+    assert [tab_bar.isTabEnabled(i) for i in range(tab_bar.count())] == [i == current for i in range(tab_bar.count())]
+    assert window.ui.status_bar.currentMessage() == "SD-card watcher running..."
+
+    services.audio_import.stop()
+
+    assert all(tab_bar.isTabEnabled(i) for i in range(tab_bar.count()))
+    assert window.ui.status_bar.currentMessage() == ""
 
 
 def test_deleting_a_closed_window_stops_the_spectrogram_render_thread(qtbot, services) -> None:

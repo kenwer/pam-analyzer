@@ -74,7 +74,7 @@ def state(qtbot, services: Services, tmp_path: Path) -> AppState:
     for name in ("alpha", "beta"):
         Campaign(name=name, folder=folder / name, species_filter_mode=FilterMode.LIST).create()
     ProjectSettings(folder=folder, preferred_species_lang="de").save()
-    s = AppState(services.project.inventory, services.project.campaigns)
+    s = AppState(services.project.campaigns)
     services.project.bind(s)
     assert services.project.open(folder)
     qtbot.waitSignal(services.project.stateChanged, timeout=5000).wait()

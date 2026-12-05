@@ -19,7 +19,7 @@ def project(tmp_path: Path) -> ProjectSettings:
 
 @pytest.fixture
 def state(services, project: ProjectSettings, load_project) -> AppState:
-    state = AppState(services.project.inventory, services.project.campaigns)
+    state = AppState(services.project.campaigns)
     load_project(state, project.folder)
     return state
 

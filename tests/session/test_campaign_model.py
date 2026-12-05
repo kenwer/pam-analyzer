@@ -19,7 +19,7 @@ HERE = LatLon(48.0, 11.0)
 
 @pytest.fixture
 def state(services: Services) -> AppState:
-    s = AppState(services.project.inventory, services.project.campaigns)
+    s = AppState(services.project.campaigns)
     services.project.bind(s)
     return s
 

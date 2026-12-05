@@ -18,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtCore import QMimeData, QSignalBlocker, QTimer, Signal
+from PySide6.QtCore import QMimeData, QSignalBlocker, QTimer, Signal, Slot
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QDialog,
@@ -36,12 +36,10 @@ from ...domain.audio_import import (
     DetectedCard,
     ImportProgress,
     ImportSource,
-    discover_folder_cards,
 )
+from ...orchestrators import AudioImportOrchestrator, ImportState
 from ...session import Project
 from ...widgets import MapPickerWidget
-from ...workers import ImportOrchestrator
-from ..app_state import AppState
 from ..dialogs.folder_import_dialog import FolderImportDialog
 from ..dialogs.import_conflict_dialog import ImportConflictDialog
 from ..models.audio_inventory_tree_model import SIZE_PENDING, AudioInventoryTreeModel, format_bytes
@@ -68,29 +66,24 @@ class CampaignDetailWidget(QWidget):
 
     def __init__(
         self,
-        app_state: AppState,
         project: Project,
-        orchestrator: ImportOrchestrator,
+        audio_import: AudioImportOrchestrator,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.ui = Ui_CampaignDetailWidget()
         self.ui.setupUi(self)
 
-        self._app_state = app_state
         self._campaigns = project.campaigns
         self._inventory = project.inventory
-        self._orchestrator = orchestrator
+        self._audio_import = audio_import
         self._campaign: Campaign | None = None
         self._species_text: str = ""
         self._must_have_text: str = ""
         self._mode: _Mode = "empty"
         self._location_set = False
-
-        # Local booleans inferred from the orchestrator signal stream.
-        self._is_watching = False
-        self._is_folder_importing = False
-        self._is_copying = False
+        # The campaign dropped folders were scanned for, until foldersScanned answers
+        self._scanning_for: Campaign | None = None
 
         self._map = MapPickerWidget()
         map_layout = QVBoxLayout(self.ui.map_container)
@@ -158,23 +151,12 @@ class CampaignDetailWidget(QWidget):
         self.ui.overwrite_check.stateChanged.connect(self._on_options_changed)
         self.ui.clear_check.stateChanged.connect(self._on_options_changed)
 
-        # Orchestrator events -> local UI state
-        self._orchestrator.watching_started.connect(self._on_watching_started)
-        self._orchestrator.watching_stopped.connect(self._on_watching_stopped)
-        self._orchestrator.folder_import_started.connect(self._on_folder_import_started)
-        self._orchestrator.folder_import_stopped.connect(self._on_folder_import_stopped)
-        self._orchestrator.card_started.connect(self._on_card_started)
-        self._orchestrator.progress.connect(self._on_progress)
-        self._orchestrator.result_ready.connect(self._on_result_ready)
-        self._orchestrator.conflict_detected.connect(self._on_conflict_detected)
-        self._orchestrator.queue_changed.connect(self._on_queue_changed)
-
-        # Orchestrator events -> AppState relay. The started handlers above
-        # relay importStarted with its ImportSource, so MainWindow can pick the
-        # right status text.
-        self._orchestrator.watching_stopped.connect(self._app_state.importFinished)
-        self._orchestrator.folder_import_stopped.connect(self._app_state.importFinished)
-        self._orchestrator.result_ready.connect(self._app_state.append_import_result)
+        self._audio_import.stateChanged.connect(self._apply_import_state)
+        self._audio_import.progress.connect(self._on_progress)
+        self._audio_import.cardFinished.connect(self._on_card_finished)
+        self._audio_import.conflictDetected.connect(self._on_conflict_detected)
+        self._audio_import.queueChanged.connect(self._on_queue_changed)
+        self._audio_import.foldersScanned.connect(self._on_folders_scanned)
 
         _attach_text_drop_handler(self.ui.species_text, self._on_text_dropped)
         _attach_text_drop_handler(self.ui.must_have_text, self._on_must_have_dropped)
@@ -482,19 +464,19 @@ class CampaignDetailWidget(QWidget):
 
     @property
     def _import_running(self) -> bool:
-        return self._is_watching or self._is_folder_importing
+        return self._audio_import.state is not ImportState.IDLE
 
     def _on_watch_clicked(self) -> None:
         if self._import_running:
-            self._orchestrator.stop()
+            self._audio_import.stop()
             return
-        if self._campaign is None or self._app_state.project is None:
+        if self._campaign is None:
             return
-        self._orchestrator.set_options(
+        self._audio_import.set_options(
             self.ui.overwrite_check.isChecked(),
             self.ui.clear_check.isChecked(),
         )
-        if not self._orchestrator.start_watching(self._campaign, self._app_state.project.sdcard_name_pattern):
+        if not self._audio_import.start_watching(self._campaign):
             self._apply_import_state()  # undo the button's own toggle
 
     def _can_accept_folder_drop(self) -> bool:
@@ -516,86 +498,61 @@ class CampaignDetailWidget(QWidget):
             event.ignore()
             return
         event.acceptProposedAction()
-        self._start_folder_import(paths)
+        self._scanning_for = self._campaign
+        self._audio_import.scan_folders(tuple(paths))
 
-    def _start_folder_import(self, roots: list[Path]) -> None:
-        if self._campaign is None:
+    @Slot(object, object)
+    def _on_folders_scanned(self, cards: tuple[DetectedCard, ...], file_counts: tuple[int, ...]) -> None:
+        campaign, self._scanning_for = self._scanning_for, None
+        # The user may have moved on while the scan ran
+        if campaign is None or self._campaign is None or campaign.name != self._campaign.name:
             return
-        cards = [
-            c for root in roots for c in discover_folder_cards(root, self._orchestrator.has_direct_audio)
-        ]
+        if self._mode != "view" or self._import_running:
+            return
         if not cards:
             show_warning_toast(
                 self.window(), "Import from folder", "No importable audio files were found in that folder."
             )
             return
-        file_counts = [len(self._orchestrator.list_card_files(c.mountpoint)) for c in cards]
-        dialog = FolderImportDialog(cards, file_counts, self)
+        dialog = FolderImportDialog(list(cards), list(file_counts), self)
         if dialog.exec() == QDialog.DialogCode.Rejected:
             return
-        self._orchestrator.set_options(self.ui.overwrite_check.isChecked(), dialog.clear_after())
-        self._orchestrator.start_folder_import(self._campaign, dialog.result_cards())
+        self._audio_import.set_options(self.ui.overwrite_check.isChecked(), dialog.clear_after())
+        self._audio_import.start_folder_import(campaign, tuple(dialog.result_cards()))
 
     def _on_options_changed(self) -> None:
-        self._orchestrator.set_options(
+        self._audio_import.set_options(
             self.ui.overwrite_check.isChecked(),
             self.ui.clear_check.isChecked(),
         )
 
-    def _on_watching_started(self, campaign_name: str) -> None:
-        self._is_watching = True
-        self._is_copying = False
-        self._apply_import_state()
-        self._app_state.importStarted.emit(campaign_name, ImportSource.SD_CARD)
-
-    def _on_watching_stopped(self) -> None:
-        self._is_watching = False
-        self._is_copying = False
-        self._apply_import_state()
-
-    def _on_folder_import_started(self, campaign_name: str) -> None:
-        self._is_folder_importing = True
-        self._is_copying = False
-        self._apply_import_state()
-        self._app_state.importStarted.emit(campaign_name, ImportSource.FOLDER)
-
-    def _on_folder_import_stopped(self) -> None:
-        self._is_folder_importing = False
-        self._is_copying = False
-        self._apply_import_state()
-
-    def _on_card_started(self, card: DetectedCard, file_count: int) -> None:
-        self._is_copying = True
-        self.ui.card_name_label.setText(card.name)
-        self.ui.progress_bar.setRange(0, file_count if file_count else 1)
-        self.ui.progress_bar.setValue(0)
-        self.ui.files_label.clear()
-        self.ui.eta_label.clear()
-        self._apply_import_state()
-
+    @Slot(object)
     def _on_progress(self, snap: ImportProgress) -> None:
-        if snap.files_total > 0:
-            self.ui.progress_bar.setRange(0, snap.files_total)
-            self.ui.progress_bar.setValue(snap.files_done)
+        self.ui.card_name_label.setText(snap.card.name)
+        self.ui.progress_bar.setRange(0, snap.files_total or 1)
+        self.ui.progress_bar.setValue(snap.files_done)
         self.ui.files_label.setText(f"{snap.files_done} / {snap.files_total} files")
         if snap.elapsed > 1 and snap.files_done > 0:
             remaining = snap.elapsed / snap.files_done * (snap.files_total - snap.files_done)
             mins, secs = divmod(int(remaining), 60)
             self.ui.eta_label.setText(f"{mins}m {secs:02d}s" if mins else f"{secs}s")
+        else:
+            self.ui.eta_label.clear()
 
-    def _on_result_ready(self, result: CardImportResult) -> None:
-        self._is_copying = False
-        self._apply_import_state()
+    @Slot(object)
+    def _on_card_finished(self, result: CardImportResult) -> None:
         _toast_import_result(self.window(), result)
 
-    def _on_conflict_detected(self, card: DetectedCard, report: ConflictReport) -> None:
+    @Slot(object, object)
+    def _on_conflict_detected(self, _card: DetectedCard, report: ConflictReport) -> None:
         dialog = ImportConflictDialog(list(report.conflicts), self)
         if dialog.exec() == QDialog.DialogCode.Rejected:
-            self._orchestrator.skip_card()
+            self._audio_import.skip_card()
             return
-        self._orchestrator.resolve_conflict(dialog.result_resolutions())
+        self._audio_import.resolve_conflict(dialog.result_resolutions())
 
-    def _on_queue_changed(self, pending: list[DetectedCard]) -> None:
+    @Slot(object)
+    def _on_queue_changed(self, pending: tuple[DetectedCard, ...]) -> None:
         if not pending:
             self.ui.queue_label.clear()
             return
@@ -611,28 +568,32 @@ class CampaignDetailWidget(QWidget):
         else:
             self.ui.queue_label.setText(f"{n} cards queued: {names}")
 
+    @Slot()
     def _apply_import_state(self) -> None:
-        running = self._import_running
+        state = self._audio_import.state
+        running = state is not ImportState.IDLE
+        folder = running and self._audio_import.source is ImportSource.FOLDER
+        copying = state is ImportState.COPYING
 
         # watch_button doubles as the folder import's cancel control (there is
         # no dedicated button for that), so it must stay enabled while a
         # folder import is running rather than being disabled by it.
         self.ui.watch_button.setEnabled(self._campaign is not None or running)
-        if self._is_folder_importing:
+        if folder:
             self.ui.watch_button.setText("Cancel Folder Import")
-        elif self._is_watching:
+        elif running:
             self.ui.watch_button.setText("Stop SD import")
         else:
             self.ui.watch_button.setText("Start SD import")
         self.ui.watch_button.setChecked(running)
 
-        self.ui.overwrite_check.setEnabled(not self._is_copying)
-        self.ui.clear_check.setEnabled(not self._is_copying)
+        self.ui.overwrite_check.setEnabled(not copying)
+        self.ui.clear_check.setEnabled(not copying)
         for w in (self.ui.card_name_label, self.ui.progress_bar, self.ui.files_label, self.ui.eta_label):
-            w.setVisible(self._is_copying)
-        if self._is_folder_importing:
+            w.setVisible(copying)
+        if folder:
             hint = "Importing ARU data from folder:"
-        elif self._is_watching:
+        elif running:
             hint = "Once all imports are finished, stop the SD import to prevent unintended copies."
         else:
             hint = (
