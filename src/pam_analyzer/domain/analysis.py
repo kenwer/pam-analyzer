@@ -51,6 +51,14 @@ class AnalysisProgressSnapshot:
     phase_detail: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class InstallProgress:
+    """Bytes of the missing model files a run has downloaded before it analyses."""
+
+    done: int
+    total: int
+
+
 class AnalysisProgress(Protocol):
     def report(self, snapshot: AnalysisProgressSnapshot) -> None: ...
     def is_cancelled(self) -> bool: ...

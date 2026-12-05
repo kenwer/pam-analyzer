@@ -13,6 +13,7 @@ from PySide6.QtGui import QGuiApplication, QKeySequence, QSessionManager
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import AnalysisRunResult, Campaign, FilterMode, ProjectSettings, RunStatus, paths
 from pam_analyzer.infrastructure.http_download import DownloadCancelled
+from pam_analyzer.orchestrators import RunPhase
 from pam_analyzer.runtime import TaskContext, TaskScope
 from pam_analyzer.session import inventory_store
 from pam_analyzer.session import project as project_module
@@ -191,9 +192,11 @@ def test_closing_an_idle_window_closes_at_once(window: RecordingWindow, confirm_
 
 class _RunnerUntilCancelled(FakeRunner):
     def __init__(self) -> None:
+        self.running = threading.Event()
         self.cancelled = threading.Event()
 
     def run(self, *, progress, **kwargs) -> AnalysisRunResult:
+        self.running.set()
         if not wait_until_cancelled(progress.is_cancelled):
             return AnalysisRunResult(status=RunStatus.COMPLETED)
         self.cancelled.set()
@@ -204,10 +207,14 @@ class _StuckRunner(FakeRunner):
     """Ignores cancellation, like a write the runner cannot interrupt, until released."""
 
     def __init__(self) -> None:
+        self.running = threading.Event()
         self.release = threading.Event()
+        self.returned = threading.Event()
 
     def run(self, **kwargs) -> AnalysisRunResult:
+        self.running.set()
         self.release.wait()
+        self.returned.set()
         return AnalysisRunResult(status=RunStatus.CANCELLED)
 
 
@@ -256,76 +263,106 @@ def test_switching_projects_leaves_a_model_download_running(qtbot, services, tmp
     qtbot.waitUntil(lambda: services.model_install.install_progress(DEFAULT_MODEL_KEY) is None)
 
 
-def _window_running_analysis(qtbot, services, tmp_path: Path, load_project, runner: FakeRunner) -> RecordingWindow:
+def _until_cancelled():
+    return pytest.mark.parametrize("analysis_runners", [{DEFAULT_MODEL_KEY: _RunnerUntilCancelled()}])
+
+
+def _stuck():
+    return pytest.mark.parametrize("analysis_runners", [{DEFAULT_MODEL_KEY: _StuckRunner()}])
+
+
+def _window_running_analysis(qtbot, services, tmp_path: Path, load_project, runner) -> RecordingWindow:
+    """A window whose analysis runs on runner, which must be the services' runner."""
     w = make_main_window(services, runner)
     qtbot.addWidget(w)
     Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST).create()
     ProjectSettings(folder=tmp_path).save()
     load_project(w._app_state, tmp_path)
-    w._birdnet_panel._start_run()
-    qtbot.waitUntil(lambda: (thread := w._birdnet_panel._thread) is not None and thread.isRunning())
+    assert services.analysis.start(DEFAULT_MODEL_KEY, ("alpha",))
+    qtbot.waitUntil(runner.running.is_set)
     w.show()
     return w
 
 
+@_until_cancelled()
+def test_the_status_bar_shows_the_running_analysis_until_it_ends(
+    qtbot, services, tmp_path: Path, load_project, analysis_runners
+) -> None:
+    w = _window_running_analysis(qtbot, services, tmp_path, load_project, analysis_runners[DEFAULT_MODEL_KEY])
+    assert w.ui.status_bar.currentMessage() == f"{DEFAULT_MODEL_KEY} analysis running..."
+    tab_bar = w.ui.tab_widget.tabBar()
+    assert not all(tab_bar.isTabEnabled(i) for i in range(tab_bar.count()))
+
+    with qtbot.waitSignal(services.analysis.runFinished, timeout=5000):
+        services.analysis.cancel()
+
+    assert w.ui.status_bar.currentMessage() == "Analysis cancelled."
+    assert all(tab_bar.isTabEnabled(i) for i in range(tab_bar.count()))
+
+
 @pytest.fixture
-def stuck_analysis(qtbot, services, tmp_path: Path, load_project, confirm_stop):
-    """A window whose analysis keeps running after the close interrupts it, until released."""
-    runner = _StuckRunner()
+def stuck_analysis(qtbot, services, tmp_path: Path, load_project, confirm_stop, analysis_runners):
+    """A window whose analysis keeps running after the close cancels it, until released. Needs _stuck()."""
+    runner = analysis_runners[DEFAULT_MODEL_KEY]
     w = _window_running_analysis(qtbot, services, tmp_path, load_project, runner)
-    thread = w._birdnet_panel._thread
-    assert thread is not None
-    yield w, runner.release
+    yield w, runner
     runner.release.set()
-    if shiboken6.isValid(thread):  # the panel deletes it once the run ends
-        thread.wait()
 
 
-def test_close_hides_at_once_then_closes_when_the_analysis_finishes(stuck_analysis, qtbot) -> None:
-    w, release = stuck_analysis
+@_stuck()
+def test_invariant_6_quitting_waits_for_the_analysis_run(stuck_analysis) -> None:
+    w, runner = stuck_analysis
+    releaser = threading.Timer(0.05, runner.release.set)
+    releaser.start()
 
-    assert not w.close()
+    assert w.close()
+
+    assert w.closed
     assert not w.isVisible()
-    assert not w.closed
-
-    release.set()
-
-    qtbot.waitUntil(lambda: w.closed)
-    assert not w.running_threads()
+    assert runner.returned.is_set()  # the close blocked until the run returned
+    releaser.join()
 
 
-def test_close_gives_up_on_a_stuck_analysis_after_the_deadline(stuck_analysis, qtbot, monkeypatch) -> None:
-    w, _release = stuck_analysis
-    monkeypatch.setattr(main_window, "_CLOSE_TIMEOUT_S", 0.2)
-    w.close()
+@_stuck()
+def test_invariant_7_quitting_gives_up_on_a_stuck_analysis_after_the_deadline(
+    stuck_analysis, services, monkeypatch
+) -> None:
+    w, runner = stuck_analysis
+    monkeypatch.setattr(main_window, "_QUIT_TIMEOUT_S", 0.2)
 
-    qtbot.waitUntil(lambda: w.closed)
-    assert w.running_threads()
+    assert w.close()
+
+    assert not runner.returned.is_set()
+    assert services.tasks.running_count() == 1  # main() exits without Qt teardown
 
 
-def test_closing_cancels_a_running_analysis(qtbot, services, tmp_path: Path, load_project, confirm_stop) -> None:
-    runner = _RunnerUntilCancelled()
+@_until_cancelled()
+def test_closing_cancels_a_running_analysis(
+    qtbot, services, tmp_path: Path, load_project, confirm_stop, analysis_runners
+) -> None:
+    runner = analysis_runners[DEFAULT_MODEL_KEY]
     w = _window_running_analysis(qtbot, services, tmp_path, load_project, runner)
 
-    assert not w.close()
+    assert w.close()
 
-    qtbot.waitUntil(lambda: w.closed)
     assert runner.cancelled.is_set()
     assert confirm_stop == [[f"{DEFAULT_MODEL_KEY} analysis"]]
 
 
+@_until_cancelled()
 def test_declining_the_quit_prompt_keeps_the_analysis_running(
-    qtbot, services, tmp_path: Path, load_project, monkeypatch
+    qtbot, services, tmp_path: Path, load_project, monkeypatch, analysis_runners
 ) -> None:
-    w = _window_running_analysis(qtbot, services, tmp_path, load_project, _RunnerUntilCancelled())
+    runner = analysis_runners[DEFAULT_MODEL_KEY]
+    w = _window_running_analysis(qtbot, services, tmp_path, load_project, runner)
     monkeypatch.setattr(MainWindow, "_confirm_stop", lambda *_a: False)
 
     assert not w.close()
 
     assert w.isVisible()
-    thread = w._birdnet_panel._thread
-    assert thread is not None and thread.isRunning()
-    w._birdnet_panel.request_shutdown()
+    assert services.analysis.phase is RunPhase.RUNNING
+    with qtbot.waitSignal(services.analysis.runFinished, timeout=5000):
+        services.analysis.cancel()
 
 
 @pytest.fixture

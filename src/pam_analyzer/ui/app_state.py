@@ -34,9 +34,6 @@ class AppState(QObject):
     projectChanged = Signal(object)  # ProjectSettings | None
     statusMessage = Signal(str)
     errorOccurred = Signal(str)
-    analysisStarted = Signal(str)  # model key of the runner that started
-    analysisProgress = Signal(object)  # AnalysisProgressSnapshot
-    analysisFinished = Signal(object)  # AnalysisRunResult
     importStarted = Signal(str, object)  # campaign name, ImportSource (which flavor of import)
     importFinished = Signal()
     importResultsChanged = Signal(list)  # list[CardImportResult]
@@ -121,6 +118,10 @@ class AppState(QObject):
         """Write the pending project changes and detection edits now. See AutoSaver.flush."""
         self._saver.flush(wait=wait)
         self._review.flush(wait=wait)
+
+    def flush_review(self) -> bool:
+        """Write the pending detection edits now. False, after reporting why, if some could not be saved."""
+        return self._review.flush(wait=True)
 
     def flush_and_discard(self) -> None:
         """Write the pending project changes and detection edits, then forget whatever failed to write."""

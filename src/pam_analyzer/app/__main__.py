@@ -92,6 +92,7 @@ def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[Ma
         services.project,
         services.model_install,
         services.app_update,
+        services.analysis,
     )
     services.project.bind(app_state)
     return window, services
@@ -146,10 +147,10 @@ def main() -> int:
     # Only reached once the close went through, so a declined quit applies nothing
     services.app_update.apply_pending_update()
     # A counter, not a property updated by signals, as queued signals are no longer delivered here
-    if services.tasks.running_count() > 0 or window.running_threads():
+    if services.tasks.running_count() > 0:
         settings.sync()  # os._exit skips the QSettings destructor that would write it
         logging.shutdown()
-        os._exit(exit_code)  # Skip all Qt teardown: deleting a running QThread or the task pool blocks or aborts
+        os._exit(exit_code)  # Skip all Qt teardown: deleting the task pool would block until the task returns
     # Signal-connected lambdas keep the window referenced from C++, where gc
     # cannot see them. Deleting it fires each widget's destroyed signal, which
     # stops threads like the spectrogram renderer. Views go first, as they

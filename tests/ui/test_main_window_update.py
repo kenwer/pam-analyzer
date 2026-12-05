@@ -10,10 +10,11 @@ from pam_analyzer.infrastructure.update import feed
 from pam_analyzer.infrastructure.update.feed import DEFAULT_FEED_URL, Update, UpdateError
 from pam_analyzer.infrastructure.update.install import LinuxAppInstall, UnixAppInstall, WindowsAppInstall
 from pam_analyzer.orchestrators import NO_INSTALL_REASON, UpdateSource, UpdateState
+from pam_analyzer.runtime import TaskScope
 from pam_analyzer.ui import main_window
 from pam_analyzer.ui.main_window import CHECK_FOR_UPDATES_TEXT, STARTUP_CHECK_TEXT
 from pam_analyzer.ui.settings import AppSettings
-from tests.conftest import SOURCE_RUN_UPDATES, UPDATE, linux_install, stop_worker_threads
+from tests.conftest import SOURCE_RUN_UPDATES, UPDATE, linux_install
 from tests.ui.conftest import RecordingWindow, make_main_window
 
 
@@ -27,8 +28,7 @@ def update_source(tmp_path: Path) -> UpdateSource:
 def window(qtbot, services):
     win = make_main_window(services)
     qtbot.addWidget(win)
-    yield win
-    stop_worker_threads(win)
+    return win
 
 
 def _feed(monkeypatch: pytest.MonkeyPatch, update: Update | None = UPDATE, error: str | None = None) -> None:
@@ -193,7 +193,7 @@ def test_a_download_shows_its_progress_then_offers_the_restart(qtbot, window, se
 def test_restart_declined_keeps_the_app_open_and_applies_nothing(window, services, monkeypatch, tmp_path) -> None:
     applied = _ready(services, tmp_path / "payload", monkeypatch)
     window.show()
-    monkeypatch.setattr(window, "_busy_labels", lambda: ["Species detection"])
+    services.tasks.begin_activity("analysis", scope=TaskScope.PROJECT, exclusive=True)
     monkeypatch.setattr(window, "_confirm_stop", lambda busy, action, doing: False)
     window._install_update_and_relaunch()
     assert window.isVisible()

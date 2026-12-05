@@ -3,6 +3,7 @@ from .analysis import (
     AnalysisProgressSnapshot,
     AnalysisRunner,
     CancelledError,
+    InstallProgress,
     ModelInfo,
     shared_locales,
 )
@@ -76,6 +77,7 @@ __all__ = [
     "FileConflict",
     "FilterMode",
     "ImportProgress",
+    "InstallProgress",
     "DEFAULT_ANALYSIS_MODEL",
     "DEFAULT_MIN_CONF",
     "DEFAULT_SPECIES_LANG",

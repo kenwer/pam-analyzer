@@ -23,8 +23,17 @@ class ProjectState(Protocol):
     holds that state itself, this interface goes away.
     """
 
+    @property
+    def project(self) -> ProjectSettings | None:
+        """The open project's settings, None while none is open."""
+        ...
+
     def flush_and_discard(self) -> None:
         """Write the pending settings and detection edits, then forget whatever failed to write."""
+        ...
+
+    def flush_review(self) -> bool:
+        """Write the pending detection edits now. False, after reporting why, if some could not be saved."""
         ...
 
     def moving_files(self) -> AbstractContextManager[None]:
@@ -99,6 +108,15 @@ class Project(QObject):
     def folder(self) -> Path | None:
         """The open project's folder, None while none is open."""
         return self._folder
+
+    @property
+    def settings(self) -> ProjectSettings | None:
+        """The open project's settings, None while none is open."""
+        return self._state.project if self._state is not None else None
+
+    def flush_review(self) -> bool:
+        """Write the pending detection edits before their CSVs are rewritten (invariant 4). False if some failed."""
+        return self._state is None or self._state.flush_review()
 
     def can_leave(self) -> bool:
         """False, after posting why, while a load runs. A view asks this before it prompts."""

@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import shiboken6
 import soundfile as sf
-from PySide6.QtCore import QCoreApplication, QObject, QThread
+from PySide6.QtCore import QCoreApplication, QThread
 from PySide6.QtQuickWidgets import QQuickWidget
 
 from pam_analyzer.app.services import Services
@@ -162,14 +162,6 @@ UPDATE = Update("0.9.0", "notes", "https://example.org/r", "a.AppImage", "https:
 
 def linux_install(tmp_path: Path) -> LinuxAppInstall:
     return LinuxAppInstall(tmp_path / "PAM-Analyzer.AppImage", tmp_path / "stage")
-
-
-def stop_worker_threads(owner: QObject) -> None:
-    """Stop the worker threads under owner the way MainWindow.closeEvent does."""
-    for thread in owner.findChildren(QThread):
-        thread.requestInterruption()  # stops a busy run()
-        thread.quit()  # stops an idle event loop
-        thread.wait()
 
 
 # How long the services fixture gives cancelled read-only tasks to return

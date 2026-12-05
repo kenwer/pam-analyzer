@@ -3,10 +3,10 @@
 import html
 from collections import Counter
 from collections.abc import Mapping
-from enum import Enum, IntEnum, auto
+from enum import IntEnum
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -26,16 +26,14 @@ from ...domain import (
     AnalysisRunResult,
     Campaign,
     FilterMode,
+    InstallProgress,
     ModelInfo,
     ProjectSettings,
     RunStatus,
 )
-from ...domain import detection_schema as schema
-from ...domain.detection_store import annotated_row_count
-from ...orchestrators import ModelInstallOrchestrator
+from ...orchestrators import AnalysisOrchestrator, ModelInstallOrchestrator, RunPhase
 from ...session import Project
 from ...widgets.no_hover_style import disable_item_hover
-from ...workers import AnalysisWorker
 from ..app_state import AppState
 from ..links import link
 from ..models.all_campaigns_proxy import AllCampaignsProxy
@@ -53,18 +51,6 @@ class _StatusPage(IntEnum):
     RESULTS = 2
 
 
-class _RunPhase(Enum):
-    """Where the panel's analysis run stands.
-
-    IDLE -> RUNNING when a run starts, RUNNING -> CANCELLING on Stop, and
-    either of those -> IDLE when the worker reports its outcome.
-    """
-
-    IDLE = auto()
-    RUNNING = auto()
-    CANCELLING = auto()
-
-
 class BirdNetPanel(QWidget):
     showResultsRequested = Signal()  # the finished-run toast's link
 
@@ -74,6 +60,7 @@ class BirdNetPanel(QWidget):
         project: Project,
         runners: Mapping[str, AnalysisRunner],
         model_install: ModelInstallOrchestrator,
+        analysis: AnalysisOrchestrator,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -90,9 +77,7 @@ class BirdNetPanel(QWidget):
         self._runners = runners
         self._runner_key: str = next(iter(runners))
         self._runner: AnalysisRunner = runners[self._runner_key]
-        self._phase = _RunPhase.IDLE
-        self._thread: QThread | None = None
-        self._worker: AnalysisWorker | None = None
+        self._analysis = analysis
         self._results_model = BirdnetResultsModel(self)
         self.ui.results_tree.setModel(self._results_model)
         self.ui.results_tree.header().setStretchLastSection(True)
@@ -147,23 +132,20 @@ class BirdNetPanel(QWidget):
         # The message names the model already
         show_warning_toast(self.window(), "Model download failed", error)
 
-    def _set_phase(self, phase: _RunPhase) -> None:
-        self._phase = phase
-        self._render_run_controls()
-
     def _render_run_controls(self) -> None:
         """Derive the Run/Stop button and the settings combos from the phase.
 
         The only writer of their text, look and enabled state, so every
         transition and every project or campaign change ends here.
         """
-        idle = self._phase is _RunPhase.IDLE
+        phase = self._analysis.phase
+        idle = phase is RunPhase.IDLE
         loaded = self._app_state.project is not None
         can_start = idle and loaded and self.ui.campaign_combo.count() > 0
         button = self.ui.run_button
         button.setText(f"{'Run' if idle else 'Stop'} {self._runner_key}")
         button.setChecked(not idle)
-        button.setEnabled(self._phase is _RunPhase.RUNNING or can_start)
+        button.setEnabled(phase is RunPhase.RUNNING or can_start)
         for combo in (self.ui.model_combo, self.ui.campaign_combo):
             combo.setEnabled(idle and loaded)
 
@@ -177,22 +159,32 @@ class BirdNetPanel(QWidget):
         self._project.opened.connect(self._render_analysis_inventory)
         self._project.closed.connect(self._render_analysis_inventory)
 
+        # Renders every selection change, saves only the user's (invariant 3)
         self.ui.model_combo.currentIndexChanged.connect(self._on_model_changed)
+        self.ui.model_combo.activated.connect(self._on_model_activated)
         self.ui.campaign_combo.currentIndexChanged.connect(self._render_campaign_caption)
         self.ui.run_button.clicked.connect(self._on_run_clicked)
+        self._analysis.phaseChanged.connect(self._on_phase_changed)
+        self._analysis.progress.connect(self._on_progress)
+        self._analysis.installProgress.connect(self._on_install_progress)
+        self._analysis.runFinished.connect(self._on_run_finished)
         self._model_status.downloadRequested.connect(lambda: self._model_install.start(self._runner_key))
         self._model_status.cancelRequested.connect(lambda: self._model_install.cancel(self._runner_key))
         self._model_install.changed.connect(self._on_download_changed)
         self._model_install.failed.connect(self._on_download_failed)
 
+    @Slot(int)
     def _on_model_changed(self, index: int) -> None:
         if index < 0:
             return
         key = str(self.ui.model_combo.itemData(index))
-        if key not in self._runners or key == self._runner_key:
-            return
-        self._select_runner(key)
-        self._app_state.save_project_fields(analysis_model=key)
+        if key in self._runners and key != self._runner_key:
+            self._select_runner(key)
+
+    @Slot(int)
+    def _on_model_activated(self, index: int) -> None:
+        if index >= 0:
+            self._app_state.save_project_fields(analysis_model=str(self.ui.model_combo.itemData(index)))
 
     def _render_project(self, project: ProjectSettings | None) -> None:
         if project is None:
@@ -205,23 +197,12 @@ class BirdNetPanel(QWidget):
         """Select the model the project was last saved with, if still available.
 
         A project saved with a model that no longer ships (renamed, removed)
-        falls back to whatever is currently the default first key. The combo
-        signal is blocked while we set the index so we do not trigger an
-        immediate save-back that would overwrite a legitimate unknown value
-        with our fallback.
+        keeps whatever is currently selected, and its saved value stays as it
+        is, since only the user's choice of a model is saved.
         """
-        target = project.analysis_model
-        idx = self.ui.model_combo.findData(target)
-        if idx < 0:
-            return  # unknown key; keep the current selection (the first runner)
-        if idx == self.ui.model_combo.currentIndex():
-            return
-        self.ui.model_combo.blockSignals(True)
-        try:
+        idx = self.ui.model_combo.findData(project.analysis_model)
+        if idx >= 0:
             self.ui.model_combo.setCurrentIndex(idx)
-        finally:
-            self.ui.model_combo.blockSignals(False)
-        self._select_runner(target)
 
     def _on_campaigns_reset(self) -> None:
         # A new project starts on "All campaigns"
@@ -258,99 +239,55 @@ class BirdNetPanel(QWidget):
         return "● Species list"
 
     def _on_run_clicked(self) -> None:
-        if self._phase is _RunPhase.RUNNING:
-            self._request_cancel()
-        elif self._phase is _RunPhase.IDLE:
-            self._start_run()
+        phase = self._analysis.phase
+        if phase is RunPhase.RUNNING:
+            self._analysis.cancel()
+        elif phase is RunPhase.IDLE and not self._start_run():
+            self._render_run_controls()  # undo the click's check
 
-    def _start_run(self) -> None:
-        project = self._app_state.project
-        if project is None:
-            return
-        campaigns = list(self._campaigns.selected_campaigns(self.ui.campaign_combo.currentIndex()))
-        if not campaigns:
-            show_warning_toast(self.window(), self._runner_key, "No campaigns to run.")
-            return
-        # The run rewrites detection CSVs, and a later save of the edits would write the old rows back.
-        if not self._app_state.review.flush(wait=True):
-            show_warning_toast(self.window(), self._runner_key, "Run again once the detection edits are saved.")
-            return
-        if not self._confirm_replacing_reviews(campaigns):
-            return
+    def _start_run(self) -> bool:
+        index = self.ui.campaign_combo.currentIndex()
+        names = tuple(c.name for c in self._campaigns.selected_campaigns(index))
+        preparation = self._analysis.prepare(self._runner_key, names)
+        if preparation.refusal:
+            show_warning_toast(self.window(), self._runner_key, preparation.refusal)
+            return False
+        if preparation.reviewed and not self._confirm_replacing_reviews(preparation.reviewed):
+            return False
+        return self._analysis.start(self._runner_key, names)
 
-        settings = project.analysis_settings
-        # The run's own install takes over, resuming the partial file, so its
-        # progress page shows the download and its Stop cancels it
-        self._model_install.cancel(self._runner_key)
-
-        self._thread = QThread(self)
-        self._worker = AnalysisWorker(self._runner, project, campaigns, settings)
-        self._worker.moveToThread(self._thread)
-        self._thread.started.connect(self._worker.run)
-        self._worker.progress.connect(self._on_progress)
-        self._worker.downloadProgress.connect(self._on_download_progress)
-        self._worker.finished.connect(self._on_finished)
-        # DirectConnection: quit() is called inline from the worker thread.
-        # Without this, quit() is queued to the main thread, which is already
-        # blocked in _teardown_worker's thread.wait(), causing a deadlock.
-        self._worker.finished.connect(
-            self._thread.quit, Qt.ConnectionType.DirectConnection
-        )
-
-        self._set_phase(_RunPhase.RUNNING)
-        self._model_status.hide()  # the progress page shows the run's own download
-        self._set_status_page(_StatusPage.PROGRESS)
-        self.ui.progress_bar.setRange(0, 0)  # indeterminate while preparing
-        self.ui.progress_label.setText("Preparing…")
-        self._app_state.analysisStarted.emit(self._runner_key)
-        self._thread.start()
-
-    def _confirm_replacing_reviews(self, campaigns: list[Campaign]) -> bool:
+    def _confirm_replacing_reviews(self, reviewed: tuple[tuple[str, int], ...]) -> bool:
         """Ask before a run rewrites detection CSVs that hold review work.
 
-        A run replaces the selected model's CSV of each campaign, and the
-        annotation columns live in that same file. Other models' CSVs are left
-        alone, so only this model's reviews count.
+        Application-modal, so no detection can be edited while it is open and
+        the count the user agrees to is still exact when the run starts.
         """
-        reviewed = {
-            c.name: n
-            for c in campaigns
-            if (n := annotated_row_count(schema.campaign_csv_for_model(c.folder, self._runner_key)))
-        }
-        if not reviewed:
-            return True
-        listed = ", ".join(f"{name} ({n:,} reviewed)" for name, n in reviewed.items())
-        choice = QMessageBox.question(
+        listed = ", ".join(f"{name} ({n:,} reviewed)" for name, n in reviewed)
+        return ask_application_modal(
             self,
             "Replace reviewed detections?",
             f"Running {self._runner_key} replaces its detections in {listed}. "
             "Their Verified, Corrected_Species and Comment entries will be lost.\n\nRun anyway?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
         )
-        return choice == QMessageBox.StandardButton.Yes
 
-    def _request_cancel(self) -> None:
-        assert self._thread is not None
-        self._thread.requestInterruption()
-        self._set_phase(_RunPhase.CANCELLING)
-        self.ui.progress_label.setText("Cancelling… (waiting for current file)")
+    @Slot(object)
+    def _on_phase_changed(self, phase: RunPhase) -> None:
+        self._render_run_controls()
+        if phase is RunPhase.RUNNING:
+            self._model_status.hide()  # the progress page shows the run's own download
+            self._set_status_page(_StatusPage.PROGRESS)
+            self.ui.progress_bar.setRange(0, 0)  # indeterminate while preparing
+            self.ui.progress_label.setText("Preparing…")
+        elif phase is RunPhase.CANCELLING:
+            self.ui.progress_label.setText("Cancelling… (waiting for current file)")
+        else:
+            self._model_status.show()
+            self._refresh_model_status()
+            # The results it already had, the refresh after the run adds the new ones
+            self._render_analysis_inventory()
 
-    def request_shutdown(self) -> None:
-        """Cancel any running analysis and wait. Called on project switch.
-        processEvents() drains the worker's queued succeeded/failed/cancelled
-        signal so it's handled while the panel is still in its current session,
-        instead of leaking into the next one.
-        """
-        if self._phase is _RunPhase.RUNNING:
-            self._request_cancel()
-        if self._thread is not None:
-            self._thread.quit()  # safe to call from main thread; stops the event loop
-            self._thread.wait(5000)
-            QCoreApplication.processEvents()
-
+    @Slot(object)
     def _on_progress(self, snap: AnalysisProgressSnapshot) -> None:
-        self._app_state.analysisProgress.emit(snap)
         if snap.files_total > 0:
             self.ui.progress_bar.setRange(0, snap.files_total)
             self.ui.progress_bar.setValue(min(snap.files_done, snap.files_total))
@@ -368,8 +305,10 @@ class BirdNetPanel(QWidget):
             parts.append(snap.phase_detail)
         self.ui.progress_label.setText("  ·  ".join(parts))
 
-    def _on_download_progress(self, done: int, total: int) -> None:
+    @Slot(object)
+    def _on_install_progress(self, install: InstallProgress) -> None:
         """The run's own download of missing model files, before the analysis starts."""
+        done, total = install.done, install.total
         if done >= total:
             self.ui.progress_bar.setRange(0, 0)
             self.ui.progress_label.setText("Preparing…")
@@ -378,28 +317,13 @@ class BirdNetPanel(QWidget):
         self.ui.progress_bar.setValue(to_mb(done))
         self.ui.progress_label.setText(f"Downloading {self._runner.model_info.name}  ·  {to_mb(done)} / {to_mb(total)} MB")
 
-    def _on_finished(self, outcome: AnalysisRunResult) -> None:
-        """Single terminal handler for every way a run can end.
-
-        The disk is the source of truth for what was produced: each finished
-        campaign writes its CSV before the run moves on, so a fresh discovery
-        surfaces the completed work whether the run completed, was cancelled,
-        or failed partway. The inventory refresh started here arrives later
-        through analysisChanged and renders the results page. Until then the
-        panel leaves the progress page for the results it already had, and
-        this handler adds the status-specific message on top.
-        """
-        self._teardown_worker()
-        self._refresh_model_status()
-        self._app_state.analysisFinished.emit(outcome)
-        self._inventory.refresh_analysis()
-        self._render_analysis_inventory()
+    @Slot(object)
+    def _on_run_finished(self, outcome: AnalysisRunResult) -> None:
+        """The phase is already idle and the progress page left. Reports how the run ended."""
         # A run can take hours, so a failure stays modal until acknowledged and a success toast stays until dismissed
         if outcome.status is RunStatus.FAILED:
             QMessageBox.warning(self, "Analysis failed", outcome.error or "unknown error")
-        elif outcome.status is RunStatus.CANCELLED:
-            self._app_state.statusMessage.emit("Analysis cancelled.")
-        else:
+        elif outcome.status is RunStatus.COMPLETED:
             detections = sum(c.detection_count for c in outcome.campaigns)
             campaigns = len(outcome.campaigns)
             show_success_toast(
@@ -416,8 +340,8 @@ class BirdNetPanel(QWidget):
         self._on_analysis_inventory_changed(self._inventory.analysis)
 
     def _on_analysis_inventory_changed(self, results: AnalysisInventory) -> None:
-        # A run currently in progress owns the status page; don't fight it.
-        if self.is_busy():
+        # A run in progress owns the status page
+        if self._analysis.phase is not RunPhase.IDLE:
             return
         if not results.campaigns:
             self._results_model.clear()
@@ -427,26 +351,6 @@ class BirdNetPanel(QWidget):
         else:
             self._render_results(results)
             self._set_status_page(_StatusPage.RESULTS)
-
-    def is_busy(self) -> bool:
-        return self._phase is not _RunPhase.IDLE
-
-    def busy_label(self) -> str | None:
-        return f"{self._runner_key} analysis" if self.is_busy() else None
-
-    def _teardown_worker(self) -> None:
-        self._model_status.show()
-        if self._thread is not None:
-            # wait() is safe here: quit() was already called via DirectConnection
-            # from the worker thread, so the event loop stops without needing the
-            # main thread to process it. wait() returns once the thread truly exits.
-            self._thread.wait()
-            self._thread.deleteLater()
-            self._thread = None
-        if self._worker is not None:
-            self._worker.deleteLater()
-            self._worker = None
-        self._set_phase(_RunPhase.IDLE)
 
     def _render_results(self, result: AnalysisInventory) -> None:
         self._results_model.set_result(result)
@@ -521,6 +425,23 @@ class BirdNetPanel(QWidget):
 
     def _set_status_page(self, page: _StatusPage) -> None:
         self.ui.status_stack.setCurrentIndex(page)
+
+
+def ask_application_modal(parent: QWidget, title: str, text: str) -> bool:
+    """Ask a Yes or Cancel question that blocks every window, not only parent's. True on Yes."""
+    box = QMessageBox(
+        QMessageBox.Icon.Question,
+        title,
+        text,
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+        parent,
+    )
+    box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+    box.setWindowModality(Qt.WindowModality.ApplicationModal)
+    try:
+        return box.exec() == QMessageBox.StandardButton.Yes
+    finally:
+        box.deleteLater()
 
 
 def _plural(n: int, noun: str) -> str:

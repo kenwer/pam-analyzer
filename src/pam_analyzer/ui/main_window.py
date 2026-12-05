@@ -1,11 +1,10 @@
 import logging
 import sys
-import time
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Slot
+from PySide6.QtCore import Qt, QUrl, Slot
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -38,7 +37,7 @@ from ..infrastructure import (
     migrate,
     models_folder,
 )
-from ..orchestrators import AppUpdateOrchestrator, ModelInstallOrchestrator, UpdateState
+from ..orchestrators import AnalysisOrchestrator, AppUpdateOrchestrator, ModelInstallOrchestrator, UpdateState
 from ..runtime import Notifier, TaskRunner, TaskScope
 from ..session import Project
 from ..workers import ImportOrchestrator
@@ -57,7 +56,8 @@ from .ui_main_window import Ui_MainWindow
 
 _log = logging.getLogger(__name__)
 
-_CLOSE_TIMEOUT_S = 10.0  # then main() exits without Qt teardown
+# How long quitting waits for the writing tasks, then main() exits without Qt teardown (invariant 7)
+_QUIT_TIMEOUT_S = 5.0
 
 CHECK_FOR_UPDATES_TEXT = "Check for Updates..."
 STARTUP_CHECK_TEXT = "Check for Updates at Startup"
@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
         project: Project,
         model_install: ModelInstallOrchestrator,
         app_update: AppUpdateOrchestrator,
+        analysis: AnalysisOrchestrator,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -84,17 +85,15 @@ class MainWindow(QMainWindow):
         self._widen_tab_selection_contrast()  # TODO: Recheck on the next Qt upgrade, this may be fixed upstream
 
         self._app_state = app_state
-        # Owned by the window so closeEvent's findChildren reaches their worker threads.
         app_state.setParent(self)
         self._settings = settings
         self._tasks = tasks
         self._notifier = notifier
         self._project = project
         self._app_update = app_update
-        self._analysis_running = False
+        self._status_activity = ""  # the exclusive activity the persistent status shows
 
         self._shortcuts_dialog: ShortcutsDialog | None = None
-        self._close_deadline: float | None = None
 
         # Welcome page: mount WelcomePanel into the stacked widget's first page
         self._welcome_panel = WelcomePanel(self.ui.welcome_page)
@@ -121,7 +120,9 @@ class MainWindow(QMainWindow):
         if import_idx != -1:
             self.ui.tab_widget.removeTab(import_idx)
 
-        self._birdnet_panel = BirdNetPanel(app_state, project, analysis_runners, model_install, self.ui.birdnet_tab)
+        self._birdnet_panel = BirdNetPanel(
+            app_state, project, analysis_runners, model_install, analysis, self.ui.birdnet_tab
+        )
         self._mount_tab(self.ui.birdnet_tab, self._birdnet_panel, "BirdNET")
 
         self._examine_panel = ExaminePanel(
@@ -304,8 +305,7 @@ class MainWindow(QMainWindow):
             show_error_toast(self, *blocker)
             return
         self._app_update.apply_on_exit(True)
-        # A close retried while worker threads finish also returns False, but then the quit was accepted
-        if not self.close() and self._close_deadline is None:
+        if not self.close():
             self._app_update.apply_on_exit(False)
 
     def _wire_log_level_menu(self) -> None:
@@ -328,13 +328,10 @@ class MainWindow(QMainWindow):
         self._app_state.errorOccurred.connect(lambda msg: show_error_toast(self, "Error", msg, duration=0))
         self._notifier.message.connect(self._show_message)
         self._notifier.error.connect(self._show_error)
-        self._tasks.activitiesChanged.connect(self._update_tab_lock)
-        self._tasks.draining.connect(self._on_draining)
+        self._tasks.activitiesChanged.connect(self._on_activities_changed)
         self._project.stateChanged.connect(self._on_project_state_changed)
         self._project.opened.connect(self._on_project_opened)
         self._app_state.projectChanged.connect(self._on_project_changed)
-        self._app_state.analysisStarted.connect(self._on_analysis_started)
-        self._app_state.analysisFinished.connect(self._on_analysis_finished)
         self._app_state.importStarted.connect(self._on_import_started)
         self._app_state.importFinished.connect(self._on_import_finished)
         if isinstance(app := QApplication.instance(), QGuiApplication):
@@ -350,15 +347,18 @@ class MainWindow(QMainWindow):
     def _show_error(self, title: str, text: str) -> None:
         show_error_toast(self, title, text, duration=0)
 
-    def _on_analysis_started(self, model_key: str) -> None:
-        self._analysis_running = True
+    @Slot()
+    def _on_activities_changed(self) -> None:
         self._update_tab_lock()
-        self.ui.status_bar.showMessage(f"Species detection running using {model_key}…", 0)
-
-    def _on_analysis_finished(self, _outcome: object) -> None:
-        self._analysis_running = False
-        self._update_tab_lock()
-        self.ui.status_bar.clearMessage()
+        label = str(self._tasks.exclusive_activity)
+        # Only on a change, as a non-exclusive install beginning or ending must not replace the import's status
+        if label == self._status_activity:
+            return
+        self._status_activity = label
+        if label:
+            self.ui.status_bar.showMessage(f"{label[:1].upper()}{label[1:]} running...", 0)
+        else:
+            self.ui.status_bar.clearMessage()
 
     def _on_import_started(self, campaign_name: str, source: ImportSource) -> None:
         message = (
@@ -371,9 +371,8 @@ class MainWindow(QMainWindow):
     def _on_import_finished(self) -> None:
         self.ui.status_bar.clearMessage()
 
-    @Slot()
     def _update_tab_lock(self) -> None:
-        locked = self._analysis_running or bool(self._tasks.exclusive_activity)
+        locked = bool(self._tasks.exclusive_activity)
         tab_bar = self.ui.tab_widget.tabBar()
         current = self.ui.tab_widget.currentIndex()
         for i in range(self.ui.tab_widget.count()):
@@ -485,7 +484,7 @@ class MainWindow(QMainWindow):
         """Ask before the open project's activities stop. False while a load runs or if the user keeps them."""
         if not self._project.can_leave():
             return False
-        busy = [*self._tasks.activity_labels(TaskScope.PROJECT), *self._busy_labels()]
+        busy = list(self._tasks.activity_labels(TaskScope.PROJECT))
         return not busy or self._confirm_stop(busy, "Switch projects", "Switching projects")
 
     @contextmanager
@@ -509,12 +508,6 @@ class MainWindow(QMainWindow):
     def _on_project_opened(self) -> None:
         if (folder := self._project.folder) is not None:
             self._remember(folder)
-
-    @Slot(object)
-    def _on_draining(self, scope: TaskScope) -> None:
-        # The analysis still runs on its own thread. closeEvent stops it without the blocking wait.
-        if scope is TaskScope.PROJECT and self._close_deadline is None:
-            self._birdnet_panel.request_shutdown()
 
     def _migrate_legacy(self, pamproj_path: Path) -> None:
         """Offer and run the one-time conversion of a legacy .pamproj project."""
@@ -732,53 +725,26 @@ class MainWindow(QMainWindow):
         if state != Qt.ApplicationState.ApplicationActive:
             self._app_state.flush()
 
-    def running_threads(self) -> list[QThread]:
-        """Worker threads still running. Deleting the window while any runs would abort."""
-        return [t for t in self.findChildren(QThread) if t.isRunning()]
-
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Hide at once, then close once every writing task and worker thread has finished.
+        """Ask, write the pending edits, hide, then stop every task and wait for the writing ones.
 
-        TaskRunner's scopes are drained and its writers waited for once,
-        blocking, as a pool task needs no event loop to return. Every worker
-        thread parented under the window is interrupted and the close is
-        retried until none runs or the deadline passes. Read-only tasks are
-        not waited for, main() exits past them. The spectrogram's unparented
-        render thread stops later, when main() deletes the window.
+        The same drain and wait as leaving a project. A pool task needs no
+        event loop to return, so the wait blocks and no slot runs meanwhile.
+        Read-only tasks are not waited for, main() exits past them. The
+        spectrogram's unparented render thread stops later, when main()
+        deletes the window.
         """
-        first_attempt = self._close_deadline is None
-        if first_attempt:
-            busy = [*self._tasks.activity_labels(), *self._busy_labels()]
-            if busy and not self._confirm_stop(busy, "Quit", "Quitting"):
-                event.ignore()
-                return
-            self._settings.window_geometry = self.saveGeometry()
-            self._app_state.flush_before_quitting()
-            self._close_deadline = time.monotonic() + _CLOSE_TIMEOUT_S
-            self._tasks.drain()
-        deadline = self._close_deadline
-        assert deadline is not None
-        running = self.running_threads()
-        for thread in running:
-            thread.requestInterruption()  # stops a busy run()
-            thread.quit()  # stops an idle event loop
-        if first_attempt:
-            self.hide()
-            self._tasks.wait_for_writers(None, max(0.0, deadline - time.monotonic()))
-        writing = [t for t in running if t.isRunning()]
-        if writing and time.monotonic() < deadline:
+        busy = list(self._tasks.activity_labels())
+        if busy and not self._confirm_stop(busy, "Quit", "Quitting"):
             event.ignore()
-            QTimer.singleShot(100, self, self.close)  # dropped if the window is deleted
             return
-        if writing:
-            _log.warning("quitting with %d writing worker threads still running", len(writing))
-        hidden = self.isHidden()
+        self._settings.window_geometry = self.saveGeometry()
+        self._app_state.flush_before_quitting()
+        self.hide()
+        self._tasks.drain()
+        self._tasks.wait_for_writers(None, _QUIT_TIMEOUT_S)
         super().closeEvent(event)
-        if hidden:
-            QApplication.quit()  # closing a hidden window does not emit lastWindowClosed
-
-    def _busy_labels(self) -> list[str]:
-        return [label] if (label := self._birdnet_panel.busy_label()) else []
+        QApplication.quit()  # closing a hidden window does not emit lastWindowClosed
 
     def _confirm_stop(self, busy: list[str], action: str, doing: str) -> bool:
         """Ask whether to stop the busy tasks, e.g. action "Quit" with doing "Quitting"."""

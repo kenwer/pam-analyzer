@@ -44,6 +44,7 @@ def make_main_window(services: Services, runner: FakeRunner | None = None) -> Re
         services.project,
         services.model_install,
         services.app_update,
+        services.analysis,
     )
     services.project.bind(app_state)
     return window
