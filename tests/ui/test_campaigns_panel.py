@@ -655,6 +655,27 @@ def test_delete_confirm_page_shows_audio_count(qtbot, panel: CampaignsPanel, pro
     assert "1 audio file" in panel._detail.ui.confirm_label.text()
 
 
+def test_a_failed_delete_is_reported_and_leaves_the_confirm_page(
+    panel: CampaignsPanel, project_with_campaign, monkeypatch
+):
+    _, campaign = project_with_campaign
+
+    def delete_in_use(self: Campaign) -> None:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(Campaign, "delete", delete_in_use)
+    warnings: list[tuple] = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a)))
+    panel._show_delete_confirm(campaign)
+
+    panel._on_delete_requested(campaign)
+
+    assert len(warnings) == 1
+    assert "in use" in warnings[0][2]
+    assert panel._detail.ui.stack.currentWidget() is not panel._detail.ui.confirm_page
+    assert _names(panel) == ["alpha"]
+
+
 # empty-state overview
 
 

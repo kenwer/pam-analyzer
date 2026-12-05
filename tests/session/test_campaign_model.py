@@ -162,6 +162,42 @@ def test_deleting_announces_the_campaign_before_removing_its_row(
     assert not (folder / "beta").exists()
 
 
+def _failing_delete(remove_toml: bool):
+    """A Campaign.delete that stops partway, as rmtree does on a file another program holds open."""
+
+    def delete(self: Campaign) -> None:
+        if remove_toml:
+            (self.folder / "campaign.toml").unlink()
+        raise PermissionError(f"in use: {self.folder}")
+
+    return delete
+
+
+def test_a_delete_that_fails_before_the_settings_file_keeps_the_campaign(
+    model: CampaignModel, events: list[str], monkeypatch
+) -> None:
+    monkeypatch.setattr(Campaign, "delete", _failing_delete(remove_toml=False))
+
+    with pytest.raises(PermissionError):
+        model.delete(model.campaign(model.row_of("beta")))
+
+    assert sorted(_names(model)) == ["alpha", "beta"]
+    assert events == []
+
+
+def test_a_delete_that_fails_after_the_settings_file_still_removes_the_row(
+    model: CampaignModel, events: list[str], monkeypatch
+) -> None:
+    row = model.row_of("beta")
+    monkeypatch.setattr(Campaign, "delete", _failing_delete(remove_toml=True))
+
+    with pytest.raises(PermissionError):
+        model.delete(model.campaign(row))
+
+    assert _names(model) == ["alpha"]
+    assert events == ["removed beta", f"rowsRemoved {row} {row}"]
+
+
 def test_updating_renames_and_saves_the_settings_in_one_row_change(
     model: CampaignModel, events: list[str], folder: Path
 ) -> None:

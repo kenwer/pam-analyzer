@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, QPersistentModelIndex, Qt, Signal
 
-from ..domain import Campaign, FilterMode, LatLon, campaign_name_error
+from ..domain import Campaign, FilterMode, LatLon, campaign_name_error, paths
 
 # The Campaign value of a row
 CampaignRole = Qt.ItemDataRole.UserRole
@@ -152,11 +152,19 @@ class CampaignModel(QAbstractListModel):
         self._reread((campaign.name, new_name))
 
     def delete(self, campaign: Campaign) -> None:
-        """Delete the campaign folder and everything in it."""
-        with self._hook():
-            campaign.delete()
-        self.campaignRemoved.emit(campaign.name)
-        self._reread()
+        """Delete the campaign folder and everything in it.
+
+        A delete that fails partway, for example on a file another program
+        holds open, raises OSError once the rows match what is left on disk.
+        The campaign counts as removed as soon as its campaign.toml is gone.
+        """
+        try:
+            with self._hook():
+                campaign.delete()
+        finally:
+            if not paths.campaign_toml(campaign.folder).exists():
+                self.campaignRemoved.emit(campaign.name)
+            self._reread()
 
     def _hook(self) -> AbstractContextManager[None]:
         moving_files = self._moving_files()

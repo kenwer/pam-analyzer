@@ -296,7 +296,10 @@ class CampaignsPanel(QWidget):
         self._select_row(self._campaigns.row_of(new_name))
 
     def _on_delete_requested(self, campaign: Campaign) -> None:
-        self._campaigns.delete(campaign)
+        try:
+            self._campaigns.delete(campaign)
+        except OSError as exc:
+            QMessageBox.warning(self, "Delete campaign", f'Could not delete all of "{campaign.name}": {exc}')
         self._show_overview()
 
     def _on_detail_cancelled(self) -> None:
