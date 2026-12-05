@@ -152,7 +152,8 @@ class Project(QObject):
         """Leave the open project and load folder on a read-only task. False if refused.
 
         The open project stays open until the load succeeds, and stays open
-        if it fails.
+        if it fails. Its activities stay stopped then, but its inventory
+        refreshes start again.
         """
         return self.leave() and self._start_load(folder)
 
@@ -211,6 +212,12 @@ class Project(QObject):
     def _stop_loading(self) -> None:
         self._loading_folder = None
         self._loading = False
+
+    def _stay_after_failed_load(self) -> None:
+        """End a load or migration that failed, keeping the open project open."""
+        self._stop_loading()
+        self.stateChanged.emit()
+        self.inventory.restart_dropped()
 
     def _enter(
         self,
@@ -282,8 +289,7 @@ class Project(QObject):
     @Slot(str)
     def _on_load_failed(self, message: str) -> None:
         name = self._loading_folder.name if self._loading_folder is not None else ""
-        self._stop_loading()
-        self.stateChanged.emit()
+        self._stay_after_failed_load()
         self._notifier.post_error("Error", f"Failed to open {name}: {message}")
 
     @Slot(object)
@@ -297,11 +303,9 @@ class Project(QObject):
         if report.warnings:
             self._notifier.post_error("Migration finished with warnings", "\n".join(report.warnings))
         if not self._start_load(report.project_folder):
-            self._stop_loading()
-            self.stateChanged.emit()
+            self._stay_after_failed_load()
 
     @Slot(str)
     def _on_migration_failed(self, message: str) -> None:
-        self._stop_loading()
-        self.stateChanged.emit()
+        self._stay_after_failed_load()
         self._notifier.post_error("Migration failed", message)

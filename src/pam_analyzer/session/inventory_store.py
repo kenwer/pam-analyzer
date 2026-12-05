@@ -98,6 +98,22 @@ class InventoryStore(QObject):
         if folder is not None and audio.sizes_pending:
             self._start_audio(folder, audio)
 
+    def restart_dropped(self) -> None:
+        """Start again the refreshes leaving the project dropped, as it stays open after a failed switch.
+
+        A drained task emits nothing further, not even finished, so a refresh
+        still held here is one the drain dropped.
+        """
+        audio, analysis = self._audio_task is not None, self._analysis_task is not None
+        self._drop_refreshes()
+        if self._folder is None:
+            return
+        if audio:
+            # A pass that already announced the tree sizes that tree rather than walking the folder again
+            self._start_audio(self._folder, self._audio if self._audio.sizes_pending else None)
+        if analysis:
+            self.refresh_analysis()
+
     def _start_audio(self, folder: Path, structure: AudioInventory | None) -> None:
         task = self._tasks.start(
             partial(_rebuild_audio, folder, structure), writes=False, scope=TaskScope.PROJECT, key=AUDIO_REFRESH_KEY
