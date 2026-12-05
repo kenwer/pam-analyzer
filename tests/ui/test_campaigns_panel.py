@@ -676,6 +676,35 @@ def test_a_failed_delete_is_reported_and_leaves_the_confirm_page(
     assert _names(panel) == ["alpha"]
 
 
+def test_a_save_that_fails_after_the_rename_closes_the_form_on_the_renamed_campaign(
+    panel: CampaignsPanel, project_with_campaign, monkeypatch
+):
+    _, campaign = project_with_campaign
+    original_save = Campaign.save
+
+    def locked_save(self: Campaign) -> None:
+        raise PermissionError("locked by a sync client")
+
+    monkeypatch.setattr(Campaign, "save", locked_save)
+    warnings: list[tuple] = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a)))
+    panel._open_edit(campaign)
+
+    panel._on_update_requested(campaign, "gamma", FilterMode.LIST, None, "", "")
+
+    assert len(warnings) == 1
+    assert "gamma" in warnings[0][2]
+    assert _names(panel) == ["gamma"]
+    selected = panel._selected_campaign()
+    assert selected is not None and selected.name == "gamma"
+    assert panel._detail.is_showing_view()
+
+    # The next edit starts from the renamed campaign, so it saves
+    monkeypatch.setattr(Campaign, "save", original_save)
+    panel._on_update_requested(selected, "gamma", FilterMode.LIST, None, "Erithacus rubecula", "")
+    assert len(warnings) == 1
+
+
 # empty-state overview
 
 

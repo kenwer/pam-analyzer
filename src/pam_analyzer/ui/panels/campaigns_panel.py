@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from ...domain import Campaign, FilterMode, LatLon
 from ...orchestrators import AudioImportOrchestrator, ImportState
-from ...session import CampaignPartlyCreated, Project
+from ...session import CampaignPartlyCreated, CampaignPartlyUpdated, Project
 from ..models.campaign_overview import CampaignOverviewEntry
 from ..models.campaign_sort_proxy import SORT_ORDER_LABELS, CampaignSortOrder, CampaignSortProxy
 from ..settings import AppSettings
@@ -290,8 +290,15 @@ class CampaignsPanel(QWidget):
     ) -> None:
         try:
             self._campaigns.update(existing, new_name, mode, location, species_text, must_have_text)
+        except CampaignPartlyUpdated as exc:
+            # The form still names the old folder, so it must close, as after a partly created campaign
+            QMessageBox.warning(
+                self, "Save campaign", f'Campaign renamed to "{exc.name}", but saving its settings failed: {exc.reason}'
+            )
+            self._select_row(exc.row)
+            return
         except OSError as exc:
-            QMessageBox.warning(self, "Rename failed", str(exc))
+            QMessageBox.warning(self, "Save campaign", f"Could not save the campaign: {exc}")
             return
         self._select_row(self._campaigns.row_of(new_name))
 

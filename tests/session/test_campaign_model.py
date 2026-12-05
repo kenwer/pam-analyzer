@@ -11,7 +11,7 @@ from PySide6.QtTest import QAbstractItemModelTester
 
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import Campaign, ExamineView, FilterMode, LatLon, ProjectSettings, SpeciesFilter
-from pam_analyzer.session import CampaignModel, CampaignPartlyCreated, CampaignRole
+from pam_analyzer.session import CampaignModel, CampaignPartlyCreated, CampaignPartlyUpdated, CampaignRole
 
 HERE = LatLon(48.0, 11.0)
 
@@ -196,6 +196,37 @@ def test_a_delete_that_fails_after_the_settings_file_still_removes_the_row(
 
     assert _names(model) == ["alpha"]
     assert events == ["removed beta", f"rowsRemoved {row} {row}"]
+
+
+def _locked_save(self: Campaign) -> None:
+    raise PermissionError("locked by a sync client")
+
+
+def test_a_save_that_fails_after_the_rename_reports_the_renamed_campaign(
+    model: CampaignModel, events: list[str], folder: Path, monkeypatch
+) -> None:
+    row = model.row_of("alpha")
+    monkeypatch.setattr(Campaign, "save", _locked_save)
+
+    with pytest.raises(CampaignPartlyUpdated) as raised:
+        model.update(model.campaign(row), "gamma", FilterMode.LIST, None, "", "")
+
+    assert (raised.value.row, raised.value.name) == (row, "gamma")
+    assert "locked by a sync client" in raised.value.reason
+    assert model.campaign(row).name == "gamma"
+    assert events == ["renamed alpha gamma", f"dataChanged {row} {row}"]
+    assert (folder / "gamma").is_dir()
+
+
+def test_a_save_that_fails_without_a_rename_raises_the_os_error(
+    model: CampaignModel, events: list[str], monkeypatch
+) -> None:
+    monkeypatch.setattr(Campaign, "save", _locked_save)
+
+    with pytest.raises(PermissionError):
+        model.update(model.campaign(model.row_of("alpha")), "alpha", FilterMode.LIST, None, "", "")
+
+    assert events == []
 
 
 def test_updating_renames_and_saves_the_settings_in_one_row_change(

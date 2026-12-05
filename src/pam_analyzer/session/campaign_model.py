@@ -28,6 +28,20 @@ class CampaignPartlyCreated(Exception):
         self.reason = reason
 
 
+class CampaignPartlyUpdated(Exception):
+    """The campaign folder was renamed, but saving its settings or species filter failed.
+
+    The campaign has its new name and its row, so the caller warns and
+    selects it, since a form still holding the old name could not save again.
+    """
+
+    def __init__(self, row: int, name: str, reason: str) -> None:
+        super().__init__(f"Campaign renamed to {name!r}, but saving its settings failed: {reason}")
+        self.row = row
+        self.name = name
+        self.reason = reason
+
+
 def _key(name: str) -> str:
     # Some filesystems (HFS+, certain network mounts) hand back names in NFD form
     return unicodedata.normalize("NFC", name)
@@ -136,15 +150,23 @@ class CampaignModel(QAbstractListModel):
     ) -> None:
         """Rename campaign if new_name differs, then save its settings and species filter.
 
-        A failed rename raises OSError before anything changes.
+        A failed rename raises OSError before anything changes. A failed save
+        raises OSError, or CampaignPartlyUpdated if the rename went through.
         """
         renamed = self._move(campaign, new_name) if new_name != campaign.name else None
+        reason: str | None = None
         try:
             updated = replace(renamed or campaign, species_filter_mode=mode, location=location)
             updated.save()
             updated.write_species_filter(species_text, must_have_text)
+        except OSError as exc:
+            if renamed is None:
+                raise
+            reason = str(exc)
         finally:
             self._reread((campaign.name, new_name) if renamed is not None else None)
+        if reason is not None:
+            raise CampaignPartlyUpdated(self.row_of(new_name), new_name, reason)
 
     def rename(self, campaign: Campaign, new_name: str) -> None:
         """Rename the campaign folder. The row keeps its position. A failed rename raises OSError."""
