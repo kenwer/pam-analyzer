@@ -230,7 +230,7 @@ def test_failed_install_names_the_engine(tmp_path: Path, local_http_server) -> N
 
 
 def test_run_does_not_download(tmp_path: Path, local_http_server) -> None:
-    """The worker installs the model first, so run() goes straight to loading it."""
+    """The analysis task installs the model first, so run() goes straight to loading it."""
     runner = _serving(_served_artifact(local_http_server, tmp_path))
     result = _run(runner, _campaigns(tmp_path, ["a"]), _CountingProgress())
     assert result.status is RunStatus.COMPLETED

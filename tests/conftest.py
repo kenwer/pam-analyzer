@@ -65,7 +65,7 @@ RETIRED_MODEL_KEYS = ("BirdNET-3.0-preview3.1",)
 
 
 def wait_until_cancelled(is_cancelled: Callable[[], bool]) -> bool:
-    """Block a fake worker until cancelled. Gives up after 10 s so a regression fails instead of hanging."""
+    """Block a fake task function until cancelled. Gives up after 10 s so a regression fails instead of hanging."""
     deadline = time.monotonic() + 10
     while not is_cancelled():
         if time.monotonic() > deadline:

@@ -165,7 +165,7 @@ class BaseAnalysisRunner(ABC):
         try:
             model_store.install(self.package, progress, cancelled)
         except DownloadError as exc:
-            # str(): a record holding exc would keep its traceback, and the caller's worker, alive
+            # str(): a record holding exc would keep its traceback, and the calling task, alive
             logging.warning("%s: download failed: %s", self.log_prefix, str(exc))
             raise DownloadError(
                 f"Downloading {self.model_info.name} failed: {str(exc).rstrip('.')}. "

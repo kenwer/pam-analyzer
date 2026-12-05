@@ -162,7 +162,7 @@ def test_resolve_sizes_cancelled_returns_pending_unchanged(project_dir: Path):
 def test_only_empty_campaigns_are_not_pending(tmp_path: Path):
     """A project whose campaigns hold no audio has nothing to stat, so the
     structure phase gives each empty campaign a known byte total of 0 (not the
-    pending None) and the project reads not pending, so no size worker runs.
+    pending None) and the project reads not pending, so no size pass runs.
 
     The 0 is what keeps None meaning exactly "pending": without it, an all-empty
     project would never run the size pass and would render "computing..." forever.
