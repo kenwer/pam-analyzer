@@ -132,6 +132,12 @@ _WINDOWS_RESERVED_NAMES = frozenset(
     | {f"COM{i}" for i in range(1, 10)}
     | {f"LPT{i}" for i in range(1, 10)}
 )
+_WINDOWS_FORBIDDEN_CHARS = '<>:"|?*'
+
+
+def _same_folder_key(name: str) -> str:
+    """The form two names share when macOS and Windows would map them to one folder."""
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def campaign_name_error(name: str, taken_names: Iterable[str] = ()) -> str | None:
@@ -140,7 +146,9 @@ def campaign_name_error(name: str, taken_names: Iterable[str] = ()) -> str | Non
 
     Duplicates are compared NFC-normalized because some filesystems (HFS+,
     certain network mounts) store names in NFD form, which the OS treats as
-    the same folder even though the strings compare unequal.
+    the same folder even though the strings compare unequal. They are also
+    compared case-insensitively, as macOS and Windows store "Site A" and
+    "site a" in one folder.
     """
     if not name:
         return "Campaign name must not be empty."
@@ -150,9 +158,11 @@ def campaign_name_error(name: str, taken_names: Iterable[str] = ()) -> str | Non
     # would differ from the typed one.
     if name.endswith("."):
         return "Campaign name must not end with a dot."
+    if any(c in _WINDOWS_FORBIDDEN_CHARS or ord(c) < 32 for c in name):
+        return f"Campaign name must not contain control characters or any of {' '.join(_WINDOWS_FORBIDDEN_CHARS)}."
     if name.split(".")[0].upper() in _WINDOWS_RESERVED_NAMES:
         return f'"{name}" is a reserved name on Windows.'
-    taken = {unicodedata.normalize("NFC", n) for n in taken_names}
-    if unicodedata.normalize("NFC", name) in taken:
+    taken = {_same_folder_key(n) for n in taken_names}
+    if _same_folder_key(name) in taken:
         return f'A campaign named "{name}" already exists.'
     return None
