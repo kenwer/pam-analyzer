@@ -6,12 +6,18 @@ snapshot, so anything the user has accumulated under
 not a run event, so it carries no outcome.
 """
 
+import threading
 from pathlib import Path
 
 import polars as pl
 
 from ..domain import AnalysisInventory, AnalysisInventoryEntry, paths
 from ..domain import detection_schema as schema
+
+# Row count per CSV path with the (size, mtime_ns) it was counted at. Shared by
+# the project load and every refresh, which run on worker threads.
+_row_counts: dict[Path, tuple[tuple[int, int], int]] = {}
+_row_counts_lock = threading.Lock()
 
 
 def discover_analysis_inventory(project_folder: Path) -> AnalysisInventory | None:
@@ -22,8 +28,7 @@ def discover_analysis_inventory(project_folder: Path) -> AnalysisInventory | Non
     not an error. It is recorded as None.
 
     One AnalysisInventoryEntry is emitted per CSV so multiple model runs of the
-    same campaign coexist as sibling rows tagged with model_key. The panel
-    filters by the active model_key to show just the matching run.
+    same campaign coexist as sibling entries tagged with model_key.
     """
     campaigns: list[AnalysisInventoryEntry] = []
     for folder in paths.campaign_folders(project_folder):
@@ -59,12 +64,25 @@ def _count_csv_rows(path: Path) -> int:
     """Count data rows (excludes header) as read_detections_csv parses them.
 
     A comment edited in the Examine grid can hold newlines inside a quoted
-    field, so counting physical lines would overstate the detections.
+    field, so counting physical lines would overstate the detections. That
+    makes a count a full read of the file, so it is kept until the file's
+    size or modification time changes, and a refresh over unchanged CSVs
+    costs one stat each.
     """
     try:
-        if path.stat().st_size == 0:
+        stat = path.stat()
+        if stat.st_size == 0:
             return 0
+        stamp = (stat.st_size, stat.st_mtime_ns)
+        with _row_counts_lock:
+            cached = _row_counts.get(path)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
         frame = pl.scan_csv(path, infer_schema=False, truncate_ragged_lines=True)
-        return frame.select(pl.len()).collect().item()
+        count = frame.select(pl.len()).collect().item()
     except (OSError, pl.exceptions.PolarsError):
         return 0
+    # A rewrite during the read stores the count under the old stamp, which the next stat no longer matches
+    with _row_counts_lock:
+        _row_counts[path] = (stamp, count)
+    return count

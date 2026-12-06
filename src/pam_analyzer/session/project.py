@@ -4,9 +4,10 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QSignalBlocker, Signal, Slot
+from PySide6.QtCore import Property, QFile, QObject, QSignalBlocker, Signal, Slot
 
 from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
+from ..domain.detection_store import annotated_row_count
 from ..infrastructure import ProjectLoadResult, load_project
 from ..runtime import Notifier, TaskRunner, TaskScope
 from .auto_saver import AutoSaver
@@ -61,9 +62,8 @@ class Project(QObject):
         # Connected before any view, and the model emits these before its row signals
         self.campaigns.campaignRenamed.connect(self._on_campaign_renamed)
         self.campaigns.campaignRemoved.connect(self._on_campaign_removed)
-        self.campaigns.rowsInserted.connect(self._on_campaign_rows_changed)
-        self.campaigns.rowsRemoved.connect(self._on_campaign_rows_changed)
-        self.campaigns.dataChanged.connect(self._on_campaign_rows_changed)
+        self.campaigns.rowsInserted.connect(self._refresh_inventories)
+        self.campaigns.rowsRemoved.connect(self._refresh_inventories)
         self._entering = False
         self._loading_folder: Path | None = None  # None while no load runs
 
@@ -112,6 +112,22 @@ class Project(QObject):
         else:
             self._saver.flush()
             self.review.flush()
+
+    def save_and_count_reviews(self, csv: Path) -> int:
+        """Write the pending detection edits, then count the reviewed rows of one detection CSV.
+
+        A failed write is reported by the review, and its edits are missing from the count.
+        """
+        self.review.flush(wait=True)
+        return annotated_row_count(csv)
+
+    def trash_detections_csv(self, csv: Path) -> None:
+        """Move one detection CSV to the trash after writing the pending edits. Raises OSError if it stays."""
+        # Through the hook, as an autosave of the loaded store would write the CSV again
+        with self.moving_files():
+            if csv.exists() and not move_to_trash(csv):
+                raise OSError(f"Could not move {csv.name} to the trash.")
+        self.inventory.refresh_analysis()
 
     @contextmanager
     def moving_files(self) -> Generator[None]:
@@ -239,14 +255,17 @@ class Project(QObject):
     @Slot(str, str)
     def _on_campaign_renamed(self, old_name: str, new_name: str) -> None:
         self._follow_campaign(old_name, new_name)
+        self._refresh_inventories()
 
     @Slot(str)
     def _on_campaign_removed(self, name: str) -> None:
         self._follow_campaign(name, None)
 
     @Slot()
-    def _on_campaign_rows_changed(self) -> None:
+    def _refresh_inventories(self) -> None:
+        # A created, renamed or deleted folder changes the audio and detection CSVs found under it
         self.inventory.refresh_audio()
+        self.inventory.refresh_analysis()
 
     @Slot(object)
     def _on_load_succeeded(self, result: ProjectLoadResult) -> None:
@@ -260,3 +279,11 @@ class Project(QObject):
         self.stateChanged.emit()
         self.inventory.restart_dropped()
         self._notifier.post_error("Error", f"Failed to open {name}: {message}")
+
+
+def move_to_trash(path: Path) -> bool:
+    """Move path to the system trash. False if it is still in place.
+
+    A module function, so a test can replace it. Shiboken ignores a patched QFile method.
+    """
+    return QFile(str(path)).moveToTrash()

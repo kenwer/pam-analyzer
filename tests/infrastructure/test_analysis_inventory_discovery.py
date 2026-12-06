@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+import polars as pl
+import pytest
+
 from pam_analyzer.domain import detection_schema as schema
 from pam_analyzer.domain import paths
 from pam_analyzer.infrastructure.analysis_inventory_discovery import discover_analysis_inventory
@@ -50,3 +53,26 @@ def test_a_comment_spanning_lines_counts_as_one_detection(tmp_path: Path) -> Non
     (entry,) = inventory.campaigns
 
     assert entry.detection_count == 2
+
+
+def test_an_unchanged_csv_is_counted_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    csv_path = schema.campaign_csv_for_model(_campaign(tmp_path, "east"), DEFAULT_MODEL_KEY)
+    csv_path.write_text("Species\nRobin\nCrow\n", encoding="utf-8")
+    scans: list[Path] = []
+    real_scan = pl.scan_csv
+    monkeypatch.setattr(pl, "scan_csv", lambda source, **kwargs: scans.append(source) or real_scan(source, **kwargs))
+
+    counts = [_count(tmp_path), _count(tmp_path)]
+    with csv_path.open("a", encoding="utf-8") as f:
+        f.write("Wren\n")
+    counts.append(_count(tmp_path))
+
+    assert counts == [2, 2, 3]
+    assert scans == [csv_path, csv_path]  # the second refresh only stats it
+
+
+def _count(project: Path) -> int:
+    inventory = discover_analysis_inventory(project)
+    assert inventory is not None
+    [entry] = inventory.campaigns
+    return entry.detection_count

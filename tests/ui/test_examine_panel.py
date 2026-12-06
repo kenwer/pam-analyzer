@@ -505,6 +505,25 @@ def test_the_chosen_campaign_is_restored_on_reopening(qtbot, services, panel: Ex
     assert ProjectSettings.load(project.folder).examine_view.campaign is None
 
 
+def test_show_campaign_picks_it_and_keeps_the_filters(panel: ExaminePanel, project: ProjectSettings) -> None:
+    table = panel.ui.detections_table.table()
+    table.setColumnFilter(COLUMNS_BY_NAME["ARU"], "MSD-2", FilterOp.EQUALS)
+
+    panel.show_campaign("beta")
+    panel._project.flush()
+
+    assert panel.ui.campaign_combo.currentText() == "beta"
+    assert ProjectSettings.load(project.folder).examine_view.campaign == "beta"
+    assert panel._model.has_filters()
+    assert panel._model.filtered_row_count() == 3
+
+
+def test_show_campaign_ignores_an_unknown_name(panel: ExaminePanel) -> None:
+    before = panel.ui.campaign_combo.currentIndex()
+    panel.show_campaign("gone")
+    assert panel.ui.campaign_combo.currentIndex() == before
+
+
 def test_the_chosen_campaign_is_restored_into_a_shown_panel(
     qtbot, services, project: ProjectSettings, load_project
 ) -> None:

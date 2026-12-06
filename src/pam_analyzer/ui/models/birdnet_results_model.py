@@ -1,56 +1,66 @@
-"""Tree model adapter for AnalysisInventory.
+"""Table model for AnalysisInventory: one row per campaign, one column per model.
 
-One row per AnalysisInventoryEntry, exposing that campaign's detections CSV
-(and, in location mode, its geographic species-list .txt) in the 'Files' widget.
-
-Column 0 holds the row label; column 1 is rendered via setIndexWidget in
-BirdNetPanel so the model emits an empty string for it.
+The rows are the project's campaigns, so a campaign without any CSV has a row
+too. The columns are the shipped models plus any other model with a CSV on
+disk, sorted by model key. Every cell keeps the path it stands for in
+PATH_ROLE: the campaign folder in the Campaign column, the detections CSV in a
+model's column. A campaign not analyzed with a model shows a dash and has no
+path.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterable
 from pathlib import Path
 
-from PySide6.QtCore import QModelIndex
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 
 from ...domain import AnalysisInventory, AnalysisInventoryEntry
 
-_ROLE_FOLDER = 0x100  # Qt.UserRole
-_ROLE_FILES = 0x101
+PATH_ROLE = Qt.ItemDataRole.UserRole
+_SORT_ROLE = Qt.ItemDataRole.UserRole + 1
+_CAMPAIGN_HEADER = "Campaign"
+_NUMBER_ALIGNMENT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
 
 class BirdnetResultsModel(QStandardItemModel):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setHorizontalHeaderLabels(["Name", "Files"])
+        self.setSortRole(_SORT_ROLE)
+        self.set_result((), AnalysisInventory(campaigns=()), ())
 
-    def set_result(self, result: AnalysisInventory) -> None:
+    def set_result(
+        self, campaigns: Iterable[tuple[str, Path]], result: AnalysisInventory, shipped_keys: Iterable[str]
+    ) -> None:
+        """Show campaigns, as (name, folder), with the CSVs result holds for them.
+
+        A CSV of a campaign not listed is left out, as the campaigns and the
+        inventory are re-read separately and can briefly disagree.
+        """
         self.clear()
-        self.setHorizontalHeaderLabels(["Name", "Files"])
-        self._append_campaigns(self.invisibleRootItem(), result.campaigns)
+        model_keys = sorted({*shipped_keys, *(e.model_key for e in result.campaigns)})
+        self.setHorizontalHeaderLabels([_CAMPAIGN_HEADER, *model_keys])
+        by_campaign: dict[str, dict[str, AnalysisInventoryEntry]] = {}
+        for entry in result.campaigns:
+            by_campaign.setdefault(entry.campaign_name, {})[entry.model_key] = entry
+        for name, folder in campaigns:
+            entries = by_campaign.get(name, {})
+            row = [_item(name, name.casefold(), folder)]
+            for key in model_keys:
+                entry = entries.get(key)
+                if entry is None:
+                    # Below every real count, so a sort puts unanalyzed campaigns last
+                    cell = _item("-", -1, None, tooltip=f"Not analyzed with {key}")
+                else:
+                    cell = _item(f"{entry.detection_count:,}", entry.detection_count, entry.detections_csv)
+                cell.setTextAlignment(_NUMBER_ALIGNMENT)
+                row.append(cell)
+            self.appendRow(row)
 
-    def _append_campaigns(self, parent: QStandardItem, campaigns: tuple[AnalysisInventoryEntry, ...]) -> None:
-        for c in campaigns:
-            model_name = f"{c.model_key}" if c.model_key else ""
-            label = f"{c.campaign_name} · {c.detection_count:,} detections via {model_name}"
-            item = QStandardItem(label)
-            files: list[Path] = [c.detections_csv]
-            if c.species_list_txt is not None:
-                files.append(c.species_list_txt)
-            item.setData(c.output_dir, _ROLE_FOLDER)
-            item.setData(files, _ROLE_FILES)
-            parent.appendRow([item, QStandardItem("")])
 
-    def iter_file_rows(self) -> Iterator[tuple[QModelIndex, Path, list[Path]]]:
-        """Yield (index_of_column_1, folder, files) for every populated row."""
-        root = self.invisibleRootItem()
-        for row in range(root.rowCount()):
-            item = root.child(row, 0)
-            if item is None:
-                continue
-            folder = item.data(_ROLE_FOLDER)
-            if folder is None:
-                continue
-            files = item.data(_ROLE_FILES) or []
-            files_index = self.index(item.row(), 1, QModelIndex())
-            yield files_index, folder, list(files)
+def _item(text: str, sort_key: object, path: Path | None, tooltip: str | None = None) -> QStandardItem:
+    item = QStandardItem(text)
+    item.setEditable(False)  # a double-click must reach the panel, not open an editor
+    item.setData(sort_key, _SORT_ROLE)
+    item.setData(path, PATH_ROLE)
+    item.setToolTip(tooltip if tooltip is not None else str(path))
+    return item

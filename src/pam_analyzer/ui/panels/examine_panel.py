@@ -212,6 +212,17 @@ class ExaminePanel(QWidget):
     def _reload_current_campaign(self) -> None:
         self._load_campaign(self.ui.campaign_combo.currentIndex())
 
+    def show_campaign(self, name: str) -> None:
+        """Pick the campaign called name as the user would, which keeps the column filters and sort.
+
+        An unknown name or the campaign already shown changes nothing.
+        """
+        row = self._campaigns.row_of(name)
+        if self._campaigns.campaign(row) is None or row == self.ui.campaign_combo.currentIndex():
+            return
+        self.ui.campaign_combo.setCurrentIndex(row)
+        self._on_campaign_selected(row)
+
     # handlers
 
     def _on_campaign_selected(self, index: int) -> None:

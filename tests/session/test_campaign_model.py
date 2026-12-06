@@ -339,3 +339,26 @@ def test_invariant_10_a_delete_updates_the_settings_before_any_view_sees_the_row
     model.delete(model.campaign(model.row_of("alpha")))
 
     assert seen == [None]
+
+
+@pytest.fixture
+def refreshes(monkeypatch, services: Services, model: CampaignModel) -> list[str]:
+    """Each inventory refresh the campaign changes start, by inventory."""
+    seen: list[str] = []
+    inventory = services.project.inventory
+    monkeypatch.setattr(inventory, "refresh_audio", lambda: seen.append("audio"))
+    monkeypatch.setattr(inventory, "refresh_analysis", lambda: seen.append("analysis"))
+    return seen
+
+
+def test_a_settings_only_save_refreshes_no_inventory(model: CampaignModel, refreshes: list[str]) -> None:
+    model.update(model.campaign(model.row_of("beta")), "beta", FilterMode.LOCATION, LatLon(1.0, 2.0), "", "")
+    assert refreshes == []
+
+
+def test_creating_renaming_and_deleting_refresh_both_inventories(model: CampaignModel, refreshes: list[str]) -> None:
+    model.create("gamma", FilterMode.LOCATION, HERE, "", "")
+    model.rename(model.campaign(model.row_of("gamma")), "delta")
+    model.update(model.campaign(model.row_of("delta")), "epsilon", FilterMode.LOCATION, HERE, "", "")
+    model.delete(model.campaign(model.row_of("epsilon")))
+    assert refreshes == ["audio", "analysis"] * 4

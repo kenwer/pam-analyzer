@@ -1,21 +1,19 @@
 """BirdNET panel: configure analysis settings, run, and review results."""
 
 import html
-from collections import Counter
 from collections.abc import Mapping
 from enum import IntEnum
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QModelIndex, QPoint, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
-    QHBoxLayout,
+    QMenu,
     QMessageBox,
     QStyle,
     QStyleOptionComboBox,
-    QToolButton,
     QWidget,
 )
 
@@ -36,7 +34,7 @@ from ...session import Project
 from ...widgets.no_hover_style import disable_item_hover
 from ..links import link
 from ..models.all_campaigns_proxy import AllCampaignsProxy
-from ..models.birdnet_results_model import BirdnetResultsModel
+from ..models.birdnet_results_model import PATH_ROLE, BirdnetResultsModel
 from ..toasts import show_success_toast, show_warning_toast
 from .model_status_widget import ModelStatusWidget, to_mb
 from .ui_birdnet_panel import Ui_BirdNetPanel
@@ -52,6 +50,7 @@ class _StatusPage(IntEnum):
 
 class BirdNetPanel(QWidget):
     showResultsRequested = Signal()  # the finished-run toast's link
+    campaignActivated = Signal(str)  # a double-clicked results row, by campaign name
 
     def __init__(
         self,
@@ -76,9 +75,9 @@ class BirdNetPanel(QWidget):
         self._runner: AnalysisRunner = runners[self._runner_key]
         self._analysis = analysis
         self._results_model = BirdnetResultsModel(self)
-        self.ui.results_tree.setModel(self._results_model)
-        self.ui.results_tree.header().setStretchLastSection(True)
-        disable_item_hover(self.ui.results_tree)
+        self.ui.results_table.setModel(self._results_model)
+        self.ui.results_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        disable_item_hover(self.ui.results_table)
 
         self._model_status = ModelStatusWidget(self.ui.model_status_host)
         self.ui.model_status_layout.addWidget(self._model_status)
@@ -152,6 +151,10 @@ class BirdNetPanel(QWidget):
         for signal in (self._campaigns.rowsInserted, self._campaigns.rowsRemoved, self._campaigns.dataChanged):
             signal.connect(self._render_campaign_caption)
         self._inventory.analysisChanged.connect(self._on_analysis_inventory_changed)
+        # The table has a row per campaign, the caption above follows the proxy
+        source = self._project.campaigns
+        for signal in (source.rowsInserted, source.rowsRemoved, source.dataChanged):
+            signal.connect(self._render_analysis_inventory)
         # A reset inventory is not announced, so render it once the project is in place
         self._project.opened.connect(self._render_analysis_inventory)
         self._project.closed.connect(self._render_analysis_inventory)
@@ -161,6 +164,8 @@ class BirdNetPanel(QWidget):
         self.ui.model_combo.activated.connect(self._on_model_activated)
         self.ui.campaign_combo.currentIndexChanged.connect(self._render_campaign_caption)
         self.ui.run_button.clicked.connect(self._on_run_clicked)
+        self.ui.results_table.customContextMenuRequested.connect(self._on_results_context_menu)
+        self.ui.results_table.doubleClicked.connect(self._on_result_double_clicked)
         self._analysis.phaseChanged.connect(self._on_phase_changed)
         self._analysis.progress.connect(self._on_progress)
         self._analysis.installProgress.connect(self._on_install_progress)
@@ -342,8 +347,7 @@ class BirdNetPanel(QWidget):
         if self._analysis.phase is not RunPhase.IDLE:
             return
         if not results.campaigns:
-            self._results_model.clear()
-            self._results_model.setHorizontalHeaderLabels(["Name", "Files"])
+            self._results_model.set_result((), results, ())
             self.ui.summary_label.clear()
             self._set_status_page(_StatusPage.IDLE)
         else:
@@ -351,70 +355,54 @@ class BirdNetPanel(QWidget):
             self._set_status_page(_StatusPage.RESULTS)
 
     def _render_results(self, result: AnalysisInventory) -> None:
-        self._results_model.set_result(result)
-        self.ui.results_tree.expandAll()
-        self._populate_row_widgets()
-        self.ui.summary_label.setText(self._build_summary(result))
+        campaigns = ((c.name, c.folder) for c in self._project.campaigns.campaigns)
+        self._results_model.set_result(campaigns, result, self._runners)
+        table = self.ui.results_table
+        header = table.horizontalHeader()
+        # A refilled model is unsorted, while the header still shows the user's last sort
+        column = header.sortIndicatorSection()
+        column = column if 0 <= column < self._results_model.columnCount() else 0
+        table.sortByColumn(column, header.sortIndicatorOrder())
+        table.resizeColumnsToContents()
+        self.ui.summary_label.setText(_build_summary(result))
 
-    def _populate_row_widgets(self) -> None:
-        """Attach file-button rows to column 1 of each tree row."""
+    def _results_menu(self, index: QModelIndex) -> QMenu | None:
+        """The menu of a results cell, None for a cell without a path."""
+        path = index.data(PATH_ROLE)
+        if path is None:
+            return None
+        menu = QMenu(self)
+        if index.column() == 0:
+            menu.addAction("Open Folder", lambda: self._open_path(path))
+            return menu
+        menu.addAction("Open CSV", lambda: self._open_path(path))
+        menu.addSeparator()
+        campaign = index.siblingAtColumn(0).data()
+        model_key = self._results_model.headerData(index.column(), Qt.Orientation.Horizontal)
+        menu.addAction("Move CSV to Trash…", lambda: self._trash_csv(path, campaign, model_key))
+        return menu
 
-        def files_widget(folder: Path, files: list[Path]) -> QWidget:
-            container = QWidget(self.ui.results_tree)
-            layout = QHBoxLayout(container)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(2)
-            folder_btn = QToolButton(container)
-            folder_btn.setText("📁")
-            folder_btn.setToolTip(f"Open folder: {folder}")
-            folder_btn.setAutoRaise(True)
-            folder_btn.clicked.connect(lambda _=False, p=folder: self._open_path(p))
-            layout.addWidget(folder_btn)
-            for f in files:
-                if not f.exists():
-                    continue
-                btn = QToolButton(container)
-                btn.setText(f.name)
-                btn.setAutoRaise(True)
-                btn.setToolTip(str(f))
-                btn.clicked.connect(lambda _=False, p=f: self._open_path(p))
-                layout.addWidget(btn)
-            layout.addStretch(1)
-            return container
+    def _trash_csv(self, csv: Path, campaign: str, model_key: str) -> None:
+        text = f"Move the {model_key} detections of {campaign} to the trash?"
+        if reviewed := self._project.save_and_count_reviews(csv):
+            text += f"\n\nThe file holds {_plural(reviewed, 'reviewed detection')}."
+        if not ask_application_modal(self, "Move CSV to Trash?", text):
+            return
+        try:
+            self._project.trash_detections_csv(csv)
+        except OSError as exc:
+            show_warning_toast(self.window(), "Move CSV to Trash", str(exc))
 
-        for index, folder, files in self._results_model.iter_file_rows():
-            self.ui.results_tree.setIndexWidget(index, files_widget(folder, files))
-        self.ui.results_tree.resizeColumnToContents(0)
+    @Slot(QPoint)
+    def _on_results_context_menu(self, pos: QPoint) -> None:
+        table = self.ui.results_table
+        if (menu := self._results_menu(table.indexAt(pos))) is not None:
+            menu.exec(table.viewport().mapToGlobal(pos))
+            menu.deleteLater()
 
-    def _build_summary(self, result: AnalysisInventory) -> str:
-        total_det = sum(c.detection_count for c in result.campaigns)
-        parts = [f"{total_det:,} detections"]
-        if len(result.campaigns) > 1:
-            parts.append(f"{len(result.campaigns)} CSVs")
-        return "  ·  ".join(parts) + self._model_breakdown(result)
-
-    def _model_breakdown(self, result: AnalysisInventory) -> str:
-        """Per-model detections and CSV counts, appended when the results span
-        more than one model (e.g. a campaign analyzed by both BirdNET and
-        Perch). Suppressed for a single model, where each cell would just
-        repeat the headline totals. Ordered by detection count, highest first.
-
-        One CSV is written per campaign per model, so a model's CSV count is
-        just how many campaign results carry its model_key.
-        """
-        det_by_model: Counter[str] = Counter()
-        csv_by_model: Counter[str] = Counter()
-        for c in result.campaigns:
-            det_by_model[c.model_key] += c.detection_count
-            csv_by_model[c.model_key] += 1
-        if len(det_by_model) < 2:
-            return ""
-        order = sorted(det_by_model, key=lambda m: (-det_by_model[m], m))
-        cells = "]   [".join(
-            f"{m or 'unknown'}: {_plural(det_by_model[m], 'detection')}, {_plural(csv_by_model[m], 'CSV')}"
-            for m in order
-        )
-        return f"        [{cells}]"
+    @Slot(QModelIndex)
+    def _on_result_double_clicked(self, index: QModelIndex) -> None:
+        self.campaignActivated.emit(index.siblingAtColumn(0).data())
 
     def _open_path(self, path: Path | None) -> None:
         if path is None:
@@ -440,6 +428,12 @@ def ask_application_modal(parent: QWidget, title: str, text: str) -> bool:
         return box.exec() == QMessageBox.StandardButton.Yes
     finally:
         box.deleteLater()
+
+
+def _build_summary(result: AnalysisInventory) -> str:
+    """Total detections and CSV count over every campaign and model. One CSV per campaign and model."""
+    total = sum(c.detection_count for c in result.campaigns)
+    return f"{_plural(total, 'detection')}, {_plural(len(result.campaigns), 'CSV file')}"
 
 
 def _plural(n: int, noun: str) -> str:

@@ -646,6 +646,21 @@ def test_the_tabs_lock_while_an_exclusive_activity_runs(window: RecordingWindow,
     assert all(tab_bar.isTabEnabled(i) for i in range(tab_bar.count()))
 
 
+def test_an_activated_results_campaign_opens_examine_unless_the_tabs_are_locked(
+    window: RecordingWindow, services: Services
+) -> None:
+    tabs = window.ui.tab_widget
+    activity = services.tasks.begin_activity("analysis", scope=TaskScope.PROJECT, exclusive=True)
+    assert activity is not None
+    current = tabs.currentWidget()
+    window._birdnet_panel.campaignActivated.emit("alpha")
+    assert tabs.currentWidget() is current
+
+    activity.end()
+    window._birdnet_panel.campaignActivated.emit("alpha")
+    assert tabs.currentWidget() is window._examine_panel
+
+
 def test_notifier_messages_reach_the_status_bar_and_errors_a_toast(
     window: RecordingWindow, services: Services, toasts
 ) -> None:

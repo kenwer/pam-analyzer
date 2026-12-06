@@ -12,7 +12,11 @@
   - added audio output control menu with:
     - a Slider do adjust the volume and/or mute
     - a list of audio output device to choose from
+- Double-clicking a result on the BirdNET panel opens its campaign on the Examine panel.
+- Right-clicking a result on the BirdNET panel opens its CSV or campaign folder.
+- A detections CSV can be moved to the trash from the BirdNET panel.
 ### Changed
+- The BirdNET panel lists each campaign once, with a detections column per model.
 - A seek in the audio player keeps playing past the end of the detection.
 - Analyses run faster with all three models.
 - The update dialog lists the changes of every release since the installed version.

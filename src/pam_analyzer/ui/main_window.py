@@ -126,6 +126,7 @@ class MainWindow(QMainWindow):
         self._birdnet_panel.showResultsRequested.connect(
             lambda: self.ui.tab_widget.setCurrentWidget(self._examine_panel)
         )
+        self._birdnet_panel.campaignActivated.connect(self._examine_campaign)
 
         self._wire_actions()
         self._wire_state()
@@ -342,6 +343,13 @@ class MainWindow(QMainWindow):
             self.ui.status_bar.showMessage(f"{label[:1].upper()}{label[1:]} running...", 0)
         else:
             self.ui.status_bar.clearMessage()
+
+    def _examine_campaign(self, name: str) -> None:
+        # An exclusive activity locks the other tabs, and switching would bypass that lock
+        if self._tasks.exclusive_activity:
+            return
+        self._examine_panel.show_campaign(name)
+        self.ui.tab_widget.setCurrentWidget(self._examine_panel)
 
     def _update_tab_lock(self) -> None:
         locked = bool(self._tasks.exclusive_activity)

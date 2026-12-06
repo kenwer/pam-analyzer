@@ -6,6 +6,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QModelIndex, Qt
+from PySide6.QtGui import QAction
 
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import (
@@ -23,6 +25,8 @@ from pam_analyzer.domain import (
 from pam_analyzer.infrastructure.http_download import DownloadCancelled, DownloadError
 from pam_analyzer.orchestrators import RunPhase
 from pam_analyzer.session import Project
+from pam_analyzer.session import project as project_module
+from pam_analyzer.ui.models.birdnet_results_model import PATH_ROLE
 from pam_analyzer.ui.panels import birdnet_panel
 from pam_analyzer.ui.panels.birdnet_panel import BirdNetPanel, _campaign_names_caption, ask_application_modal
 from tests.conftest import ALT_MODEL_KEY, DEFAULT_MODEL_KEY, FAKE_MODEL_INFO
@@ -510,9 +514,7 @@ def test_loads_previous_results_from_disk(qtbot, services, tmp_path: Path, load_
 
     assert panel.ui.status_stack.currentIndex() == 2  # page_results
     assert len(services.project.inventory.analysis.campaigns) == 1
-    # A single model carries no per-model breakdown (it would repeat the total).
-    assert "3 detections" in panel.ui.summary_label.text()
-    assert "[" not in panel.ui.summary_label.text()
+    assert panel.ui.summary_label.text() == "3 detections, 1 CSV file"
 
 
 def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, services, tmp_path: Path, load_project, make_panel):
@@ -520,8 +522,7 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, services, tmp_pat
 
     A campaign analyzed before the move to BirdNET v3.0 still holds its
     BirdNET-2.4 and Perch-2.0 files. Those are never rewritten, so the panel
-    has to keep reading them. The Model column and the filename suffix are
-    what tell the user which model each row came from.
+    has to keep reading them, each in its model's column.
     """
     proj = ProjectSettings(folder=tmp_path / "dual")
     proj.save()
@@ -538,10 +539,9 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, services, tmp_pat
     qtbot.addWidget(panel)
     load_project(proj.folder)
 
-    # Both rows visible: 1 (BirdNET 2.4) + 2 (Perch) = 3 detections, even
-    # though neither model ships any more.
-    assert "3 detections" in panel.ui.summary_label.text()
-    assert panel._results_model.rowCount() == 2
+    assert panel.ui.summary_label.text() == "3 detections, 2 CSV files"
+    # The shipped models keep their columns, the retired Perch 2.0 gets one for its CSV
+    assert _table(panel) == [["Campaign", DEFAULT_MODEL_KEY, ALT_MODEL_KEY, "Perch-2.0"], ["alpha", "1", "-", "2"]]
 
 
 def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Path, load_project, make_panel):
@@ -589,12 +589,196 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Pa
 
     # Both CSVs are present: 2 BirdNET detections + 1 Perch = 3.
     assert panel.ui.status_stack.currentIndex() == 2  # page_results
-    assert panel._results_model.rowCount() == 2
-    # The summary breaks the totals down per model (ordered by count), and
-    # singularizes "1 detection" / "1 CSV".
-    text = panel.ui.summary_label.text()
-    assert "3 detections  ·  2 CSVs" in text
-    assert "[BirdNET-2.4: 2 detections, 1 CSV]   [Perch-2.0: 1 detection, 1 CSV]" in text
+    assert _table(panel) == [["Campaign", DEFAULT_MODEL_KEY, ALT_MODEL_KEY, "Perch-2.0"], ["alpha", "2", "-", "1"]]
+    assert panel.ui.summary_label.text() == "3 detections, 2 CSV files"
+
+
+def _table(panel: BirdNetPanel) -> list[list[str]]:
+    """The results header and rows as shown, in the view's sort order."""
+    model = panel._results_model
+    header = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())]
+    rows = [[model.index(r, c).data() for c in range(model.columnCount())] for r in range(model.rowCount())]
+    return [header, *rows]
+
+
+def _write_csv(folder: Path, model_key: str, rows: int) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "campaign.toml").touch()
+    csv_path = folder / f"detections-{model_key}.csv"
+    csv_path.write_text("Species,Confidence\n" + "Robin,0.9\n" * rows, encoding="utf-8")
+    return csv_path
+
+
+@pytest.fixture
+def two_model_panel(qtbot, tmp_path: Path, load_project, make_panel) -> BirdNetPanel:
+    """beta analyzed with both models, alpha only with the default one."""
+    folder = tmp_path / "pivot"
+    ProjectSettings(folder=folder).save()
+    _write_csv(folder / "beta", DEFAULT_MODEL_KEY, rows=9)
+    _write_csv(folder / "beta", ALT_MODEL_KEY, rows=2)
+    _write_csv(folder / "alpha", DEFAULT_MODEL_KEY, rows=10)
+    panel = make_panel()
+    qtbot.addWidget(panel)
+    load_project(folder)
+    return panel
+
+
+def test_results_show_one_row_per_campaign_and_a_column_per_model(two_model_panel: BirdNetPanel):
+    keys = sorted([DEFAULT_MODEL_KEY, ALT_MODEL_KEY])
+    counts = {"alpha": {DEFAULT_MODEL_KEY: "10", ALT_MODEL_KEY: "-"}, "beta": {DEFAULT_MODEL_KEY: "9", ALT_MODEL_KEY: "2"}}
+    assert _table(two_model_panel) == [
+        ["Campaign", *keys],
+        *([name, *(counts[name][k] for k in keys)] for name in ("alpha", "beta")),
+    ]
+    assert two_model_panel.ui.summary_label.text() == "21 detections, 3 CSV files"
+
+
+def test_a_campaign_not_analyzed_with_a_model_has_no_path(two_model_panel: BirdNetPanel):
+    model = two_model_panel._results_model
+    column = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())].index(ALT_MODEL_KEY)
+    dash = model.index(0, column)
+    assert dash.data() == "-"
+    assert dash.data(PATH_ROLE) is None
+    assert dash.data(Qt.ItemDataRole.ToolTipRole) == f"Not analyzed with {ALT_MODEL_KEY}"
+    assert two_model_panel._results_menu(dash) is None
+
+
+def test_results_sort_counts_as_numbers(two_model_panel: BirdNetPanel):
+    model = two_model_panel._results_model
+    column = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())].index(DEFAULT_MODEL_KEY)
+    two_model_panel.ui.results_table.sortByColumn(column, Qt.SortOrder.DescendingOrder)
+    # As text, "9" would sort above "10"
+    assert [model.index(r, column).data() for r in range(2)] == ["10", "9"]
+
+
+def test_a_refresh_keeps_the_users_sort(qtbot, two_model_panel: BirdNetPanel):
+    two_model_panel.ui.results_table.sortByColumn(0, Qt.SortOrder.DescendingOrder)
+    two_model_panel._render_analysis_inventory()
+    assert [row[0] for row in _table(two_model_panel)[1:]] == ["beta", "alpha"]
+
+
+def test_results_menu_opens_the_campaign_folder_or_the_models_csv(two_model_panel: BirdNetPanel, monkeypatch):
+    opened: list[Path] = []
+    monkeypatch.setattr(two_model_panel, "_open_path", opened.append)
+    model = two_model_panel._results_model
+    column = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())].index(ALT_MODEL_KEY)
+
+    for index, label in ((model.index(1, 0), "Open Folder"), (model.index(1, column), "Open CSV")):
+        _menu_action(two_model_panel, index, label).trigger()
+
+    folder = two_model_panel._project.folder
+    assert folder is not None
+    beta = folder / "beta"
+    assert opened == [beta, beta / f"detections-{ALT_MODEL_KEY}.csv"]
+
+
+def _menu_action(panel: BirdNetPanel, index: QModelIndex, label: str) -> QAction:
+    menu = panel._results_menu(index)
+    assert menu is not None
+    [action] = [a for a in menu.actions() if a.text() == label]
+    return action
+
+
+def _alt_model_cell(panel: BirdNetPanel, campaign_row: int = 1) -> QModelIndex:
+    model = panel._results_model
+    column = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())].index(ALT_MODEL_KEY)
+    return model.index(campaign_row, column)
+
+
+@pytest.fixture
+def trash(monkeypatch) -> list[Path]:
+    """Record each file moved to the trash and delete it, so no test fills the real trash."""
+    trashed: list[Path] = []
+
+    def move_to_trash(path: Path) -> bool:
+        trashed.append(path)
+        path.unlink()
+        return True
+
+    monkeypatch.setattr(project_module, "move_to_trash", move_to_trash)
+    return trashed
+
+
+def test_the_campaign_menu_offers_no_trash(two_model_panel: BirdNetPanel):
+    menu = two_model_panel._results_menu(two_model_panel._results_model.index(1, 0))
+    assert menu is not None
+    assert [a.text() for a in menu.actions()] == ["Open Folder"]
+
+
+def test_trashing_a_csv_asks_with_its_reviews_and_clears_its_cell(
+    qtbot, two_model_panel: BirdNetPanel, trash: list[Path], monkeypatch
+):
+    folder = two_model_panel._project.folder
+    assert folder is not None
+    csv_path = folder / "beta" / f"detections-{ALT_MODEL_KEY}.csv"
+    csv_path.write_text("Species,Confidence,Verified\nRobin,0.9,yes\nWren,0.8,\n", encoding="utf-8")
+    asked: list[str] = []
+    monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda _p, _title, text: asked.append(text) or True)
+
+    with qtbot.waitSignal(two_model_panel._inventory.analysisChanged, timeout=5000):
+        _menu_action(two_model_panel, _alt_model_cell(two_model_panel), "Move CSV to Trash…").trigger()
+
+    assert asked == [f"Move the {ALT_MODEL_KEY} detections of beta to the trash?\n\nThe file holds 1 reviewed detection."]
+    assert trash == [csv_path]
+    assert _alt_model_cell(two_model_panel).data() == "-"
+
+
+def test_cancelling_the_trash_question_keeps_the_csv(two_model_panel: BirdNetPanel, trash: list[Path], monkeypatch):
+    asked: list[str] = []
+    monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda _p, _title, text: asked.append(text) is not None)
+
+    _menu_action(two_model_panel, _alt_model_cell(two_model_panel), "Move CSV to Trash…").trigger()
+
+    # Without reviews the question names only the file
+    assert asked == [f"Move the {ALT_MODEL_KEY} detections of beta to the trash?"]
+    assert trash == []
+
+
+def test_a_csv_that_cannot_be_trashed_toasts(two_model_panel: BirdNetPanel, monkeypatch, toasts):
+    monkeypatch.setattr(project_module, "move_to_trash", lambda _path: False)
+    monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda *_args: True)
+
+    _menu_action(two_model_panel, _alt_model_cell(two_model_panel), "Move CSV to Trash…").trigger()
+
+    assert [t[:3] for t in toasts] == [
+        ("warning", "Move CSV to Trash", f"Could not move detections-{ALT_MODEL_KEY}.csv to the trash.")
+    ]
+
+
+def test_a_campaign_without_csvs_has_a_row_of_dashes(qtbot, panel: BirdNetPanel, state: Project):
+    _finish(qtbot, panel, _make_completed_outcome(state, count=5))
+    assert _table(panel) == [["Campaign", DEFAULT_MODEL_KEY, ALT_MODEL_KEY], ["alpha", "5", "-"], ["beta", "-", "-"]]
+    assert panel.ui.summary_label.text() == "5 detections, 1 CSV file"
+
+
+def test_a_created_campaign_gets_a_row_at_once(two_model_panel: BirdNetPanel):
+    two_model_panel._project.campaigns.create("gamma", FilterMode.LIST, None, "", "")
+    assert _table(two_model_panel)[1:] == [["alpha", "10", "-"], ["beta", "9", "2"], ["gamma", "-", "-"]]
+
+
+def test_a_deleted_campaign_leaves_the_table_and_the_totals(qtbot, two_model_panel: BirdNetPanel):
+    campaigns = two_model_panel._project.campaigns
+    with qtbot.waitSignal(two_model_panel._inventory.analysisChanged, timeout=5000):
+        campaigns.delete(campaigns.campaign(campaigns.row_of("beta")))
+        # The row goes before the inventory refresh lands
+        assert [row[0] for row in _table(two_model_panel)[1:]] == ["alpha"]
+    assert two_model_panel.ui.summary_label.text() == "10 detections, 1 CSV file"
+
+
+def test_a_renamed_campaign_keeps_its_counts(qtbot, two_model_panel: BirdNetPanel):
+    campaigns = two_model_panel._project.campaigns
+    with qtbot.waitSignal(two_model_panel._inventory.analysisChanged, timeout=5000):
+        campaigns.rename(campaigns.campaign(campaigns.row_of("beta")), "delta")
+    assert _table(two_model_panel)[1:] == [["alpha", "10", "-"], ["delta", "9", "2"]]
+
+
+def test_double_clicking_a_result_activates_its_campaign(qtbot, two_model_panel: BirdNetPanel):
+    index = two_model_panel._results_model.index(1, 1)
+    # An editable item would open an editor on double-click instead
+    assert not index.flags() & Qt.ItemFlag.ItemIsEditable
+    with qtbot.waitSignal(two_model_panel.campaignActivated) as signal:
+        two_model_panel.ui.results_table.doubleClicked.emit(index)
+    assert signal.args == ["beta"]
 
 
 def test_project_switch_clears_stale_results(
