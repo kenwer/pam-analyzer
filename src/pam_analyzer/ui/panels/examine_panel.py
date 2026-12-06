@@ -217,8 +217,11 @@ class ExaminePanel(QWidget):
 
         An unknown name or the campaign already shown changes nothing.
         """
+        # Asked of the source, as the proxy maps an unknown name to "All campaigns"
+        if self._project.campaigns.row_of(name) < 0:
+            return
         row = self._campaigns.row_of(name)
-        if self._campaigns.campaign(row) is None or row == self.ui.campaign_combo.currentIndex():
+        if row == self.ui.campaign_combo.currentIndex():
             return
         self.ui.campaign_combo.setCurrentIndex(row)
         self._on_campaign_selected(row)
