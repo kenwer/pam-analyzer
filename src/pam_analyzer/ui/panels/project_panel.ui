@@ -275,19 +275,6 @@
           </property>
          </spacer>
         </item>
-        <item row="2" column="0">
-         <spacer name="lang_bottom_spacer">
-          <property name="orientation">
-           <enum>Qt::Orientation::Vertical</enum>
-          </property>
-          <property name="sizeHint" stdset="0">
-           <size>
-            <width>20</width>
-            <height>0</height>
-           </size>
-          </property>
-         </spacer>
-        </item>
        </layout>
       </item>
       <item>
