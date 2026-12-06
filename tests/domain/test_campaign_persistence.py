@@ -65,26 +65,6 @@ def test_rename_keeps_detection_csvs_valid(audio_root):
     assert (audio_root / detection.file).parent == renamed.folder / "MSD-1" / "week_08"
 
 
-def test_audio_totals_counts_by_extension(audio_root):
-    c = _new_campaign(audio_root, "with-audio")
-    c.create()
-    (c.folder / "a.wav").write_bytes(b"")
-    (c.folder / "b.WAV").write_bytes(b"")  # uppercase should match
-    (c.folder / "c.flac").write_bytes(b"")
-    (c.folder / "d.mp3").write_bytes(b"")
-    (c.folder / "notes.txt").write_bytes(b"")  # not audio
-    assert c.audio_totals() == (4, 0)
-
-
-def test_audio_totals_recurse_and_sum_sizes(audio_root):
-    c = _new_campaign(audio_root, "with-sub")
-    c.create()
-    sub = c.folder / "subdir"
-    sub.mkdir()
-    (sub / "deep.wav").write_bytes(b"RIFF")
-    assert c.audio_totals() == (1, 4)
-
-
 def test_load_after_save(audio_root):
     c = _new_campaign(audio_root, "roundtrip", LatLon(51.5, -0.1))
     c.create()

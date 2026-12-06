@@ -42,8 +42,9 @@ from ...session import Project
 from ...widgets import MapPickerWidget
 from ..dialogs.folder_import_dialog import FolderImportDialog
 from ..dialogs.import_conflict_dialog import ImportConflictDialog
-from ..models.audio_inventory_tree_model import SIZE_PENDING, AudioInventoryTreeModel, format_bytes
+from ..models.audio_inventory_tree_model import SIZE_PENDING, AudioInventoryTreeModel, format_bytes, format_size
 from ..models.campaign_overview import CampaignOverviewEntry, render_overview
+from ..text import plural
 from ..toasts import open_in_file_manager, show_error_toast, show_info_toast, show_success_toast, show_warning_toast
 from .ui_campaign_detail_widget import Ui_CampaignDetailWidget
 
@@ -57,8 +58,8 @@ class CampaignDetailWidget(QWidget):
     updateRequested = Signal(object, str, object, object, str, str)
     # campaign to delete (after user confirmed on the confirm page)
     deleteRequested = Signal(object)
-    # User clicked Delete on the view page; panel should fetch audio_count
-    # and call show_delete_confirm to enter the confirm page.
+    # User clicked Delete on the view page. The panel fetches the filter texts
+    # and calls show_delete_confirm to enter the confirm page.
     deleteConfirmRequested = Signal(object)
     # User backed out of new/confirm in a way that should drop the selection.
     cancelled = Signal()
@@ -242,8 +243,6 @@ class CampaignDetailWidget(QWidget):
     def show_delete_confirm(
         self,
         campaign: Campaign,
-        audio_count: int,
-        audio_bytes: int,
         species_text: str | None = None,
         must_have_text: str | None = None,
     ) -> None:
@@ -254,10 +253,11 @@ class CampaignDetailWidget(QWidget):
         if must_have_text is not None:
             self._must_have_text = must_have_text
         msg = f'Move campaign "{campaign.name}" to the Trash?'
-        if audio_count:
+        inventory = self._inventory.audio.for_campaign(campaign.name)
+        if inventory is not None and inventory.file_count:
             msg += (
-                f"\nIts {audio_count} audio file(s) ({format_bytes(audio_bytes)}) "
-                "stay on disk until you empty the Trash."
+                f"\nThe Trash keeps its {plural(inventory.file_count, 'audio file')} "
+                f"({format_size(inventory.total_bytes)}) until you empty it."
             )
         self.ui.confirm_label.setText(msg)
         self.ui.stack.setCurrentWidget(self.ui.confirm_page)

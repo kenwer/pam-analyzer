@@ -645,15 +645,21 @@ def test_duplicate_name_check_ignores_unicode_normalization(panel: CampaignsPane
     assert panel._detail._is_valid() is False
 
 
-def test_delete_confirm_page_shows_audio_count_and_size(qtbot, panel: CampaignsPanel, project_with_campaign):
+def test_delete_confirm_page_shows_the_inventory_count_and_size(
+    qtbot, panel: CampaignsPanel, project_with_campaign
+):
     _, campaign = project_with_campaign
-    (campaign.folder / "rec.wav").write_bytes(b"RIFF")
-    index = panel._model.index(0, 0)
-    panel.ui.campaign_list.setCurrentIndex(index)
+    week = campaign.folder / "MSD-TEST" / "week_01"
+    week.mkdir(parents=True)
+    (week / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
+    panel._inventory.refresh_audio()
+    qtbot.waitUntil(lambda: (inv := panel._inventory.audio.for_campaign("alpha")) is not None and inv.total_bytes == 2048)
+
     panel._show_delete_confirm(campaign)
+
     assert panel._detail.ui.stack.currentWidget() is panel._detail.ui.confirm_page
     assert panel._detail.ui.confirm_label.text() == (
-        'Move campaign "alpha" to the Trash?\nIts 1 audio file(s) (4 B) stay on disk until you empty the Trash.'
+        'Move campaign "alpha" to the Trash?\nThe Trash keeps its 1 audio file (2.0 KB) until you empty it.'
     )
 
 

@@ -412,11 +412,8 @@ class CampaignsPanel(QWidget):
         self._return_to_overview()
 
     def _show_delete_confirm(self, campaign: Campaign) -> None:
-        audio_count, audio_bytes = campaign.audio_totals()
         self._detail.show_delete_confirm(
             campaign,
-            audio_count,
-            audio_bytes,
             species_text=self._species_text_for(campaign),
             must_have_text=self._must_have_text_for(campaign),
         )
