@@ -3,8 +3,6 @@
 Tracks recent projects and window geometry across sessions. Project content
 itself is stored in the project folder's pam-analyzer.toml TOML file. This
 module only holds UI/host state. Recent entries are project folder paths.
-Pre-upgrade entries pointing at legacy .pamproj files are kept so the main
-window can offer migration when they are opened.
 """
 
 import logging

@@ -10,7 +10,7 @@ from PySide6.QtCore import QCoreApplication
 
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import ProjectSettings
-from pam_analyzer.infrastructure import LegacyProject, ProjectLoadResult, load_legacy
+from pam_analyzer.infrastructure import ProjectLoadResult
 from pam_analyzer.runtime import TaskContext, TaskScope
 from pam_analyzer.session import Project
 from pam_analyzer.session import project as project_module
@@ -266,52 +266,6 @@ def test_invariant_9_one_project_load_at_a_time(
     assert errors == ["Failed to open first: drive released"]
     assert project.open(second.folder)  # the next load is accepted
     qtbot.waitUntil(lambda: not project.loading, timeout=5000)
-
-
-def _legacy(tmp_path: Path) -> LegacyProject:
-    audio_root = tmp_path / "audio"
-    (audio_root / "alpha").mkdir(parents=True)
-    pamproj = tmp_path / "demo.pamproj"
-    root = str(audio_root).replace("\\", "\\\\")
-    pamproj.write_text(f'[project]\naudio_recordings_path = "{root}"\n', encoding="utf-8")
-    return load_legacy(pamproj)
-
-
-def test_migrating_a_legacy_project_leaves_the_open_one_then_opens_the_result(
-    qtbot, services: Services, first: ProjectSettings, tmp_path: Path
-) -> None:
-    project = services.project
-    _open(qtbot, project, first.folder)
-    legacy = _legacy(tmp_path)
-    drained: list[TaskScope] = []
-    services.tasks.draining.connect(drained.append)
-
-    with qtbot.waitSignal(project.opened, timeout=5000):
-        assert project.migrate_legacy(legacy)
-        assert project.loading
-        assert not project.open(first.folder)  # invariant 9
-
-    assert drained == [TaskScope.PROJECT]
-    assert project.folder == legacy.audio_root
-    assert (legacy.audio_root / "pam-analyzer.toml").exists()
-    assert not project.loading
-
-
-def test_a_failed_migration_reports_it_and_keeps_the_open_project(
-    qtbot, services: Services, first: ProjectSettings, tmp_path: Path, errors: list[str], monkeypatch
-) -> None:
-    project = services.project
-    _open(qtbot, project, first.folder)
-
-    def fail(_legacy: LegacyProject) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(project_module, "migrate", fail)
-    assert project.migrate_legacy(_legacy(tmp_path))
-    qtbot.waitUntil(lambda: not project.loading, timeout=5000)
-
-    assert errors == ["disk full"]
-    assert project.folder == first.folder
 
 
 def test_invariant_4_pending_detection_edits_are_written_before_a_load_reads_the_folder(

@@ -9,25 +9,14 @@ from .audio_inventory_discovery import (
 from .birdnet_2_4_runner import Birdnet24Runner
 from .birdnet_3_0_runner import Birdnet30Runner
 from .model_store import models_folder
-from .pamproj_migration import (
-    AudioRootNotFound,
-    LegacyProject,
-    MigrationReport,
-    find_legacy_pamproj,
-    load_legacy,
-    migrate,
-)
 from .perch_runner import PerchRunner
 from .project_loader import ProjectLoadResult, load_project
 from .psutil_sdcard_scanner import PsutilSdCardScanner
 
 __all__ = [
     "AudioImporter",
-    "AudioRootNotFound",
     "Birdnet24Runner",
     "Birdnet30Runner",
-    "LegacyProject",
-    "MigrationReport",
     "PerchRunner",
     "ProjectLoadResult",
     "PsutilSdCardScanner",
@@ -36,9 +25,6 @@ __all__ = [
     "discover_audio_structure",
     "extract_snippet",
     "resolve_audio_sizes",
-    "find_legacy_pamproj",
-    "load_legacy",
     "load_project",
-    "migrate",
     "models_folder",
 ]

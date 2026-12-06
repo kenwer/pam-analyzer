@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QSignalBlocker, Signal, Slot
 
 from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
-from ..infrastructure import LegacyProject, MigrationReport, ProjectLoadResult, load_project, migrate
+from ..infrastructure import ProjectLoadResult, load_project
 from ..runtime import Notifier, TaskRunner, TaskScope
 from .auto_saver import AutoSaver
 from .campaign_model import CampaignModel
@@ -25,11 +25,10 @@ LOADING_MESSAGE = "Already opening a project, please wait."
 class Project(QObject):
     """The open project: its settings and parts, leaving it, and entering the next one.
 
-    Open, create, close and legacy migration all leave the open project
-    through leave(), so none of them can skip a step. While a load or a
-    migration runs, every one of them is refused with a message
-    (invariant 9). Long-lived: switching folders resets it rather than
-    replacing it.
+    Open, create and close all leave the open project through leave(), so
+    none of them can skip a step. While a load runs, every one of them is
+    refused with a message (invariant 9). Long-lived: switching folders
+    resets it rather than replacing it.
 
     Entering a project installs its settings and announces them before the
     parts are reset (invariant 2), and refuses edit() until the parts are in
@@ -65,12 +64,11 @@ class Project(QObject):
         self.campaigns.rowsInserted.connect(self._on_campaign_rows_changed)
         self.campaigns.rowsRemoved.connect(self._on_campaign_rows_changed)
         self.campaigns.dataChanged.connect(self._on_campaign_rows_changed)
-        self._loading = False
         self._entering = False
-        self._loading_folder: Path | None = None
+        self._loading_folder: Path | None = None  # None while no load runs
 
     def _get_loading(self) -> bool:
-        return self._loading
+        return self._loading_folder is not None
 
     def _get_is_open(self) -> bool:
         return self._settings is not None
@@ -124,7 +122,7 @@ class Project(QObject):
 
     def can_leave(self) -> bool:
         """False, after posting why, while a load runs. A view asks this before it prompts."""
-        if self._loading:
+        if self._loading_folder is not None:
             self._notifier.post_message(LOADING_MESSAGE)
             return False
         return True
@@ -177,22 +175,6 @@ class Project(QObject):
         self._enter(None, (), AudioInventory(), None)
         return True
 
-    def migrate_legacy(self, legacy: LegacyProject) -> bool:
-        """Leave the open project, convert legacy on a writing task, then load the result. False if refused.
-
-        Counts as loading from the start, so nothing else opens meanwhile
-        (invariant 9). A failed migration keeps the open project open.
-        """
-        if not self.leave():
-            return False
-        task = self._tasks.start(lambda _context: migrate(legacy), writes=True)
-        if task is None:
-            return False
-        task.succeeded.connect(self._on_migrated)
-        task.failed.connect(self._on_migration_failed)
-        self._set_loading(legacy.audio_root)
-        return True
-
     def _start_load(self, folder: Path) -> bool:
         # Captures only the folder, a value, so the pool thread touches no QObject
         task = self._tasks.start(lambda _context: load_project(folder), writes=False, key=LOAD_KEY)
@@ -200,24 +182,9 @@ class Project(QObject):
             return False
         task.succeeded.connect(self._on_load_succeeded)
         task.failed.connect(self._on_load_failed)
-        self._set_loading(folder)
-        return True
-
-    def _set_loading(self, folder: Path) -> None:
         self._loading_folder = folder
-        if not self._loading:
-            self._loading = True
-            self.stateChanged.emit()
-
-    def _stop_loading(self) -> None:
-        self._loading_folder = None
-        self._loading = False
-
-    def _stay_after_failed_load(self) -> None:
-        """End a load or migration that failed, keeping the open project open."""
-        self._stop_loading()
         self.stateChanged.emit()
-        self.inventory.restart_dropped()
+        return True
 
     def _enter(
         self,
@@ -238,7 +205,7 @@ class Project(QObject):
             self.review.clear()
         finally:
             self._entering = False
-        self._stop_loading()
+        self._loading_folder = None
         self.stateChanged.emit()
         if settings is not None:
             self.opened.emit()
@@ -289,23 +256,7 @@ class Project(QObject):
     @Slot(str)
     def _on_load_failed(self, message: str) -> None:
         name = self._loading_folder.name if self._loading_folder is not None else ""
-        self._stay_after_failed_load()
+        self._loading_folder = None
+        self.stateChanged.emit()
+        self.inventory.restart_dropped()
         self._notifier.post_error("Error", f"Failed to open {name}: {message}")
-
-    @Slot(object)
-    def _on_migrated(self, report: MigrationReport) -> None:
-        _log.debug(
-            "migration finished: project_folder=%s moved_csvs=%d warnings=%d",
-            report.project_folder,
-            report.moved_csvs,
-            len(report.warnings),
-        )
-        if report.warnings:
-            self._notifier.post_error("Migration finished with warnings", "\n".join(report.warnings))
-        if not self._start_load(report.project_folder):
-            self._stay_after_failed_load()
-
-    @Slot(str)
-    def _on_migration_failed(self, message: str) -> None:
-        self._stay_after_failed_load()
-        self._notifier.post_error("Migration failed", message)

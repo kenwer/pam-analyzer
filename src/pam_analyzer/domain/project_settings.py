@@ -1,7 +1,8 @@
 import os
 import tomllib
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
+from typing import Any
 
 import tomli_w
 
@@ -16,25 +17,8 @@ from .values import (
     AnalysisSettings,
 )
 
-
-@dataclass
-class _ProjectToml:
-    """Mirrors the on-disk [project] table exactly.
-
-    The min-confidence and overlap keys keep their historical
-    birdnet_ prefix. Matching the key names older builds (and the legacy
-    .pamproj format) already wrote means no on-disk migration is needed. The
-    domain ProjectSettings drops the prefix. The translation happens in
-    ProjectSettings.from_table and ProjectSettings.save.
-    """
-
-    sdcard_name_pattern: str = "^(MSD-|2MM)"
-    analysis_model: str = DEFAULT_ANALYSIS_MODEL
-    birdnet_min_conf: float = DEFAULT_MIN_CONF
-    birdnet_overlap: float = 0.0
-    preferred_species_lang: str = DEFAULT_SPECIES_LANG
-    snippet_padding_before: float = 0.0
-    snippet_padding_after: float = 0.0
+# Up to v0.5.2 these fields had a birdnet_ prefix. The file keeps those keys so older projects still open.
+_FILE_KEYS = {"min_conf": "birdnet_min_conf", "overlap": "birdnet_overlap"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,45 +65,21 @@ class ProjectSettings:
         )
 
     @classmethod
-    def from_table(cls, folder: Path, table: dict) -> ProjectSettings:
-        """Build a ProjectSettings from a [project] TOML table, dropping unknown keys.
-
-        Shared with the legacy .pamproj migration, whose settings keys are a
-        superset of the current schema, so a new setting only needs to be added
-        here and in _ProjectToml.
-        """
-        valid = {f.name for f in fields(_ProjectToml)}
-        raw = _ProjectToml(**{k: v for k, v in table.items() if k in valid})
-        return cls(
-            folder=folder,
-            sdcard_name_pattern=raw.sdcard_name_pattern,
-            analysis_model=MODEL_SUCCESSORS.get(raw.analysis_model, raw.analysis_model),
-            min_conf=raw.birdnet_min_conf,
-            overlap=raw.birdnet_overlap,
-            preferred_species_lang=raw.preferred_species_lang,
-            snippet_padding_before=raw.snippet_padding_before,
-            snippet_padding_after=raw.snippet_padding_after,
-        )
-
-    @classmethod
     def load(cls, folder: Path) -> ProjectSettings:
+        """Read folder's pam-analyzer.toml. Missing keys take their defaults, unknown keys are dropped."""
         with open(paths.project_toml(folder), "rb") as f:
-            data = tomllib.load(f)
-        project = cls.from_table(folder, data.get("project", {}))
-        return replace(project, examine_view=ExamineView.from_table(data.get("examine")))
+            document = tomllib.load(f)
+        table = document.get("project", {})
+        values: dict[str, Any] = {
+            name: table[key] for name in _PROJECT_TABLE if (key := _FILE_KEYS.get(name, name)) in table
+        }
+        model = values.get("analysis_model", DEFAULT_ANALYSIS_MODEL)
+        values["analysis_model"] = MODEL_SUCCESSORS.get(model, model)
+        return cls(folder=folder, examine_view=ExamineView.from_table(document.get("examine")), **values)
 
     def to_toml(self) -> bytes:
         """The pam-analyzer.toml contents that save writes."""
-        raw = _ProjectToml(
-            sdcard_name_pattern=self.sdcard_name_pattern,
-            analysis_model=self.analysis_model,
-            birdnet_min_conf=self.min_conf,
-            birdnet_overlap=self.overlap,
-            preferred_species_lang=self.preferred_species_lang,
-            snippet_padding_before=self.snippet_padding_before,
-            snippet_padding_after=self.snippet_padding_after,
-        )
-        data = {"project": asdict(raw)}
+        data = {"project": {_FILE_KEYS.get(name, name): getattr(self, name) for name in _PROJECT_TABLE}}
         if self.examine_view != ExamineView():
             data["examine"] = self.examine_view.to_table()
         return tomli_w.dumps(data).encode()
@@ -140,3 +100,7 @@ class ProjectSettings:
         project = cls(folder=folder)
         project.save()
         return project
+
+
+# The fields stored in the [project] table: all but the folder the file lives in and the view in [examine]
+_PROJECT_TABLE = tuple(f.name for f in fields(ProjectSettings) if f.name not in ("folder", "examine_view"))

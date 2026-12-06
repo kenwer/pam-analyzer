@@ -28,13 +28,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..domain import AnalysisRunner, logging_setup, paths, shared_locales
-from ..infrastructure import (
-    AudioRootNotFound,
-    LegacyProject,
-    find_legacy_pamproj,
-    load_legacy,
-    models_folder,
-)
+from ..infrastructure import models_folder
 from ..orchestrators import (
     AnalysisOrchestrator,
     AppUpdateOrchestrator,
@@ -89,8 +83,6 @@ class MainWindow(QMainWindow):
         self._project = project
         self._app_update = app_update
         self._status_activity = ""  # the exclusive activity the persistent status shows
-        # The recent entry of a legacy file being migrated, replaced by its folder once that opens
-        self._migrating_pamproj: tuple[str, Path] | None = None
 
         self._shortcuts_dialog: ShortcutsDialog | None = None
 
@@ -168,7 +160,6 @@ class MainWindow(QMainWindow):
     def _wire_actions(self) -> None:
         self.ui.action_new.triggered.connect(self._on_new)
         self.ui.action_open_project_folder.triggered.connect(self._on_open_project_folder)
-        self.ui.action_open_legacy_pamproj.triggered.connect(self._on_open_legacy_pamproj)
         self.ui.action_close.triggered.connect(self._on_close_project)
         self.ui.action_clear_recent.triggered.connect(self._on_clear_recent)
         self.ui.recent_projects_menu.triggered.connect(self._on_recent_chosen)
@@ -401,39 +392,14 @@ class MainWindow(QMainWindow):
             return
         self._open_folder(Path(folder_str), confirm_create=True)
 
-    def _on_open_legacy_pamproj(self) -> None:
-        """Migrate a legacy .pamproj file wherever it lives.
-
-        Unlike _on_open_project_folder, this doesn't require the file to sit inside the
-        folder being browsed to: the audio root is read from the file
-        itself (with a picker fallback in _migrate_legacy if that path
-        turns out to be stale), so a .pamproj not yet moved into its audio
-        root can still be migrated directly.
-        """
-        if not self._project.can_leave():
-            return
-        file_str, _ = QFileDialog.getOpenFileName(
-            self,
-            "Open legacy project file",
-            self._settings.last_directory,
-            "PAM Analyzer legacy project (*.pamproj)",
-        )
-        if file_str:
-            self._migrate_legacy(Path(file_str))
-
     def _open_folder(self, folder: Path, *, confirm_create: bool) -> None:
-        """Open folder as a project, offering legacy migration or initialization.
+        """Open folder as a project, offering to initialize it if it is not one yet.
 
-        New and Open share this path so a legacy .pamproj folder is detected
-        either way; they differ only in whether initializing a fresh folder
-        needs confirmation.
+        New and Open differ only in whether initializing a fresh folder needs
+        confirmation.
         """
         if paths.project_toml(folder).exists():
             self._open_project(folder)
-            return
-        legacy = find_legacy_pamproj(folder)
-        if legacy is not None:
-            self._migrate_legacy(legacy)
             return
         if confirm_create:
             choice = QMessageBox.question(
@@ -485,8 +451,6 @@ class MainWindow(QMainWindow):
         if self._project.loading:
             return
         self._welcome_panel.clear_loading()
-        if self._migrating_pamproj is not None and self._project.folder != self._migrating_pamproj[1]:
-            self._migrating_pamproj = None  # the migration or its load failed
         # A failed load leaves the open project open
         if self._project.is_open and self.ui.content_stack.currentWidget() is self.ui.welcome_page:
             self._show_tabs()
@@ -497,71 +461,7 @@ class MainWindow(QMainWindow):
         folder = self._project.folder
         if folder is None:
             return
-        if self._migrating_pamproj is not None:
-            self._settings.replace_recent_project(self._migrating_pamproj[0], str(folder))
-            self._migrating_pamproj = None
-            self._rebuild_recent_menu()
-        else:
-            self._remember(folder)
-
-    def _migrate_legacy(self, pamproj_path: Path) -> None:
-        """Offer and run the one-time conversion of a legacy .pamproj project."""
-        try:
-            legacy = load_legacy(pamproj_path)
-        except AudioRootNotFound as exc:
-            legacy = self._relocate_legacy_audio_root(pamproj_path, exc.recorded_path)
-            if legacy is None:
-                return
-        except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Cannot migrate project", str(exc))
-            return
-        choice = QMessageBox.question(
-            self,
-            "Migrate project?",
-            f"'{pamproj_path.name}' uses the old project format.\n\n"
-            f"Migrating will:\n"
-            f"- write {paths.PROJECT_FILENAME} into {legacy.audio_root}\n"
-            f"- move detection CSVs into their campaign folders\n"
-            f"- keep the old file as {pamproj_path.name}.bak\n\n"
-            f"Migrate now?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Yes,
-        )
-        if choice != QMessageBox.StandardButton.Yes:
-            return
-        if not self._confirm_leaving():
-            return
-        with self._wait_cursor():
-            started = self._project.migrate_legacy(legacy)
-        if started:
-            self._migrating_pamproj = (str(pamproj_path), legacy.audio_root)
-            self.ui.content_stack.setCurrentWidget(self.ui.welcome_page)
-            self._welcome_panel.set_loading(legacy.audio_root.name)
-
-    def _relocate_legacy_audio_root(self, pamproj_path: Path, recorded_path: str) -> LegacyProject | None:
-        """Ask the user where the audio now lives when the recorded path isn't there.
-
-        Common after moving a project between machines or remounting a
-        network share under a different path. Returns None when the user
-        cancels or the chosen folder still doesn't check out.
-        """
-        QMessageBox.information(
-            self,
-            "Audio folder not found",
-            f"'{pamproj_path.name}' expects its audio recordings at:\n{recorded_path}\n\n"
-            "That folder isn't available on this machine. Choose where the "
-            "audio now lives to continue migrating.",
-        )
-        folder_str = QFileDialog.getExistingDirectory(
-            self, "Locate the audio recordings folder", str(pamproj_path.parent)
-        )
-        if not folder_str:
-            return None
-        try:
-            return load_legacy(pamproj_path, audio_root=Path(folder_str))
-        except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Cannot migrate project", str(exc))
-            return None
+        self._remember(folder)
 
     def _on_close_project(self) -> None:
         if not self._confirm_leaving():
@@ -624,10 +524,6 @@ class MainWindow(QMainWindow):
         path = Path(path_str)
         if path.is_dir() and paths.project_toml(path).exists():
             self._open_project(path)
-            return
-        if path.is_file() and path.suffix == ".pamproj":
-            # A pre-upgrade recent entry pointing at a legacy project file.
-            self._migrate_legacy(path)
             return
 
         show_warning_toast(

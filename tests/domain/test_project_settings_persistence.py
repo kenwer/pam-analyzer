@@ -51,18 +51,6 @@ def test_load_falls_back_to_defaults_for_missing_keys(tmp_path: Path) -> None:
     assert project.analysis_model == DEFAULT_ANALYSIS_MODEL
 
 
-def test_load_ignores_legacy_path_keys(tmp_path: Path) -> None:
-    paths.project_toml(tmp_path).write_text(
-        "[project]\n"
-        'audio_recordings_path = "/somewhere/else"\n'
-        'detections_output_path = "/elsewhere"\n'
-        "birdnet_min_conf = 0.4\n"
-    )
-    project = ProjectSettings.load(tmp_path)
-    assert project.folder == tmp_path
-    assert project.min_conf == 0.4
-
-
 def test_save_writes_birdnet_prefixed_keys(tmp_path: Path) -> None:
     """Lock the on-disk format: the file uses birdnet_ keys, not the plain
     domain field names, so existing project files stay readable."""
@@ -84,23 +72,16 @@ def test_a_project_file_with_extra_languages_still_loads_and_drops_them_on_save(
         assert "birdnet_locales" not in tomllib.load(f)["project"]
 
 
-def test_a_project_file_naming_the_old_axis_setting_still_loads(tmp_path):
-    """from_table filters to known keys, so a stale analysis_taxonomy is
-    ignored rather than raising. No migration code is needed.
-    """
-    project = ProjectSettings.from_table(
-        tmp_path,
-        {"analysis_taxonomy": "BirdNET-2.4", "analysis_model": "BirdNET-2.4"},
+def test_load_drops_keys_older_builds_wrote(tmp_path: Path) -> None:
+    paths.project_toml(tmp_path).write_text(
+        '[project]\nanalysis_taxonomy = "BirdNET-2.4"\nanalysis_model = "BirdNET-2.4"\naudio_recordings_path = "/x"\n'
     )
-
-    assert project.analysis_model == "BirdNET-2.4"
-    assert not hasattr(project, "analysis_taxonomy")
+    assert ProjectSettings.load(tmp_path) == ProjectSettings(folder=tmp_path, analysis_model="BirdNET-2.4")
 
 
-def test_a_project_saved_on_the_v3_preview_opens_on_the_final_v3(tmp_path):
-    project = ProjectSettings.from_table(tmp_path, {"analysis_model": "BirdNET-3.0-preview3.1"})
-
-    assert project.analysis_model == "BirdNET-3.0"
+def test_a_project_saved_on_the_v3_preview_opens_on_the_final_v3(tmp_path: Path) -> None:
+    paths.project_toml(tmp_path).write_text('[project]\nanalysis_model = "BirdNET-3.0-preview3.1"\n')
+    assert ProjectSettings.load(tmp_path).analysis_model == "BirdNET-3.0"
 
 
 def test_a_project_without_an_examine_table_gets_the_default_view(tmp_path: Path) -> None:

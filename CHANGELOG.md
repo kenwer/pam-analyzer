@@ -24,6 +24,8 @@
 - [Dev] pyright type-checks `src` and `tests` in standard mode.
 - [Dev] `poe lint` also runs ty through `uv check`.
 - [Dev] Upgrade dependencies.
+### Removed
+- Legacy `.pamproj` project files can no longer be migrated.
 ### Fixed
 - The columns menu no longer toggles the wrong column when an analysis adds a column while it is open.
 - Opening a project without campaigns no longer shows the previous project's detections.

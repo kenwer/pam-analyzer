@@ -654,21 +654,3 @@ def test_notifier_messages_reach_the_status_bar_and_errors_a_toast(
 
     services.notifier.post_error("Could not save", "disk full")
     assert toasts[-1][:3] == ("error", "Could not save", "disk full")
-
-
-def test_a_migrated_legacy_project_replaces_its_recent_entry_once_it_opens(
-    qtbot, window: RecordingWindow, tmp_path: Path, monkeypatch
-) -> None:
-    audio_root = tmp_path / "audio"
-    (audio_root / "alpha").mkdir(parents=True)
-    pamproj = tmp_path / "demo.pamproj"
-    root = str(audio_root).replace("\\", "\\\\")
-    pamproj.write_text(f'[project]\naudio_recordings_path = "{root}"\n', encoding="utf-8")
-    window._remember(pamproj)
-    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *_args: main_window.QMessageBox.StandardButton.Yes)
-
-    with qtbot.waitSignal(window._project.opened, timeout=5000):
-        window._migrate_legacy(pamproj)
-
-    assert window._settings.recent_projects == [str(audio_root)]
-    assert window.ui.content_stack.currentWidget() is window.ui.tabs_page
