@@ -9,6 +9,7 @@ import pytest
 import shiboken6
 from PySide6.QtCore import SIGNAL, QCoreApplication, Qt
 from PySide6.QtGui import QGuiApplication, QKeySequence, QSessionManager
+from PySide6.QtTest import QSignalSpy
 
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import AnalysisRunResult, Campaign, FilterMode, ProjectSettings, RunStatus, paths
@@ -519,11 +520,13 @@ def test_deleting_a_closed_window_stops_the_spectrogram_render_thread(qtbot, ser
     spectrogram = w.findChild(SpectrogramWidget)
     assert spectrogram is not None
     render_thread = spectrogram._thread
+    finished = QSignalSpy(render_thread.finished)
     assert w.close()
 
     shiboken6.delete(w)
 
-    assert not render_thread.isRunning()
+    assert finished.count() == 1
+    assert not shiboken6.isValid(render_thread)
 
 
 def test_actions_use_the_platform_shortcuts(window: MainWindow) -> None:

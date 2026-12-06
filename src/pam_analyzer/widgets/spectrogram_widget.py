@@ -187,7 +187,9 @@ class SpectrogramWidget(QWidget):
         self._render_seq: int = 0  # incremented per request; stale responses are discarded
 
         self._worker = _RenderSpectroWorker()
-        self._thread = QThread()
+        # Parented, so it is never owned by Python. PySide's atexit hook deletes
+        # Python-owned QObjects in no fixed order and could delete it while running.
+        self._thread = QThread(self)
         self._worker.moveToThread(self._thread)
         self._request_render.connect(self._worker.process)
         self._worker.ready.connect(self._on_render_ready)
