@@ -505,6 +505,22 @@ def test_the_chosen_campaign_is_restored_on_reopening(qtbot, services, panel: Ex
     assert ProjectSettings.load(project.folder).examine_view.campaign is None
 
 
+def test_the_chosen_campaign_is_restored_into_a_shown_panel(
+    qtbot, services, project: ProjectSettings, load_project
+) -> None:
+    replace(project, examine_view=ExamineView(campaign="beta")).save()
+    panel = ExaminePanel(services.project, AppSettings())
+    qtbot.addWidget(panel)
+    with qtbot.waitExposed(panel):
+        panel.show()
+
+    load_project(project.folder)
+    QCoreApplication.processEvents()
+
+    assert panel.ui.campaign_combo.currentText() == "beta"
+    assert panel._model.rowCount() == 3
+
+
 def test_the_chosen_campaign_follows_a_rename(services, panel: ExaminePanel, project: ProjectSettings) -> None:
     state = panel._project
     combo = panel.ui.campaign_combo

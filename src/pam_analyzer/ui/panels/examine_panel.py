@@ -101,11 +101,11 @@ class ExaminePanel(QWidget):
 
     def _wire_signals(self) -> None:
         self._project.settingsChanged.connect(self._on_settings_changed)
-        self._project.opened.connect(self._reload_current_campaign)
-        # A reset is followed by opened, which reloads
-        self._campaigns.modelReset.connect(self._select_saved_campaign)
+        # Not on modelReset: a shown combo whose model goes from empty to filled
+        # picks its first row after every modelReset slot connected later than setModel.
+        self._project.opened.connect(self._show_saved_campaign)
         for signal in (self._campaigns.rowsInserted, self._campaigns.rowsRemoved, self._campaigns.dataChanged):
-            signal.connect(self._on_campaign_rows_changed)
+            signal.connect(self._show_saved_campaign)
         # A finished analysis rewrote the CSVs, so the user need not bounce the combo to see new rows
         self._inventory.analysisChanged.connect(self._reload_current_campaign)
 
@@ -200,16 +200,12 @@ class ExaminePanel(QWidget):
             self.ui.detections_table.setPlaybackPadding(before, after)
 
     @Slot()
-    def _select_saved_campaign(self) -> None:
+    def _show_saved_campaign(self) -> None:
         # A saved campaign that no longer exists falls back to All campaigns,
         # but stays saved until the user picks another one. A rename or
         # delete has already updated the saved campaign.
         self.ui.campaign_combo.setCurrentIndex(self._campaigns.row_of(self._view().campaign))
-
-    @Slot()
-    def _on_campaign_rows_changed(self) -> None:
-        self._select_saved_campaign()
-        # The model re-read the folders, and a rename or delete dropped the review's store
+        # A project was opened, or the model re-read the folders and a rename or delete dropped the review's store
         self._reload_current_campaign()
 
     @Slot()
