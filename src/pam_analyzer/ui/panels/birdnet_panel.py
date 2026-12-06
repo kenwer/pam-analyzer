@@ -22,8 +22,6 @@ from ...domain import (
     AnalysisProgressSnapshot,
     AnalysisRunner,
     AnalysisRunResult,
-    Campaign,
-    FilterMode,
     InstallProgress,
     ModelInfo,
     ProjectSettings,
@@ -38,8 +36,6 @@ from ..models.birdnet_results_model import PATH_ROLE, BirdnetResultsModel
 from ..toasts import show_success_toast, show_warning_toast
 from .model_status_widget import ModelStatusWidget, to_mb
 from .ui_birdnet_panel import Ui_BirdNetPanel
-
-_CAPTION_CAMPAIGN_NAMES = 3
 
 
 class _StatusPage(IntEnum):
@@ -219,27 +215,12 @@ class BirdNetPanel(QWidget):
             self._set_campaign_caption("")
         elif index < 0:
             self._set_campaign_caption("No campaigns found")
-        elif index == 0:
-            names = [c.name for c in self._campaigns.selected_campaigns(0)]
-            tooltip = "\n".join(names) if len(names) > _CAPTION_CAMPAIGN_NAMES else ""
-            self._set_campaign_caption(_campaign_names_caption(names), tooltip)
         else:
-            self._set_campaign_caption(self._campaign_info_text(self._campaigns.campaign(index)))
+            self._set_campaign_caption("Specifies the scope the Run button runs the model on")
         self._render_run_controls()
 
-    def _set_campaign_caption(self, text: str, tooltip: str = "") -> None:
+    def _set_campaign_caption(self, text: str) -> None:
         self.ui.campaign_caption_label.setText(text)
-        self.ui.campaign_caption_label.setToolTip(tooltip)
-
-    def _campaign_info_text(self, campaign: Campaign | None) -> str:
-        if campaign is None:
-            return ""
-        if campaign.species_filter_mode == FilterMode.LOCATION and campaign.location:
-            loc = campaign.location
-            ns = "N" if loc.latitude >= 0 else "S"
-            ew = "E" if loc.longitude >= 0 else "W"
-            return f"● Location  {abs(loc.latitude):.2f}°{ns}, {abs(loc.longitude):.2f}°{ew}"
-        return "● Species list"
 
     def _on_run_clicked(self) -> None:
         phase = self._analysis.phase
@@ -438,13 +419,6 @@ def _build_summary(result: AnalysisInventory) -> str:
 def _plural(n: int, noun: str) -> str:
     """Format a count with its noun, adding a trailing 's' unless n is 1."""
     return f"{n:,} {noun}" if n == 1 else f"{n:,} {noun}s"
-
-
-def _campaign_names_caption(names: list[str]) -> str:
-    """The first few names and a count of the rest, so a large project keeps the caption short."""
-    shown = ", ".join(names[:_CAPTION_CAMPAIGN_NAMES])
-    rest = len(names) - _CAPTION_CAMPAIGN_NAMES
-    return f"{shown} +{rest} more" if rest > 0 else shown
 
 
 def _model_caption_html(info: ModelInfo) -> str:

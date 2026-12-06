@@ -28,7 +28,7 @@ from pam_analyzer.session import Project
 from pam_analyzer.session import project as project_module
 from pam_analyzer.ui.models.birdnet_results_model import PATH_ROLE
 from pam_analyzer.ui.panels import birdnet_panel
-from pam_analyzer.ui.panels.birdnet_panel import BirdNetPanel, _campaign_names_caption, ask_application_modal
+from pam_analyzer.ui.panels.birdnet_panel import BirdNetPanel, ask_application_modal
 from tests.conftest import ALT_MODEL_KEY, DEFAULT_MODEL_KEY, FAKE_MODEL_INFO
 
 _MB = 1024 * 1024
@@ -165,19 +165,11 @@ def test_campaign_combo_populates_on_project_load(panel: BirdNetPanel, project_a
     assert combo.itemText(0) == f"All campaigns ({len(campaigns)})"
 
 
-def test_campaign_caption_shows_location_for_location_campaign(panel: BirdNetPanel):
-    # Discover order is most-recent first, so "beta" (LIST) is index 1, "alpha" (LOCATION) is 2.
+def test_campaign_caption_explains_the_combo_for_every_selection(panel: BirdNetPanel):
     combo = panel.ui.campaign_combo
-    alpha_idx = combo.findText("alpha")
-    combo.setCurrentIndex(alpha_idx)
-    assert "Location" in panel.ui.campaign_caption_label.text()
-
-
-def test_campaign_caption_shows_species_list_for_list_campaign(panel: BirdNetPanel):
-    combo = panel.ui.campaign_combo
-    beta_idx = combo.findText("beta")
-    combo.setCurrentIndex(beta_idx)
-    assert "Species list" in panel.ui.campaign_caption_label.text()
+    for text in ("All campaigns (2)", "alpha", "beta"):
+        combo.setCurrentIndex(combo.findText(text))
+        assert panel.ui.campaign_caption_label.text() == "Specifies the scope the Run button runs the model on"
 
 
 def _make_completed_outcome(state: Project, count: int = 42) -> AnalysisRunResult:
@@ -885,19 +877,6 @@ def test_model_caption_shows_selected_runner(panel: BirdNetPanel):
     combo = panel.ui.model_combo
     combo.setCurrentIndex(combo.findData(ALT_MODEL_KEY))
     assert f'href="https://example.org/{ALT_MODEL_KEY}"' in panel.ui.model_caption_label.text()
-
-
-def test_campaign_caption_lists_all_campaigns(panel: BirdNetPanel):
-    assert panel.ui.campaign_combo.currentIndex() == 0
-    caption = panel.ui.campaign_caption_label.text()
-    assert "alpha" in caption and "beta" in caption
-    assert panel.ui.campaign_caption_label.toolTip() == ""
-
-
-def test_campaign_caption_shortens_a_long_list():
-    names = [f"c{i}" for i in range(28)]
-    assert _campaign_names_caption(names) == "c0, c1, c2 +25 more"
-    assert _campaign_names_caption(names[:3]) == "c0, c1, c2"
 
 
 def test_info_panel_not_downloaded_status(qtbot, state: Project, analysis_runners, make_panel):
