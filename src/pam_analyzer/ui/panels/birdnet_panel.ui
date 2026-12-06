@@ -147,6 +147,22 @@
     </layout>
    </item>
    <item>
+    <widget class="QLabel" name="run_failure_label">
+     <property name="visible">
+      <bool>false</bool>
+     </property>
+     <property name="styleSheet">
+      <string>color: #c62828;</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="textInteractionFlags">
+      <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QStackedWidget" name="status_stack">
      <property name="currentIndex">
       <number>0</number>

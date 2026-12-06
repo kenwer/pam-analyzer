@@ -1177,7 +1177,7 @@ def test_export_snippets_cancel_stops_the_loop(
 
     assert calls == 2
     [(kind, title, text, _kwargs)] = toasts
-    assert kind == "warning"
+    assert kind == "information"
     assert "cancelled" in title
     assert "Exported 2 of 6 snippets" in text
 

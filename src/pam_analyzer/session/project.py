@@ -19,6 +19,7 @@ _log = logging.getLogger(__name__)
 # A hung network mount delays a project switch by at most this (invariant 7)
 LEAVE_TIMEOUT_S = 5.0
 LOAD_KEY = "project-load"
+LOADING_TITLE = "Project still opening"
 LOADING_MESSAGE = "Already opening a project, please wait."
 
 
@@ -130,7 +131,7 @@ class Project(QObject):
     def can_leave(self) -> bool:
         """False, after posting why, while a load runs. A view asks this before it prompts."""
         if self._loading_folder is not None:
-            self._notifier.post_message(LOADING_MESSAGE)
+            self._notifier.post_info(LOADING_TITLE, LOADING_MESSAGE)
             return False
         return True
 
@@ -169,7 +170,7 @@ class Project(QObject):
         try:
             settings = ProjectSettings.create(folder)
         except Exception as exc:
-            self._notifier.post_error("Error", f"Failed to create {folder.name}: {exc}")
+            self._notifier.post_error("Could not create project", f"{folder.name}: {exc}")
             return False
         self._enter(settings, Campaign.discover(folder), AudioInventory(), None)
         self._notifier.post_message(f"Created {settings.name}")
@@ -237,7 +238,7 @@ class Project(QObject):
 
     @Slot(str)
     def _on_save_failed(self, error: str) -> None:
-        self._notifier.post_error("Error", f"Could not save the project settings: {error}")
+        self._notifier.post_error("Could not save project settings", error)
 
     def _follow_campaign(self, old_name: str, new_name: str | None) -> None:
         if self._settings is not None:
@@ -269,7 +270,7 @@ class Project(QObject):
         self._loading_folder = None
         self.stateChanged.emit()
         self.inventory.restart_dropped()
-        self._notifier.post_error("Error", f"Failed to open {name}: {message}")
+        self._notifier.post_error("Could not open project", f"{name}: {message}")
 
 
 def move_to_trash(path: Path) -> bool:

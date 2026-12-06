@@ -24,6 +24,10 @@
 - Columns of the Examine table can no longer be reordered by dragging.
 - Extra species languages are removed from the project settings and the Examine table.
   - New detection CSVs always have the same columns in the same order.
+- Notifications:
+  - Error and warning notifications stay until dismissed, all others close automatically
+  - A failed analysis is reported in a notification and on the BirdNET panel instead of a dialog
+- A disabled Run button on the BirdNET panel says why in its tooltip.
 - [Dev] Rework the code that saves project settings and detection edits.
 - [Dev] pyright type-checks `src` and `tests` in standard mode.
 - [Dev] `poe lint` also runs ty through `uv check`.
@@ -34,6 +38,7 @@
 - The columns menu no longer toggles the wrong column when an analysis adds a column while it is open.
 - Opening a project without campaigns no longer shows the previous project's detections.
 - Updates on macOS no longer fail when the downloaded disk image is briefly busy.
+- The status bar keeps showing a running task after a short message.
 
 ## [0.11.3] - 2026-11-24
 ### Fixed

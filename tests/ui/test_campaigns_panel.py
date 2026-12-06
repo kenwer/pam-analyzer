@@ -248,8 +248,8 @@ def test_starting_watch_begins_the_activity_and_renders_the_watching_state(
 def test_starting_watch_is_refused_while_another_exclusive_activity_runs(
     qtbot, panel: CampaignsPanel, services
 ):
-    messages: list[str] = []
-    services.notifier.message.connect(messages.append)
+    infos: list[str] = []
+    services.notifier.info.connect(lambda _title, text: infos.append(text))
     activity = services.tasks.begin_activity("analysis", scope=TaskScope.PROJECT, exclusive=True)
     assert activity is not None
     index = panel._model.index(0, 0)
@@ -258,7 +258,7 @@ def test_starting_watch_is_refused_while_another_exclusive_activity_runs(
 
     panel._detail.ui.watch_button.click()
 
-    assert messages == ["Cannot start the SD-card watcher while the analysis is running."]
+    assert infos == ["Cannot start the SD-card watcher while the analysis is running."]
     assert panel._audio_import.state is ImportState.IDLE
     assert not panel._detail.ui.watch_button.isChecked()
     activity.end()

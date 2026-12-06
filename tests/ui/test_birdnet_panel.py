@@ -24,6 +24,7 @@ from pam_analyzer.domain import (
 )
 from pam_analyzer.infrastructure.http_download import DownloadCancelled, DownloadError
 from pam_analyzer.orchestrators import RunPhase
+from pam_analyzer.orchestrators.analysis_orchestrator import FLUSH_REFUSAL, NO_CAMPAIGNS_REFUSAL, REFUSAL_TITLE
 from pam_analyzer.session import Project
 from pam_analyzer.session import project as project_module
 from pam_analyzer.ui.models.birdnet_results_model import PATH_ROLE
@@ -154,7 +155,23 @@ def test_panel_loads_disabled_without_project(qtbot, services, make_panel):
     qtbot.addWidget(p)
 
     assert not p.ui.run_button.isEnabled()
+    assert p.ui.run_button.toolTip() == "Open a project to run an analysis"
     assert not p.ui.campaign_combo.isEnabled()
+
+
+def test_the_run_button_says_why_it_is_disabled_without_campaigns(qtbot, services, tmp_path: Path, load_project, make_panel):
+    ProjectSettings(folder=tmp_path).save()
+    p = make_panel()
+    qtbot.addWidget(p)
+    load_project(tmp_path)
+
+    assert not p.ui.run_button.isEnabled()
+    assert p.ui.run_button.toolTip() == "Create a campaign on the Campaigns tab first"
+
+
+def test_an_enabled_run_button_has_no_tooltip(panel: BirdNetPanel):
+    assert panel.ui.run_button.isEnabled()
+    assert panel.ui.run_button.toolTip() == ""
 
 
 def test_campaign_combo_populates_on_project_load(panel: BirdNetPanel, project_and_campaigns):
@@ -235,23 +252,30 @@ def test_completed_run_toasts_with_a_link_to_the_results(qtbot, panel: BirdNetPa
     [(kind, _title, text, kwargs)] = toasts
     assert kind == "success"
     assert "1,234 detections in 1 campaign." in text
-    assert kwargs["duration"] == 0
+    assert kwargs["duration"] > 0
     requested: list[bool] = []
     panel.showResultsRequested.connect(lambda: requested.append(True))
     dict(kwargs["links"])["Show results"]()
     assert requested == [True]
 
 
-def test_failed_run_stays_modal(qtbot, panel: BirdNetPanel, monkeypatch, toasts):
-    warnings: list[tuple] = []
-    monkeypatch.setattr("pam_analyzer.ui.panels.birdnet_panel.QMessageBox.warning", lambda *a: warnings.append(a))
+def test_a_failed_run_toasts_an_error_and_stays_on_the_panel_until_the_next_run(
+    qtbot, panel: BirdNetPanel, state: Project, monkeypatch, toasts
+):
     alerted: list[object] = []
     monkeypatch.setattr("pam_analyzer.ui.panels.birdnet_panel.QApplication.alert", lambda w, *_a: alerted.append(w))
     _run(qtbot, panel, AnalysisRunResult(status=RunStatus.FAILED, error="out of memory"))
 
-    assert [w[1:] for w in warnings] == [("Analysis failed", "out of memory")]
-    assert toasts == []
+    assert [t[:3] for t in toasts] == [("error", "Analysis failed", "out of memory")]
+    assert toasts[0][3]["duration"] == 0
     assert alerted == [panel.window()]
+    label = panel.ui.run_failure_label
+    assert not label.isHidden()
+    assert label.text() == f"The last {DEFAULT_MODEL_KEY} run failed: out of memory"
+
+    _finish(qtbot, panel, _make_completed_outcome(state))
+
+    assert label.isHidden()
 
 
 def _write_reviewed_csv(campaign_folder: Path, model_key: str, verified: list[str]) -> None:
@@ -314,13 +338,15 @@ def test_run_over_reviewed_detections_asks_first_and_cancel_keeps_them(
     _assert_idle_controls(panel, DEFAULT_MODEL_KEY)
 
 
-def test_no_campaigns_run_leaves_the_controls_idle(panel: BirdNetPanel, toasts):
+def test_no_campaigns_run_leaves_the_controls_idle(panel: BirdNetPanel, services: Services):
+    infos: list[str] = []
+    services.notifier.info.connect(lambda _title, text: infos.append(text))
     # The combo has campaigns to offer, but none is selected
     panel.ui.campaign_combo.setCurrentIndex(-1)
 
     panel.ui.run_button.click()
 
-    assert [title for _kind, title, *_ in toasts] == [DEFAULT_MODEL_KEY]
+    assert infos == [NO_CAMPAIGNS_REFUSAL]
     _assert_idle_controls(panel, DEFAULT_MODEL_KEY)
 
 
@@ -413,7 +439,7 @@ def test_run_saves_pending_detection_edits_before_asking_about_reviews(
 
 @pytest.mark.usefixtures("short_save_delays")
 def test_run_is_refused_while_detection_edits_cannot_be_saved(
-    panel: BirdNetPanel, services: Services, state: Project, project_and_campaigns, questions, toasts, monkeypatch
+    panel: BirdNetPanel, services: Services, state: Project, project_and_campaigns, questions, monkeypatch
 ):
     def fail(_store: DetectionStore) -> int:
         raise PermissionError("read-only")
@@ -424,8 +450,8 @@ def test_run_is_refused_while_detection_edits_cannot_be_saved(
     monkeypatch.setattr(DetectionStore, "save_dirty", fail)
     state.review.store.set_annotation(0, "Verified", "true")
     state.review.mark_edited()
-    errors: list[str] = []
-    services.notifier.error.connect(lambda _title, text: errors.append(text))
+    errors: list[tuple[str, str]] = []
+    services.notifier.error.connect(lambda title, text: errors.append((title, text)))
     asked, _ = questions
     _select_campaign(panel, "alpha")
 
@@ -433,8 +459,7 @@ def test_run_is_refused_while_detection_edits_cannot_be_saved(
 
     assert asked == []
     assert not _busy(panel)
-    assert errors == ["Could not save the detection edits: read-only"]
-    assert [kind for kind, *_ in toasts] == ["warning"]
+    assert errors == [("Could not save detection edits", "read-only"), (REFUSAL_TITLE, FLUSH_REFUSAL)]
 
 
 def test_cancelled_run_still_shows_completed_campaigns(qtbot, panel: BirdNetPanel, state: Project):
@@ -728,7 +753,7 @@ def test_a_csv_that_cannot_be_trashed_toasts(two_model_panel: BirdNetPanel, monk
     _menu_action(two_model_panel, _cell(two_model_panel, 1, ALT_MODEL_KEY), "Move CSV to Trash…").trigger()
 
     assert [t[:3] for t in toasts] == [
-        ("warning", "Move CSV to Trash", f"Could not move detections-{ALT_MODEL_KEY}.csv to the trash.")
+        ("error", "Could not move CSV to Trash", f"Could not move detections-{ALT_MODEL_KEY}.csv to the trash.")
     ]
 
 
@@ -971,7 +996,7 @@ def test_failed_download_toasts_and_offers_the_link_again(qtbot, missing_panel: 
     _fake_runner(missing_panel).release.set()
     qtbot.waitUntil(lambda: bool(toasts), timeout=5000)
     [(kind, title, text, _kwargs)] = toasts
-    assert kind == "warning"
+    assert kind == "error"
     assert title == "Model download failed"
     assert "503" in text
     assert _status(missing_panel) == "Model not downloaded (5 MB)"

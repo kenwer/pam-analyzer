@@ -22,7 +22,12 @@ from pam_analyzer.domain import (
 from pam_analyzer.infrastructure import audio_io
 from pam_analyzer.infrastructure.http_download import DownloadCancelled, DownloadError
 from pam_analyzer.orchestrators import RunPhase
-from pam_analyzer.orchestrators.analysis_orchestrator import CANCELLED_MESSAGE, FLUSH_REFUSAL, NO_CAMPAIGNS_REFUSAL
+from pam_analyzer.orchestrators.analysis_orchestrator import (
+    CANCELLED_MESSAGE,
+    FLUSH_REFUSAL,
+    NO_CAMPAIGNS_REFUSAL,
+    REFUSAL_TITLE,
+)
 from pam_analyzer.runtime import TaskScope
 from pam_analyzer.session import Project
 from tests.conftest import DEFAULT_MODEL_KEY, FakeRunner, wait_until_cancelled
@@ -84,6 +89,20 @@ def project(qtbot, services: Services, tmp_path: Path) -> Project:
 def messages(services: Services) -> list[str]:
     posted: list[str] = []
     services.notifier.message.connect(posted.append)
+    return posted
+
+
+@pytest.fixture
+def infos(services: Services) -> list[tuple[str, str]]:
+    posted: list[tuple[str, str]] = []
+    services.notifier.info.connect(lambda title, text: posted.append((title, text)))
+    return posted
+
+
+@pytest.fixture
+def errors(services: Services) -> list[tuple[str, str]]:
+    posted: list[tuple[str, str]] = []
+    services.notifier.error.connect(lambda title, text: posted.append((title, text)))
     return posted
 
 
@@ -229,32 +248,32 @@ def test_invariant_4_prepare_counts_the_reviews_after_writing_the_pending_edits(
 
 
 @pytest.mark.usefixtures("project")
-def test_prepare_and_start_refuse_without_campaigns(services: Services, messages: list[str]) -> None:
+def test_prepare_and_start_refuse_without_campaigns(services: Services, infos: list[tuple[str, str]]) -> None:
     assert services.analysis.prepare(DEFAULT_MODEL_KEY, ()).refusal == NO_CAMPAIGNS_REFUSAL
     assert not services.analysis.start(DEFAULT_MODEL_KEY, ("gone",))
-    assert messages == [NO_CAMPAIGNS_REFUSAL]
+    assert infos == [(REFUSAL_TITLE, NO_CAMPAIGNS_REFUSAL)] * 2
     assert services.tasks.activity_labels() == ()
 
 
 def test_prepare_and_start_refuse_while_the_edits_cannot_be_saved(
-    services: Services, project: Project, messages: list[str], monkeypatch
+    services: Services, project: Project, errors: list[tuple[str, str]], monkeypatch
 ) -> None:
     monkeypatch.setattr(project.review, "flush", lambda **_kwargs: False)
 
     assert services.analysis.prepare(DEFAULT_MODEL_KEY, ("alpha",)).refusal == FLUSH_REFUSAL
     assert not services.analysis.start(DEFAULT_MODEL_KEY, ("alpha",))
-    assert messages == [FLUSH_REFUSAL]
+    assert errors == [(REFUSAL_TITLE, FLUSH_REFUSAL)] * 2
     assert services.analysis.phase is RunPhase.IDLE
 
 
 @pytest.mark.usefixtures("project")
-def test_start_is_refused_while_another_exclusive_activity_runs(services: Services, messages: list[str]) -> None:
+def test_start_is_refused_while_another_exclusive_activity_runs(services: Services, infos: list[tuple[str, str]]) -> None:
     watcher = services.tasks.begin_activity("SD-card watcher", scope=TaskScope.PROJECT, exclusive=True)
     assert watcher is not None
 
     assert not services.analysis.start(DEFAULT_MODEL_KEY, ("alpha",))
 
-    assert messages == [f"Cannot start the {DEFAULT_MODEL_KEY} analysis while the SD-card watcher is running."]
+    assert infos == [(REFUSAL_TITLE, f"Cannot start the {DEFAULT_MODEL_KEY} analysis while the SD-card watcher is running.")]
     assert services.analysis.phase is RunPhase.IDLE
     watcher.end()
 

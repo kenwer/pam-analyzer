@@ -72,6 +72,9 @@ def test_notifier_emits_what_services_post(qtbot, services: Services) -> None:
     with qtbot.waitSignal(services.notifier.message) as message:
         services.notifier.post_message("Opened alpha")
     assert message.args == ["Opened alpha"]
+    with qtbot.waitSignal(services.notifier.info) as info:
+        services.notifier.post_info("Run", "No campaigns to run.")
+    assert info.args == ["Run", "No campaigns to run."]
     with qtbot.waitSignal(services.notifier.error) as error:
         services.notifier.post_error("Save failed", "disk full")
     assert error.args == ["Save failed", "disk full"]

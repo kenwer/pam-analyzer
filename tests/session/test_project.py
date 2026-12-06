@@ -31,6 +31,7 @@ def second(tmp_path: Path) -> ProjectSettings:
 def messages(services: Services) -> list[str]:
     posted: list[str] = []
     services.notifier.message.connect(posted.append)
+    services.notifier.info.connect(lambda title, text: posted.append(f"{title}: {text}"))
     return posted
 
 
@@ -38,8 +39,8 @@ def messages(services: Services) -> list[str]:
 def errors(services: Services) -> list[str]:
     posted: list[str] = []
 
-    def record(_title: str, text: str) -> None:
-        posted.append(text)
+    def record(title: str, text: str) -> None:
+        posted.append(f"{title}: {text}")
 
     services.notifier.error.connect(record)
     return posted
@@ -97,7 +98,7 @@ def test_a_failed_load_reports_the_folder_and_keeps_the_open_project(
     monkeypatch.setattr(project_module, "load_project", load)
     _open(qtbot, services.project, tmp_path / "unplugged")
 
-    assert errors == ["Failed to open unplugged: share unavailable"]
+    assert errors == ["Could not open project: unplugged: share unavailable"]
     assert services.project.is_open
     assert services.project.folder == first.folder
     assert services.project.settings is not None and services.project.settings.folder == first.folder
@@ -257,13 +258,13 @@ def test_invariant_9_one_project_load_at_a_time(
     assert not project.close()
     assert not project.leave()
 
-    assert messages == [project_module.LOADING_MESSAGE] * 4
+    assert messages == [f"{project_module.LOADING_TITLE}: {project_module.LOADING_MESSAGE}"] * 4
     assert drained == []  # the running load was not touched
     assert not (tmp_path / "third").exists()
 
     stuck_load.set()
     qtbot.waitUntil(lambda: not project.loading, timeout=5000)
-    assert errors == ["Failed to open first: drive released"]
+    assert errors == ["Could not open project: first: drive released"]
     assert project.open(second.folder)  # the next load is accepted
     qtbot.waitUntil(lambda: not project.loading, timeout=5000)
 

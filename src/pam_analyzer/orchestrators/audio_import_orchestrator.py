@@ -53,6 +53,7 @@ SD_WATCHER_LABEL = "SD-card watcher"
 FOLDER_IMPORT_LABEL = "folder import"
 POLL_INTERVAL_MS = 2000
 SCAN_KEY = "folder-scan"
+REFUSAL_TITLE = "Import not started"
 NO_PROJECT_REFUSAL = "Open a project before importing audio."
 
 
@@ -211,7 +212,7 @@ class AudioImportOrchestrator(QObject):
         """Watch for SD cards and import each into campaign. False, after posting why, if refused."""
         settings = self._project.settings
         if settings is None:
-            self._notifier.post_message(NO_PROJECT_REFUSAL)
+            self._notifier.post_info(REFUSAL_TITLE, NO_PROJECT_REFUSAL)
             return False
         if not self._begin(SD_WATCHER_LABEL, campaign, ImportSource.SD_CARD):
             return False
@@ -245,7 +246,7 @@ class AudioImportOrchestrator(QObject):
         if activity is None:
             # Empty only while the project scope drains, when nobody is there to read a message
             if running := self._tasks.exclusive_activity:
-                self._notifier.post_message(f"Cannot start the {label} while the {running} is running.")
+                self._notifier.post_info(REFUSAL_TITLE, f"Cannot start the {label} while the {running} is running.")
             return False
         self._activity = activity
         self._campaign = campaign

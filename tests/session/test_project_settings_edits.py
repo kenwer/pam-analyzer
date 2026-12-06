@@ -27,8 +27,8 @@ def project(services: Services, first: ProjectSettings, load_project) -> Project
 def errors(services: Services) -> list[str]:
     posted: list[str] = []
 
-    def record(_title: str, text: str) -> None:
-        posted.append(text)
+    def record(title: str, text: str) -> None:
+        posted.append(f"{title}: {text}")
 
     services.notifier.error.connect(record)
     return posted
@@ -80,7 +80,7 @@ def test_a_failed_save_is_reported_once(qtbot, project: Project, flaky_save: Fla
     flaky_save.failures = 999
     project.edit(min_conf=0.42)
     qtbot.waitUntil(lambda: errors != [])
-    assert errors == ["Could not save the project settings: locked by the sync client"]
+    assert errors == ["Could not save project settings: locked by the sync client"]
 
 
 def test_a_failed_save_before_quitting_is_only_logged(

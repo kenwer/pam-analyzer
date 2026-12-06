@@ -37,8 +37,8 @@ def review(alpha: Path, notifier: Notifier) -> ReviewSession:
 def errors(notifier: Notifier) -> list[str]:
     reported: list[str] = []
 
-    def record(_title: str, text: str) -> None:
-        reported.append(text)
+    def record(title: str, text: str) -> None:
+        reported.append(f"{title}: {text}")
 
     notifier.error.connect(record)
     return reported
@@ -99,7 +99,7 @@ def test_edits_that_cannot_be_saved_are_reported_when_the_store_is_cleared(
     monkeypatch.setattr(DetectionStore, "save_dirty", fail)
     _edit(review)
     review.clear()
-    assert errors == ["Could not save the detection edits: read-only"]
+    assert errors == ["Could not save detection edits: read-only"]
     assert review.store.row_count == 0
 
 
@@ -111,7 +111,7 @@ def test_a_campaign_that_cannot_be_read_loads_as_empty_with_an_error(
     review.load_campaign(broken)
     assert review.store.row_count == 0
     assert len(errors) == 1
-    assert errors[0].startswith("Failed to load detections")
+    assert errors[0].startswith("Could not load detections: ")
 
 
 def test_a_failed_move_keeps_the_store_and_its_edits(qtbot, review: ReviewSession, alpha: Path) -> None:
@@ -141,4 +141,4 @@ def test_edits_that_failed_to_save_do_not_recreate_a_moved_folder(
         locked = False
     assert not alpha.exists()
     assert review.store.row_count == 0
-    assert errors == ["Could not save the detection edits: locked by the sync client"]
+    assert errors == ["Could not save detection edits: locked by the sync client"]

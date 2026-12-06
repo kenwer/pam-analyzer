@@ -33,7 +33,7 @@ from ...widgets.no_hover_style import disable_item_hover
 from ..links import link
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.birdnet_results_model import PATH_ROLE, BirdnetResultsModel
-from ..toasts import show_success_toast, show_warning_toast
+from ..toasts import show_error_toast, show_success_toast
 from .model_status_widget import ModelStatusWidget, to_mb
 from .ui_birdnet_panel import Ui_BirdNetPanel
 
@@ -122,7 +122,7 @@ class BirdNetPanel(QWidget):
 
     def _on_download_failed(self, _key: str, error: str) -> None:
         # The message names the model already
-        show_warning_toast(self.window(), "Model download failed", error)
+        show_error_toast(self.window(), "Model download failed", error)
 
     def _render_run_controls(self) -> None:
         """Derive the Run/Stop button and the settings combos from the phase.
@@ -138,6 +138,7 @@ class BirdNetPanel(QWidget):
         button.setText(f"{'Run' if idle else 'Stop'} {self._runner_key}")
         button.setChecked(not idle)
         button.setEnabled(phase is RunPhase.RUNNING or can_start)
+        button.setToolTip(_run_blocker(idle, loaded, self.ui.campaign_combo.count()))
         for combo in (self.ui.model_combo, self.ui.campaign_combo):
             combo.setEnabled(idle and loaded)
 
@@ -154,6 +155,9 @@ class BirdNetPanel(QWidget):
         # A reset inventory is not announced, so render it once the project is in place
         self._project.opened.connect(self._render_analysis_inventory)
         self._project.closed.connect(self._render_analysis_inventory)
+        # A failed run belongs to the project it ran on
+        self._project.opened.connect(self._clear_run_failure)
+        self._project.closed.connect(self._clear_run_failure)
 
         # Renders every selection change, saves only the user's (invariant 3)
         self.ui.model_combo.currentIndexChanged.connect(self._on_model_changed)
@@ -234,7 +238,6 @@ class BirdNetPanel(QWidget):
         names = tuple(c.name for c in self._campaigns.selected_campaigns(index))
         preparation = self._analysis.prepare(self._runner_key, names)
         if preparation.refusal:
-            show_warning_toast(self.window(), self._runner_key, preparation.refusal)
             return False
         if preparation.reviewed and not self._confirm_replacing_reviews(preparation.reviewed):
             return False
@@ -258,6 +261,7 @@ class BirdNetPanel(QWidget):
     def _on_phase_changed(self, phase: RunPhase) -> None:
         self._render_run_controls()
         if phase is RunPhase.RUNNING:
+            self._clear_run_failure()
             self._model_status.hide()  # the progress page shows the run's own download
             self._set_status_page(_StatusPage.PROGRESS)
             self.ui.progress_bar.setRange(0, 0)  # indeterminate while preparing
@@ -304,9 +308,12 @@ class BirdNetPanel(QWidget):
     @Slot(object)
     def _on_run_finished(self, outcome: AnalysisRunResult) -> None:
         """The phase is already idle and the progress page left. Reports how the run ended."""
-        # A run can take hours, so a failure stays modal until acknowledged and a success toast stays until dismissed
+        # A run can take hours, so a failure stays on the panel too, after its toast is dismissed
         if outcome.status is RunStatus.FAILED:
-            QMessageBox.warning(self, "Analysis failed", outcome.error or "unknown error")
+            error = outcome.error or "unknown error"
+            show_error_toast(self.window(), "Analysis failed", error)
+            self.ui.run_failure_label.setText(f"The last {self._runner_key} run failed: {error}")
+            self.ui.run_failure_label.show()
         elif outcome.status is RunStatus.COMPLETED:
             detections = sum(c.detection_count for c in outcome.campaigns)
             campaigns = len(outcome.campaigns)
@@ -316,7 +323,6 @@ class BirdNetPanel(QWidget):
                 f"{detections:,} detection{'s' if detections != 1 else ''} "
                 f"in {campaigns} campaign{'s' if campaigns != 1 else ''}.",
                 links=[("Show results", self.showResultsRequested.emit)],
-                duration=0,
             )
         QApplication.alert(self.window())
 
@@ -371,7 +377,7 @@ class BirdNetPanel(QWidget):
         try:
             self._project.trash_detections_csv(csv)
         except OSError as exc:
-            show_warning_toast(self.window(), "Move CSV to Trash", str(exc))
+            show_error_toast(self.window(), "Could not move CSV to Trash", str(exc))
 
     @Slot(QPoint)
     def _on_results_context_menu(self, pos: QPoint) -> None:
@@ -391,6 +397,21 @@ class BirdNetPanel(QWidget):
 
     def _set_status_page(self, page: _StatusPage) -> None:
         self.ui.status_stack.setCurrentIndex(page)
+
+    def _clear_run_failure(self) -> None:
+        self.ui.run_failure_label.clear()
+        self.ui.run_failure_label.hide()
+
+
+def _run_blocker(idle: bool, loaded: bool, campaign_count: int) -> str:
+    """Why an idle Run button is disabled, "" when it is not."""
+    if not idle:
+        return ""
+    if not loaded:
+        return "Open a project to run an analysis"
+    if campaign_count == 0:
+        return "Create a campaign on the Campaigns tab first"
+    return ""
 
 
 def ask_application_modal(parent: QWidget, title: str, text: str) -> bool:

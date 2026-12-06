@@ -32,7 +32,7 @@ from ...session import Project
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.detections_table_model import DetectionsTableModel
 from ..settings import AppSettings
-from ..toasts import open_in_file_manager, show_error_toast, show_success_toast, show_warning_toast
+from ..toasts import open_in_file_manager, show_error_toast, show_info_toast, show_success_toast, show_warning_toast
 from .ui_examine_panel import Ui_ExaminePanel
 
 # Groups rows by ARU and species and surfaces high-confidence hits first.
@@ -425,10 +425,9 @@ class ExaminePanel(QWidget):
                 "Snippet export incomplete",
                 f"Exported {ok} of {_plural(total, 'snippet')}, {len(errors)} failed. First error: {errors[0]}",
                 links=links,
-                duration=0,
             )
         elif cancelled:
-            show_warning_toast(
+            show_info_toast(
                 self.window(),
                 "Snippet export cancelled",
                 f"Exported {ok} of {_plural(total, 'snippet')} before cancelling.",

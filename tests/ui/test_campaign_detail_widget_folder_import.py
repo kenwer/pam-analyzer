@@ -263,7 +263,7 @@ def test_watch_button_becomes_cancel_during_folder_import(
     assert detail.ui.watch_button.text() == "Start SD import"
 
 
-def test_dropping_a_folder_without_audio_warns_once_the_scan_answers(
+def test_dropping_a_folder_without_audio_informs_once_the_scan_answers(
     qtbot, panel: CampaignsPanel, tmp_path, monkeypatch, toasts
 ):
     _open_view_page(qtbot, panel)
@@ -275,7 +275,7 @@ def test_dropping_a_folder_without_audio_warns_once_the_scan_answers(
     _drop(qtbot, panel, [empty])
 
     assert opened == []
-    assert [(kind, title) for kind, title, _text, _kwargs in toasts] == [("warning", "Import from folder")]
+    assert [(kind, title) for kind, title, _text, _kwargs in toasts] == [("information", "Import from folder")]
     assert panel._audio_import.state is ImportState.IDLE
 
 
@@ -339,14 +339,15 @@ def test_import_with_empty_recordings_toasts_a_sticky_warning(qtbot, tmp_path: P
     assert kwargs["duration"] == 0
 
 
-def test_import_cancel_toasts_a_warning(qtbot, tmp_path: Path, toasts) -> None:
+def test_import_cancel_toasts_a_timed_info(qtbot, tmp_path: Path, toasts) -> None:
     parent = QWidget()
     qtbot.addWidget(parent)
     _toast_import_result(parent, _card_result(tmp_path, copied=1, error="Cancelled"))
 
-    [(kind, title, text, _kwargs)] = toasts
-    assert (kind, title) == ("warning", "Import cancelled")
+    [(kind, title, text, kwargs)] = toasts
+    assert (kind, title) == ("information", "Import cancelled")
     assert text == "MSD-1: copied 1 file before cancelling."
+    assert kwargs["duration"] > 0
 
 
 def test_import_error_toast_is_sticky(qtbot, tmp_path: Path, toasts) -> None:

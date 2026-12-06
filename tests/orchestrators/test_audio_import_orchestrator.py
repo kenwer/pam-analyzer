@@ -465,13 +465,13 @@ def test_the_state_follows_a_card_from_listing_to_copying_and_back(
 def test_start_watching_is_refused_while_another_exclusive_activity_runs(
     services: Services, campaign: Campaign
 ) -> None:
-    messages: list[str] = []
-    services.notifier.message.connect(messages.append)
+    infos: list[tuple[str, str]] = []
+    services.notifier.info.connect(lambda title, text: infos.append((title, text)))
     activity = services.tasks.begin_activity("analysis", scope=TaskScope.PROJECT, exclusive=True)
     assert activity is not None
 
     assert not services.audio_import.start_watching(campaign)
 
-    assert messages == ["Cannot start the SD-card watcher while the analysis is running."]
+    assert infos == [("Import not started", "Cannot start the SD-card watcher while the analysis is running.")]
     assert services.audio_import.state is ImportState.IDLE
     activity.end()

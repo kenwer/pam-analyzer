@@ -44,7 +44,7 @@ from ..dialogs.folder_import_dialog import FolderImportDialog
 from ..dialogs.import_conflict_dialog import ImportConflictDialog
 from ..models.audio_inventory_tree_model import SIZE_PENDING, AudioInventoryTreeModel, format_bytes
 from ..models.campaign_overview import CampaignOverviewEntry, render_overview
-from ..toasts import open_in_file_manager, show_error_toast, show_success_toast, show_warning_toast
+from ..toasts import open_in_file_manager, show_error_toast, show_info_toast, show_success_toast, show_warning_toast
 from .ui_campaign_detail_widget import Ui_CampaignDetailWidget
 
 _Mode = Literal["empty", "view", "new", "edit", "confirm"]
@@ -510,9 +510,7 @@ class CampaignDetailWidget(QWidget):
         if self._mode != "view" or self._import_running:
             return
         if not cards:
-            show_warning_toast(
-                self.window(), "Import from folder", "No importable audio files were found in that folder."
-            )
+            show_info_toast(self.window(), "Import from folder", "No importable audio files were found in that folder.")
             return
         dialog = FolderImportDialog(list(cards), list(file_counts), self)
         if dialog.exec() == QDialog.DialogCode.Rejected:
@@ -656,11 +654,10 @@ def _toast_import_result(parent: QWidget, result: CardImportResult) -> None:
     dest = result.dest_dir
     links = [("Show in file manager", lambda: open_in_file_manager(dest))] if dest is not None else []
     if result.cancelled:
-        show_warning_toast(parent, "Import cancelled", f"{name}: copied {copied} before cancelling.", links=links)
+        show_info_toast(parent, "Import cancelled", f"{name}: copied {copied} before cancelling.", links=links)
     elif result.error:
-        # Sticky: in watch mode the user may be busy swapping cards.
         title = "Import incomplete" if result.files_copied else "Import failed"
-        show_error_toast(parent, title, f"{name}: copied {copied}. First error: {result.error}", duration=0)
+        show_error_toast(parent, title, f"{name}: copied {copied}. First error: {result.error}")
     else:
         text = f"{name}: copied {copied} ({format_bytes(result.bytes_copied)})"
         if result.files_skipped:
@@ -672,7 +669,6 @@ def _toast_import_result(parent: QWidget, result: CardImportResult) -> None:
             more = len(result.warnings) - 1
             text += f". {result.warnings[0]}" + (f" (and {more:,} more, see the log)" if more else "")
         if result.warnings or result.files_empty:
-            # Sticky like the error toast, so a warning is not missed while swapping cards.
-            show_warning_toast(parent, "Import finished with warnings", text + ".", links=links, duration=0)
+            show_warning_toast(parent, "Import finished with warnings", text + ".", links=links)
         else:
             show_success_toast(parent, "Import finished", text + ".", links=links)

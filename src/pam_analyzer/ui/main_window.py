@@ -19,6 +19,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QLabel,
     QMainWindow,
     QMessageBox,
     QToolButton,
@@ -82,7 +83,6 @@ class MainWindow(QMainWindow):
         self._notifier = notifier
         self._project = project
         self._app_update = app_update
-        self._status_activity = ""  # the exclusive activity the persistent status shows
 
         self._shortcuts_dialog: ShortcutsDialog | None = None
 
@@ -195,6 +195,9 @@ class MainWindow(QMainWindow):
         startup_check.triggered.connect(self._on_startup_check_triggered)
         self.ui.menu_help.insertAction(debug, startup_check)
         self.ui.menu_help.insertSeparator(debug)
+        # Its own widget, as a temporary message clears the bar's message slot and with it anything shown there
+        self._activity_label = QLabel(self)
+        self.ui.status_bar.addWidget(self._activity_label)
         # A QPushButton's macOS bezel would nearly double the status bar's height
         self._update_button = QToolButton(self)
         self._update_button.setFont(QApplication.font())  # QToolButton defaults to a 10pt font on macOS
@@ -313,6 +316,7 @@ class MainWindow(QMainWindow):
 
     def _wire_state(self) -> None:
         self._notifier.message.connect(self._show_message)
+        self._notifier.info.connect(self._show_info)
         self._notifier.error.connect(self._show_error)
         self._tasks.activitiesChanged.connect(self._on_activities_changed)
         self._project.stateChanged.connect(self._on_project_state_changed)
@@ -328,21 +332,18 @@ class MainWindow(QMainWindow):
         self.ui.status_bar.showMessage(text, 5000)
 
     @Slot(str, str)
+    def _show_info(self, title: str, text: str) -> None:
+        show_info_toast(self, title, text)
+
+    @Slot(str, str)
     def _show_error(self, title: str, text: str) -> None:
-        show_error_toast(self, title, text, duration=0)
+        show_error_toast(self, title, text)
 
     @Slot()
     def _on_activities_changed(self) -> None:
         self._update_tab_lock()
         label = str(self._tasks.exclusive_activity)
-        # Only on a change, as a non-exclusive install beginning or ending must not replace the persistent status
-        if label == self._status_activity:
-            return
-        self._status_activity = label
-        if label:
-            self.ui.status_bar.showMessage(f"{label[:1].upper()}{label[1:]} running...", 0)
-        else:
-            self.ui.status_bar.clearMessage()
+        self._activity_label.setText(f"{label[:1].upper()}{label[1:]} running..." if label else "")
 
     def _examine_campaign(self, name: str) -> None:
         # An exclusive activity locks the other tabs, and switching would bypass that lock
@@ -453,10 +454,14 @@ class MainWindow(QMainWindow):
     @Slot()
     def _on_project_state_changed(self) -> None:
         settings = self._project.settings
-        self.ui.action_close.setEnabled(settings is not None)
+        loading = self._project.loading
+        # The welcome panel disables its own buttons while a load runs
+        for action in (self.ui.action_new, self.ui.action_open_project_folder, self.ui.recent_projects_menu.menuAction()):
+            action.setEnabled(not loading)
+        self.ui.action_close.setEnabled(settings is not None and not loading)
         title = f"PAM Analyzer {__version__}"
         self.setWindowTitle(f"{title} - {settings.name}" if settings is not None else title)
-        if self._project.loading:
+        if loading:
             return
         self._welcome_panel.clear_loading()
         # A failed load leaves the open project open
@@ -542,7 +547,6 @@ class MainWindow(QMainWindow):
                 ("Locate…", lambda: self._locate_recent(path_str)),
                 ("Remove from list", lambda: self._forget_recent(path_str)),
             ],
-            duration=0,
         )
 
     def _forget_recent(self, path_str: str) -> None:
@@ -559,7 +563,7 @@ class MainWindow(QMainWindow):
             return
         folder = Path(folder_str)
         if not paths.project_toml(folder).exists():
-            show_warning_toast(self, "Not a project folder", f"{folder} does not contain a PAM Analyzer project.")
+            show_info_toast(self, "Not a project folder", f"{folder} does not contain a PAM Analyzer project.")
             return
         self._settings.replace_recent_project(path_str, str(folder))
         self._rebuild_recent_menu()

@@ -87,13 +87,13 @@ class ReviewSession(QObject):
         try:
             store = load()
         except Exception as exc:
-            self._notifier.post_error("Error", f"Failed to load detections: {exc}")
+            self._notifier.post_error("Could not load detections", str(exc))
             store = DetectionStore.empty()
         self._store = store
         self.storeChanged.emit()
 
     def _on_save_failed(self, error: str) -> None:
-        self._notifier.post_error("Error", f"Could not save the detection edits: {error}")
+        self._notifier.post_error("Could not save detection edits", error)
 
     def _write(self) -> None:
         # Each owning file is rewritten with all of its rows, including the ones

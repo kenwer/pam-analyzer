@@ -1,7 +1,8 @@
-"""Non-modal toast notifications for short-running actions.
+"""Non-modal toast notifications.
 
-Wraps pyqt-toast-notification so callers get a one-line helper and the
-version-specific link handling stays in a single place.
+Wraps pyqt-toast-notification so callers get a one-line helper per level and the
+version-specific link handling stays in a single place. The level alone decides
+how long a toast stays (docs/notifications.md), so callers pass no duration.
 """
 
 import html
@@ -17,6 +18,11 @@ from .links import link
 
 Links = Sequence[tuple[str, Callable[[], None]]]
 
+TIMEOUT_MS = 5000
+LINKED_TIMEOUT_MS = 8000  # time to reach the link
+# Something failed or needs a look, so it must not vanish before it is read
+STICKY_PRESETS = frozenset({ToastPreset.ERROR, ToastPreset.WARNING})
+
 
 def _show_toast(
     parent: QWidget,
@@ -25,7 +31,7 @@ def _show_toast(
     preset: ToastPreset,
     *,
     links: Links = (),
-    duration: int | None = None,
+    duration: int,
 ) -> Toast:
     """Build and show a toast with the given preset.
 
@@ -44,15 +50,13 @@ def _show_toast(
         text: Body text.
         preset: pyqttoast style preset (success, error, warning, ...).
         links: (visible text, callback) pairs, shown in order after the text.
-        duration: Auto-dismiss time in milliseconds. None keeps pyqttoast's
-            default (5000). 0 disables auto-dismiss.
+        duration: Auto-dismiss time in milliseconds, 0 for sticky.
 
     Returns:
         The shown Toast instance.
     """
     toast = Toast(parent)
-    if duration is not None:
-        toast.setDuration(duration)
+    toast.setDuration(duration)
     toast.setTitle(title)
     toast.applyPreset(preset)
 
@@ -87,51 +91,35 @@ def _show_toast(
     return toast
 
 
-def show_success_toast(
-    parent: QWidget,
-    title: str,
-    text: str,
-    *,
-    links: Links = (),
-    duration: int | None = None,
-) -> Toast:
-    """Show a success toast, optionally ending in clickable links."""
-    return _show_toast(parent, title, text, ToastPreset.SUCCESS, links=links, duration=duration)
+def _timeout(preset: ToastPreset, links: Links) -> int:
+    """Auto-dismiss time in milliseconds for a toast of this level, 0 for sticky."""
+    if preset in STICKY_PRESETS:
+        return 0
+    return LINKED_TIMEOUT_MS if links else TIMEOUT_MS
 
 
-def show_info_toast(
-    parent: QWidget,
-    title: str,
-    text: str,
-    *,
-    links: Links = (),
-    duration: int | None = None,
-) -> Toast:
-    """Show a non-blocking information toast, optionally ending in clickable links."""
-    return _show_toast(parent, title, text, ToastPreset.INFORMATION, links=links, duration=duration)
+def _show_level(parent: QWidget, title: str, text: str, preset: ToastPreset, links: Links) -> Toast:
+    return _show_toast(parent, title, text, preset, links=links, duration=_timeout(preset, links))
 
 
-def show_error_toast(
-    parent: QWidget,
-    title: str,
-    text: str,
-    *,
-    duration: int | None = None,
-) -> Toast:
-    """Show a non-blocking error toast."""
-    return _show_toast(parent, title, text, ToastPreset.ERROR, duration=duration)
+def show_success_toast(parent: QWidget, title: str, text: str, *, links: Links = ()) -> Toast:
+    """Show a timed success toast, optionally ending in clickable links."""
+    return _show_level(parent, title, text, ToastPreset.SUCCESS, links)
 
 
-def show_warning_toast(
-    parent: QWidget,
-    title: str,
-    text: str,
-    *,
-    links: Links = (),
-    duration: int | None = None,
-) -> Toast:
-    """Show a non-blocking warning toast, optionally ending in clickable links."""
-    return _show_toast(parent, title, text, ToastPreset.WARNING, links=links, duration=duration)
+def show_info_toast(parent: QWidget, title: str, text: str, *, links: Links = ()) -> Toast:
+    """Show a timed information toast, optionally ending in clickable links."""
+    return _show_level(parent, title, text, ToastPreset.INFORMATION, links)
+
+
+def show_error_toast(parent: QWidget, title: str, text: str) -> Toast:
+    """Show an error toast that stays until dismissed."""
+    return _show_level(parent, title, text, ToastPreset.ERROR, ())
+
+
+def show_warning_toast(parent: QWidget, title: str, text: str, *, links: Links = ()) -> Toast:
+    """Show a warning toast that stays until dismissed, optionally ending in clickable links."""
+    return _show_level(parent, title, text, ToastPreset.WARNING, links)
 
 
 def open_in_file_manager(folder: Path) -> None:

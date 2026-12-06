@@ -169,7 +169,7 @@ def test_locate_rejects_a_folder_without_a_project(
     assert window._settings.recent_projects == [moved]
     assert opened == []
     [(kind, title, _text, _kwargs)] = toasts
-    assert (kind, title) == ("warning", "Not a project folder")
+    assert (kind, title) == ("information", "Not a project folder")
 
 
 @pytest.fixture
@@ -290,7 +290,7 @@ def test_the_status_bar_shows_the_running_analysis_until_it_ends(
     qtbot, services, tmp_path: Path, load_project, analysis_runners
 ) -> None:
     w = _window_running_analysis(qtbot, services, tmp_path, load_project, analysis_runners[DEFAULT_MODEL_KEY])
-    assert w.ui.status_bar.currentMessage() == f"{DEFAULT_MODEL_KEY} analysis running..."
+    assert w._activity_label.text() == f"{DEFAULT_MODEL_KEY} analysis running..."
     tab_bar = w.ui.tab_widget.tabBar()
     assert not all(tab_bar.isTabEnabled(i) for i in range(tab_bar.count()))
 
@@ -298,6 +298,7 @@ def test_the_status_bar_shows_the_running_analysis_until_it_ends(
         services.analysis.cancel()
 
     assert w.ui.status_bar.currentMessage() == "Analysis cancelled."
+    assert w._activity_label.text() == ""
     assert all(tab_bar.isTabEnabled(i) for i in range(tab_bar.count()))
 
 
@@ -408,6 +409,23 @@ def test_the_welcome_page_shows_the_load_until_it_fails(
     assert "drive released" in toasts[-1][2]
 
 
+def test_the_project_actions_are_disabled_while_a_project_loads(
+    window: RecordingWindow, services: Services, stuck_load: threading.Event, qtbot
+) -> None:
+    actions = (
+        window.ui.action_new,
+        window.ui.action_open_project_folder,
+        window.ui.recent_projects_menu.menuAction(),
+        window.ui.action_close,
+    )
+    assert not any(action.isEnabled() for action in actions)
+
+    stuck_load.set()
+
+    qtbot.waitUntil(lambda: not services.project.loading)
+    assert [action.isEnabled() for action in actions] == [True, True, True, False]  # the load failed, nothing is open
+
+
 def test_closing_does_not_wait_for_an_audio_size_pass(
     window: RecordingWindow, services: Services, qtbot, tmp_path: Path, load_project, monkeypatch, confirm_stop
 ) -> None:
@@ -467,12 +485,31 @@ def test_invariant_1_the_tabs_lock_while_watching_for_sd_cards_with_no_task_runn
     assert services.tasks.running_count() == 0
     current = window.ui.tab_widget.currentIndex()
     assert [tab_bar.isTabEnabled(i) for i in range(tab_bar.count())] == [i == current for i in range(tab_bar.count())]
-    assert window.ui.status_bar.currentMessage() == "SD-card watcher running..."
+    assert window._activity_label.text() == "SD-card watcher running..."
 
     services.audio_import.stop()
 
     assert all(tab_bar.isTabEnabled(i) for i in range(tab_bar.count()))
-    assert window.ui.status_bar.currentMessage() == ""
+    assert window._activity_label.text() == ""
+
+
+def test_a_timed_out_message_leaves_the_running_activity_in_the_status_bar(
+    window: RecordingWindow, services: Services, tmp_path: Path, load_project
+) -> None:
+    campaign = Campaign(name="alpha", folder=tmp_path / "alpha", species_filter_mode=FilterMode.LIST)
+    campaign.create()
+    ProjectSettings(folder=tmp_path).save()
+    load_project(tmp_path)
+    window.show()  # the bar hides its normal widgets under a message only once shown
+    assert services.audio_import.start_watching(campaign)
+    try:
+        services.notifier.post_message("Saved 3 edited detections.")
+        assert window._activity_label.isHidden()
+        window.ui.status_bar.clearMessage()  # what the message's timeout does
+        shown = (window._activity_label.text(), window._activity_label.isHidden())
+    finally:
+        services.audio_import.stop()
+    assert shown == ("SD-card watcher running...", False)
 
 
 def test_deleting_a_closed_window_stops_the_spectrogram_render_thread(qtbot, services) -> None:
@@ -661,11 +698,14 @@ def test_an_activated_results_campaign_opens_examine_unless_the_tabs_are_locked(
     assert tabs.currentWidget() is window._examine_panel
 
 
-def test_notifier_messages_reach_the_status_bar_and_errors_a_toast(
+def test_notifier_messages_reach_the_status_bar_infos_and_errors_a_toast(
     window: RecordingWindow, services: Services, toasts
 ) -> None:
     services.notifier.post_message("Saved 3 edited detections.")
     assert window.ui.status_bar.currentMessage() == "Saved 3 edited detections."
+
+    services.notifier.post_info("Analysis not started", "No campaigns to run.")
+    assert toasts[-1][:3] == ("information", "Analysis not started", "No campaigns to run.")
 
     services.notifier.post_error("Could not save", "disk full")
     assert toasts[-1][:3] == ("error", "Could not save", "disk full")

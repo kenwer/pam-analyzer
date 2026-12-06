@@ -28,6 +28,7 @@ from .model_install_orchestrator import ModelInstallOrchestrator
 _log = logging.getLogger(__name__)
 
 RUN_KEY = "analysis-run"
+REFUSAL_TITLE = "Analysis not started"
 FLUSH_REFUSAL = "Run again once the detection edits are saved."
 NO_CAMPAIGNS_REFUSAL = "No campaigns to run."
 CANCELLED_MESSAGE = "Analysis cancelled."
@@ -43,7 +44,7 @@ class RunPhase(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Preparation:
-    """What prepare() found. A refusal means the run cannot start and says why."""
+    """What prepare() found. A refusal means the run cannot start, and prepare() posted why."""
 
     refusal: str = ""
     reviewed: tuple[tuple[str, int], ...] = ()  # (campaign name, reviewed rows) the run would replace
@@ -141,8 +142,10 @@ class AnalysisOrchestrator(QObject):
         """
         campaigns = self._campaigns(campaign_names)
         if self._project.settings is None or not campaigns:
+            self._notifier.post_info(REFUSAL_TITLE, NO_CAMPAIGNS_REFUSAL)
             return Preparation(refusal=NO_CAMPAIGNS_REFUSAL)
         if not self._project.review.flush(wait=True):
+            self._notifier.post_error(REFUSAL_TITLE, FLUSH_REFUSAL)
             return Preparation(refusal=FLUSH_REFUSAL)
         reviewed = tuple(
             (c.name, n)
@@ -158,17 +161,17 @@ class AnalysisOrchestrator(QObject):
         settings = self._project.settings
         campaigns = self._campaigns(campaign_names)
         if settings is None or not campaigns:
-            self._notifier.post_message(NO_CAMPAIGNS_REFUSAL)
+            self._notifier.post_info(REFUSAL_TITLE, NO_CAMPAIGNS_REFUSAL)
             return False
         # Again, in case an edit slipped in since prepare()
         if not self._project.review.flush(wait=True):
-            self._notifier.post_message(FLUSH_REFUSAL)
+            self._notifier.post_error(REFUSAL_TITLE, FLUSH_REFUSAL)
             return False
         label = f"{model_key} analysis"
         activity = self._tasks.begin_activity(label, scope=TaskScope.PROJECT, exclusive=True)
         if activity is None:
             if running := self._tasks.exclusive_activity:
-                self._notifier.post_message(f"Cannot start the {label} while the {running} is running.")
+                self._notifier.post_info(REFUSAL_TITLE, f"Cannot start the {label} while the {running} is running.")
             return False
         # The run installs the model itself and resumes the partial file, so its Stop cancels the download too
         self._model_install.cancel(model_key)
