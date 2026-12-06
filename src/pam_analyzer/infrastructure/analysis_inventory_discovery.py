@@ -6,18 +6,13 @@ snapshot, so anything the user has accumulated under
 not a run event, so it carries no outcome.
 """
 
-import threading
+from functools import lru_cache
 from pathlib import Path
 
 import polars as pl
 
 from ..domain import AnalysisInventory, AnalysisInventoryEntry, paths
 from ..domain import detection_schema as schema
-
-# Row count per CSV path with the (size, mtime_ns) it was counted at. Shared by
-# the project load and every refresh, which run on worker threads.
-_row_counts: dict[Path, tuple[tuple[int, int], int]] = {}
-_row_counts_lock = threading.Lock()
 
 
 def discover_analysis_inventory(project_folder: Path) -> AnalysisInventory | None:
@@ -71,18 +66,13 @@ def _count_csv_rows(path: Path) -> int:
     """
     try:
         stat = path.stat()
-        if stat.st_size == 0:
-            return 0
-        stamp = (stat.st_size, stat.st_mtime_ns)
-        with _row_counts_lock:
-            cached = _row_counts.get(path)
-        if cached is not None and cached[0] == stamp:
-            return cached[1]
-        frame = pl.scan_csv(path, infer_schema=False, truncate_ragged_lines=True)
-        count = frame.select(pl.len()).collect().item()
+        return _parsed_row_count(path, stat.st_size, stat.st_mtime_ns) if stat.st_size else 0
     except (OSError, pl.exceptions.PolarsError):
         return 0
-    # A rewrite during the read stores the count under the old stamp, which the next stat no longer matches
-    with _row_counts_lock:
-        _row_counts[path] = (stamp, count)
-    return count
+
+
+@lru_cache(maxsize=4096)
+def _parsed_row_count(path: Path, size: int, mtime_ns: int) -> int:
+    # size and mtime_ns only key the cache. Stat'ed before the read, so a rewrite during it misses next time.
+    frame = pl.scan_csv(path, infer_schema=False, truncate_ragged_lines=True)
+    return frame.select(pl.len()).collect().item()
