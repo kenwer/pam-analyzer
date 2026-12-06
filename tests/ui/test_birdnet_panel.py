@@ -634,9 +634,7 @@ def test_results_show_one_row_per_campaign_and_a_column_per_model(two_model_pane
 
 
 def test_a_campaign_not_analyzed_with_a_model_has_no_path(two_model_panel: BirdNetPanel):
-    model = two_model_panel._results_model
-    column = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())].index(ALT_MODEL_KEY)
-    dash = model.index(0, column)
+    dash = _cell(two_model_panel, 0, ALT_MODEL_KEY)
     assert dash.data() == "-"
     assert dash.data(PATH_ROLE) is None
     assert dash.data(Qt.ItemDataRole.ToolTipRole) == f"Not analyzed with {ALT_MODEL_KEY}"
@@ -644,11 +642,10 @@ def test_a_campaign_not_analyzed_with_a_model_has_no_path(two_model_panel: BirdN
 
 
 def test_results_sort_counts_as_numbers(two_model_panel: BirdNetPanel):
-    model = two_model_panel._results_model
-    column = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())].index(DEFAULT_MODEL_KEY)
+    column = _cell(two_model_panel, 0, DEFAULT_MODEL_KEY).column()
     two_model_panel.ui.results_table.sortByColumn(column, Qt.SortOrder.DescendingOrder)
     # As text, "9" would sort above "10"
-    assert [model.index(r, column).data() for r in range(2)] == ["10", "9"]
+    assert [_cell(two_model_panel, r, DEFAULT_MODEL_KEY).data() for r in range(2)] == ["10", "9"]
 
 
 def test_a_refresh_keeps_the_users_sort(qtbot, two_model_panel: BirdNetPanel):
@@ -660,10 +657,9 @@ def test_a_refresh_keeps_the_users_sort(qtbot, two_model_panel: BirdNetPanel):
 def test_results_menu_opens_the_campaign_folder_or_the_models_csv(two_model_panel: BirdNetPanel, monkeypatch):
     opened: list[Path] = []
     monkeypatch.setattr(two_model_panel, "_open_path", opened.append)
-    model = two_model_panel._results_model
-    column = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())].index(ALT_MODEL_KEY)
+    beta_cells = (_cell(two_model_panel, 1, "Campaign"), _cell(two_model_panel, 1, ALT_MODEL_KEY))
 
-    for index, label in ((model.index(1, 0), "Open Folder"), (model.index(1, column), "Open CSV")):
+    for index, label in zip(beta_cells, ("Open Folder", "Open CSV"), strict=True):
         _menu_action(two_model_panel, index, label).trigger()
 
     folder = two_model_panel._project.folder
@@ -679,10 +675,9 @@ def _menu_action(panel: BirdNetPanel, index: QModelIndex, label: str) -> QAction
     return action
 
 
-def _alt_model_cell(panel: BirdNetPanel, campaign_row: int = 1) -> QModelIndex:
-    model = panel._results_model
-    column = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())].index(ALT_MODEL_KEY)
-    return model.index(campaign_row, column)
+def _cell(panel: BirdNetPanel, row: int, header: str) -> QModelIndex:
+    """The results cell of row, in view order, under the column header."""
+    return panel._results_model.index(row, _table(panel)[0].index(header))
 
 
 @pytest.fixture
@@ -716,18 +711,18 @@ def test_trashing_a_csv_asks_with_its_reviews_and_clears_its_cell(
     monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda _p, _title, text: asked.append(text) or True)
 
     with qtbot.waitSignal(two_model_panel._inventory.analysisChanged, timeout=5000):
-        _menu_action(two_model_panel, _alt_model_cell(two_model_panel), "Move CSV to Trash…").trigger()
+        _menu_action(two_model_panel, _cell(two_model_panel, 1, ALT_MODEL_KEY), "Move CSV to Trash…").trigger()
 
     assert asked == [f"Move the {ALT_MODEL_KEY} detections of beta to the trash?\n\nThe file holds 1 reviewed detection."]
     assert trash == [csv_path]
-    assert _alt_model_cell(two_model_panel).data() == "-"
+    assert _cell(two_model_panel, 1, ALT_MODEL_KEY).data() == "-"
 
 
 def test_cancelling_the_trash_question_keeps_the_csv(two_model_panel: BirdNetPanel, trash: list[Path], monkeypatch):
     asked: list[str] = []
     monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda _p, _title, text: asked.append(text) is not None)
 
-    _menu_action(two_model_panel, _alt_model_cell(two_model_panel), "Move CSV to Trash…").trigger()
+    _menu_action(two_model_panel, _cell(two_model_panel, 1, ALT_MODEL_KEY), "Move CSV to Trash…").trigger()
 
     # Without reviews the question names only the file
     assert asked == [f"Move the {ALT_MODEL_KEY} detections of beta to the trash?"]
@@ -738,7 +733,7 @@ def test_a_csv_that_cannot_be_trashed_toasts(two_model_panel: BirdNetPanel, monk
     monkeypatch.setattr(project_module, "move_to_trash", lambda _path: False)
     monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda *_args: True)
 
-    _menu_action(two_model_panel, _alt_model_cell(two_model_panel), "Move CSV to Trash…").trigger()
+    _menu_action(two_model_panel, _cell(two_model_panel, 1, ALT_MODEL_KEY), "Move CSV to Trash…").trigger()
 
     assert [t[:3] for t in toasts] == [
         ("warning", "Move CSV to Trash", f"Could not move detections-{ALT_MODEL_KEY}.csv to the trash.")
