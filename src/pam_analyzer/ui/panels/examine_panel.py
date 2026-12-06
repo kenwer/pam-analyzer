@@ -32,6 +32,7 @@ from ...session import Project
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.detections_table_model import DetectionsTableModel
 from ..settings import AppSettings
+from ..text import plural
 from ..toasts import open_in_file_manager, show_error_toast, show_info_toast, show_success_toast, show_warning_toast
 from .ui_examine_panel import Ui_ExaminePanel
 
@@ -359,7 +360,7 @@ class ExaminePanel(QWidget):
         show_success_toast(
             self.window(),
             "CSV exported",
-            f"Exported {_plural(rows.height, 'row')} to {path.name}.",
+            f"Exported {plural(rows.height, 'row')} to {path.name}.",
             links=[("Show in file manager", lambda: open_in_file_manager(folder))],
         )
 
@@ -423,21 +424,21 @@ class ExaminePanel(QWidget):
             show_warning_toast(
                 self.window(),
                 "Snippet export incomplete",
-                f"Exported {ok} of {_plural(total, 'snippet')}, {len(errors)} failed. First error: {errors[0]}",
+                f"Exported {ok} of {plural(total, 'snippet')}, {len(errors)} failed. First error: {errors[0]}",
                 links=links,
             )
         elif cancelled:
             show_info_toast(
                 self.window(),
                 "Snippet export cancelled",
-                f"Exported {ok} of {_plural(total, 'snippet')} before cancelling.",
+                f"Exported {ok} of {plural(total, 'snippet')} before cancelling.",
                 links=links,
             )
         else:
             show_success_toast(
                 self.window(),
                 "Snippets exported",
-                f"Exported {_plural(ok, 'snippet')} to {folder.name}.",
+                f"Exported {plural(ok, 'snippet')} to {folder.name}.",
                 links=links,
             )
 
@@ -479,10 +480,6 @@ def _fmt_count(shown: int, total: int) -> str:
     if shown == total:
         return f"{total:,}"
     return f"{shown:,} of {total:,}"
-
-
-def _plural(n: int, noun: str) -> str:
-    return f"{n:,} {noun}" if n == 1 else f"{n:,} {noun}s"
 
 
 def _write_visible_csv(path: Path, frame: pl.DataFrame, columns: list[str]) -> None:

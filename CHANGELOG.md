@@ -24,6 +24,7 @@
 - Columns of the Examine table can no longer be reordered by dragging.
 - Extra species languages are removed from the project settings and the Examine table.
   - New detection CSVs always have the same columns in the same order.
+- Deleting a campaign moves it to the trash.
 - Notifications:
   - Error and warning notifications stay until dismissed, all others close automatically
   - A failed analysis is reported in a notification and on the BirdNET panel instead of a dialog

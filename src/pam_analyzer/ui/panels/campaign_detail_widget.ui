@@ -237,7 +237,7 @@
             <string>QPushButton { color: #c62828; font-weight: 600; }</string>
            </property>
            <property name="text">
-            <string>Delete</string>
+            <string>Move to Trash</string>
            </property>
           </widget>
          </item>

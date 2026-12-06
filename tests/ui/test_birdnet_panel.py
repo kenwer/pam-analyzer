@@ -26,7 +26,6 @@ from pam_analyzer.infrastructure.http_download import DownloadCancelled, Downloa
 from pam_analyzer.orchestrators import RunPhase
 from pam_analyzer.orchestrators.analysis_orchestrator import FLUSH_REFUSAL, NO_CAMPAIGNS_REFUSAL, REFUSAL_TITLE
 from pam_analyzer.session import Project
-from pam_analyzer.session import project as project_module
 from pam_analyzer.ui.models.birdnet_results_model import PATH_ROLE
 from pam_analyzer.ui.panels import birdnet_panel
 from pam_analyzer.ui.panels.birdnet_panel import BirdNetPanel, ask_application_modal
@@ -697,20 +696,6 @@ def _cell(panel: BirdNetPanel, row: int, header: str) -> QModelIndex:
     return panel._results_model.index(row, _table(panel)[0].index(header))
 
 
-@pytest.fixture
-def trash(monkeypatch) -> list[Path]:
-    """Record each file moved to the trash and delete it, so no test fills the real trash."""
-    trashed: list[Path] = []
-
-    def move_to_trash(path: Path) -> bool:
-        trashed.append(path)
-        path.unlink()
-        return True
-
-    monkeypatch.setattr(project_module, "move_to_trash", move_to_trash)
-    return trashed
-
-
 def test_the_campaign_menu_offers_no_trash(two_model_panel: BirdNetPanel):
     menu = two_model_panel._results_menu(two_model_panel._results_model.index(1, 0))
     assert menu is not None
@@ -718,7 +703,7 @@ def test_the_campaign_menu_offers_no_trash(two_model_panel: BirdNetPanel):
 
 
 def test_trashing_a_csv_asks_with_its_reviews_and_clears_its_cell(
-    qtbot, two_model_panel: BirdNetPanel, trash: list[Path], monkeypatch
+    qtbot, two_model_panel: BirdNetPanel, trashed: list[Path], monkeypatch
 ):
     folder = two_model_panel._project.folder
     assert folder is not None
@@ -731,11 +716,11 @@ def test_trashing_a_csv_asks_with_its_reviews_and_clears_its_cell(
         _menu_action(two_model_panel, _cell(two_model_panel, 1, ALT_MODEL_KEY), "Move CSV to Trash…").trigger()
 
     assert asked == [f"Move the {ALT_MODEL_KEY} detections of beta to the trash?\n\nThe file holds 1 reviewed detection."]
-    assert trash == [csv_path]
+    assert trashed == [csv_path]
     assert _cell(two_model_panel, 1, ALT_MODEL_KEY).data() == "-"
 
 
-def test_cancelling_the_trash_question_keeps_the_csv(two_model_panel: BirdNetPanel, trash: list[Path], monkeypatch):
+def test_cancelling_the_trash_question_keeps_the_csv(two_model_panel: BirdNetPanel, trashed: list[Path], monkeypatch):
     asked: list[str] = []
     monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda _p, _title, text: asked.append(text) is not None)
 
@@ -743,11 +728,10 @@ def test_cancelling_the_trash_question_keeps_the_csv(two_model_panel: BirdNetPan
 
     # Without reviews the question names only the file
     assert asked == [f"Move the {ALT_MODEL_KEY} detections of beta to the trash?"]
-    assert trash == []
+    assert trashed == []
 
 
-def test_a_csv_that_cannot_be_trashed_toasts(two_model_panel: BirdNetPanel, monkeypatch, toasts):
-    monkeypatch.setattr(project_module, "move_to_trash", lambda _path: False)
+def test_a_csv_that_cannot_be_trashed_toasts(two_model_panel: BirdNetPanel, no_trash: None, monkeypatch, toasts):
     monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda *_args: True)
 
     _menu_action(two_model_panel, _cell(two_model_panel, 1, ALT_MODEL_KEY), "Move CSV to Trash…").trigger()

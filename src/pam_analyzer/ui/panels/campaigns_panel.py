@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from ...domain import Campaign, FilterMode, LatLon
 from ...orchestrators import AudioImportOrchestrator, ImportState
-from ...session import CampaignPartlyCreated, CampaignPartlyUpdated, Project
+from ...session import CampaignPartlyCreated, CampaignPartlyUpdated, Project, TrashUnavailable
 from ..models.campaign_overview import CampaignOverviewEntry
 from ..models.campaign_sort_proxy import SORT_ORDER_LABELS, CampaignSortOrder, CampaignSortProxy
 from ..settings import AppSettings
@@ -304,10 +304,28 @@ class CampaignsPanel(QWidget):
 
     def _on_delete_requested(self, campaign: Campaign) -> None:
         try:
+            self._campaigns.move_to_trash(campaign)
+        except TrashUnavailable:
+            if self._confirm_permanent_delete(campaign):
+                self._delete_permanently(campaign)
+        self._show_overview()
+
+    def _confirm_permanent_delete(self, campaign: Campaign) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Delete campaign?")
+        box.setText(f'"{campaign.name}" could not be moved to the Trash, as its drive may have none.')
+        box.setInformativeText("Delete it and everything in it permanently? This cannot be undone.")
+        delete_btn = box.addButton("Delete Permanently", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        return box.clickedButton() is delete_btn
+
+    def _delete_permanently(self, campaign: Campaign) -> None:
+        try:
             self._campaigns.delete(campaign)
         except OSError as exc:
             QMessageBox.warning(self, "Delete campaign", f'Could not delete all of "{campaign.name}": {exc}')
-        self._show_overview()
 
     def _on_detail_cancelled(self) -> None:
         # Cancel closes the detail view and deselects the list item,
@@ -394,10 +412,11 @@ class CampaignsPanel(QWidget):
         self._return_to_overview()
 
     def _show_delete_confirm(self, campaign: Campaign) -> None:
-        audio_count = campaign.count_audio_files()
+        audio_count, audio_bytes = campaign.audio_totals()
         self._detail.show_delete_confirm(
             campaign,
             audio_count,
+            audio_bytes,
             species_text=self._species_text_for(campaign),
             must_have_text=self._must_have_text_for(campaign),
         )

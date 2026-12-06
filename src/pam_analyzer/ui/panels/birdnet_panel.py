@@ -33,6 +33,7 @@ from ...widgets.no_hover_style import disable_item_hover
 from ..links import link
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.birdnet_results_model import PATH_ROLE, BirdnetResultsModel
+from ..text import plural
 from ..toasts import show_error_toast, show_success_toast
 from .model_status_widget import ModelStatusWidget, to_mb
 from .ui_birdnet_panel import Ui_BirdNetPanel
@@ -371,7 +372,7 @@ class BirdNetPanel(QWidget):
     def _trash_csv(self, csv: Path, campaign: str, model_key: str) -> None:
         text = f"Move the {model_key} detections of {campaign} to the trash?"
         if reviewed := self._project.review.reviewed_rows(csv):
-            text += f"\n\nThe file holds {_plural(reviewed, 'reviewed detection')}."
+            text += f"\n\nThe file holds {plural(reviewed, 'reviewed detection')}."
         if not ask_application_modal(self, "Move CSV to Trash?", text):
             return
         try:
@@ -434,12 +435,7 @@ def ask_application_modal(parent: QWidget, title: str, text: str) -> bool:
 def _build_summary(result: AnalysisInventory) -> str:
     """Total detections and CSV count over every campaign and model. One CSV per campaign and model."""
     total = sum(c.detection_count for c in result.campaigns)
-    return f"{_plural(total, 'detection')}, {_plural(len(result.campaigns), 'CSV file')}"
-
-
-def _plural(n: int, noun: str) -> str:
-    """Format a count with its noun, adding a trailing 's' unless n is 1."""
-    return f"{n:,} {noun}" if n == 1 else f"{n:,} {noun}s"
+    return f"{plural(total, 'detection')}, {plural(len(result.campaigns), 'CSV file')}"
 
 
 def _model_caption_html(info: ModelInfo) -> str:

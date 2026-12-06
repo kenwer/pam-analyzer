@@ -4,11 +4,12 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Property, QFile, QObject, QSignalBlocker, Signal, Slot
+from PySide6.QtCore import Property, QObject, QSignalBlocker, Signal, Slot
 
 from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
 from ..infrastructure import ProjectLoadResult, load_project
 from ..runtime import Notifier, TaskRunner, TaskScope
+from . import trash
 from .auto_saver import AutoSaver
 from .campaign_model import CampaignModel
 from .inventory_store import InventoryStore
@@ -114,11 +115,10 @@ class Project(QObject):
             self.review.flush()
 
     def trash_detections_csv(self, csv: Path) -> None:
-        """Move one detection CSV to the trash after writing the pending edits. Raises OSError if it stays."""
+        """Move one detection CSV to the trash after writing the pending edits. Raises TrashUnavailable if it stays."""
         # Through the hook, as an autosave of the loaded store would write the CSV again
         with self.moving_files():
-            if csv.exists() and not move_to_trash(csv):
-                raise OSError(f"Could not move {csv.name} to the trash.")
+            trash.move_to_trash(csv)
         self.inventory.refresh_analysis()
 
     @contextmanager
@@ -271,11 +271,3 @@ class Project(QObject):
         self.stateChanged.emit()
         self.inventory.restart_dropped()
         self._notifier.post_error("Could not open project", f"{name}: {message}")
-
-
-def move_to_trash(path: Path) -> bool:
-    """Move path to the system trash. False if it is still in place.
-
-    A module function, so a test can replace it. Shiboken ignores a patched QFile method.
-    """
-    return QFile(str(path)).moveToTrash()

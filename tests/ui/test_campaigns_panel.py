@@ -645,18 +645,80 @@ def test_duplicate_name_check_ignores_unicode_normalization(panel: CampaignsPane
     assert panel._detail._is_valid() is False
 
 
-def test_delete_confirm_page_shows_audio_count(qtbot, panel: CampaignsPanel, project_with_campaign):
+def test_delete_confirm_page_shows_audio_count_and_size(qtbot, panel: CampaignsPanel, project_with_campaign):
     _, campaign = project_with_campaign
     (campaign.folder / "rec.wav").write_bytes(b"RIFF")
     index = panel._model.index(0, 0)
     panel.ui.campaign_list.setCurrentIndex(index)
     panel._show_delete_confirm(campaign)
     assert panel._detail.ui.stack.currentWidget() is panel._detail.ui.confirm_page
-    assert "1 audio file" in panel._detail.ui.confirm_label.text()
+    assert panel._detail.ui.confirm_label.text() == (
+        'Move campaign "alpha" to the Trash?\nIts 1 audio file(s) (4 B) stay on disk until you empty the Trash.'
+    )
 
 
-def test_a_failed_delete_is_reported_and_leaves_the_confirm_page(
-    panel: CampaignsPanel, project_with_campaign, monkeypatch
+def _warnings(monkeypatch) -> list[str]:
+    """Record the text of every warning box instead of showing it."""
+    texts: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda _p, _title, text, *a, **k: texts.append(text)))
+    return texts
+
+
+def _answer_permanent_delete(panel: CampaignsPanel, monkeypatch, answer: bool) -> list[str]:
+    """Answer the permanent delete question with answer, and return the names it was asked about."""
+    asked: list[str] = []
+    monkeypatch.setattr(panel, "_confirm_permanent_delete", lambda c: asked.append(c.name) or answer)
+    return asked
+
+
+def test_deleting_moves_the_campaign_to_the_trash_without_asking_again(
+    panel: CampaignsPanel, project_with_campaign, trashed: list[Path], monkeypatch
+):
+    _, campaign = project_with_campaign
+    asked = _answer_permanent_delete(panel, monkeypatch, True)
+    warnings = _warnings(monkeypatch)
+    panel._show_delete_confirm(campaign)
+    # Without audio the question names only the campaign
+    assert panel._detail.ui.confirm_label.text() == 'Move campaign "alpha" to the Trash?'
+
+    panel._on_delete_requested(campaign)
+
+    assert trashed == [campaign.folder]
+    assert asked == []
+    assert warnings == []
+    assert _names(panel) == []
+
+
+def test_cancelling_the_permanent_delete_keeps_a_campaign_the_trash_refused(
+    panel: CampaignsPanel, project_with_campaign, no_trash: None, monkeypatch
+):
+    _, campaign = project_with_campaign
+    asked = _answer_permanent_delete(panel, monkeypatch, False)
+    panel._show_delete_confirm(campaign)
+
+    panel._on_delete_requested(campaign)
+
+    assert asked == ["alpha"]
+    assert campaign.folder.exists()
+    assert _names(panel) == ["alpha"]
+    assert panel._detail.ui.stack.currentWidget() is not panel._detail.ui.confirm_page
+
+
+def test_confirming_the_permanent_delete_removes_a_campaign_the_trash_refused(
+    panel: CampaignsPanel, project_with_campaign, no_trash: None, monkeypatch
+):
+    _, campaign = project_with_campaign
+    asked = _answer_permanent_delete(panel, monkeypatch, True)
+
+    panel._on_delete_requested(campaign)
+
+    assert asked == ["alpha"]
+    assert not campaign.folder.exists()
+    assert _names(panel) == []
+
+
+def test_a_failed_permanent_delete_is_reported_and_leaves_the_confirm_page(
+    panel: CampaignsPanel, project_with_campaign, no_trash: None, monkeypatch
 ):
     _, campaign = project_with_campaign
 
@@ -664,14 +726,14 @@ def test_a_failed_delete_is_reported_and_leaves_the_confirm_page(
         raise PermissionError("in use")
 
     monkeypatch.setattr(Campaign, "delete", delete_in_use)
-    warnings: list[tuple] = []
-    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a)))
+    _answer_permanent_delete(panel, monkeypatch, True)
+    warnings = _warnings(monkeypatch)
     panel._show_delete_confirm(campaign)
 
     panel._on_delete_requested(campaign)
 
     assert len(warnings) == 1
-    assert "in use" in warnings[0][2]
+    assert "in use" in warnings[0]
     assert panel._detail.ui.stack.currentWidget() is not panel._detail.ui.confirm_page
     assert _names(panel) == ["alpha"]
 

@@ -1,13 +1,14 @@
 import unicodedata
 import weakref
-from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Generator, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, QPersistentModelIndex, Qt, Signal
 
 from ..domain import Campaign, FilterMode, LatLon, campaign_name_error, paths
+from . import trash
 
 # The Campaign value of a row
 CampaignRole = Qt.ItemDataRole.UserRole
@@ -173,16 +174,26 @@ class CampaignModel(QAbstractListModel):
         self._move(campaign, new_name)
         self._reread((campaign.name, new_name))
 
+    def move_to_trash(self, campaign: Campaign) -> None:
+        """Move the campaign folder to the trash. Raises TrashUnavailable if it stays."""
+        with self._removing(campaign):
+            trash.move_to_trash(campaign.folder)
+
     def delete(self, campaign: Campaign) -> None:
         """Delete the campaign folder and everything in it.
 
         A delete that fails partway, for example on a file another program
         holds open, raises OSError once the rows match what is left on disk.
-        The campaign counts as removed as soon as its campaign.toml is gone.
         """
+        with self._removing(campaign):
+            campaign.delete()
+
+    @contextmanager
+    def _removing(self, campaign: Campaign) -> Generator[None]:
+        # The campaign counts as removed as soon as its campaign.toml is gone
         try:
             with self._hook():
-                campaign.delete()
+                yield
         finally:
             if not paths.campaign_toml(campaign.folder).exists():
                 self.campaignRemoved.emit(campaign.name)

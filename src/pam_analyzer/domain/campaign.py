@@ -115,14 +115,16 @@ class Campaign:
             must_have_text=must_have_text,
         ).save(self.folder)
 
-    def count_audio_files(self) -> int:
+    def audio_totals(self) -> tuple[int, int]:
+        """The number of audio files under this folder and their total size in bytes."""
         if not self.folder.exists():
-            return 0
-        return sum(
-            1
+            return 0, 0
+        sizes = [
+            p.stat().st_size
             for p in self.folder.rglob("*")
-            if p.is_file() and p.suffix.lower() in paths.AUDIO_EXTENSIONS
-        )
+            if p.suffix.lower() in paths.AUDIO_EXTENSIONS and p.is_file()
+        ]
+        return len(sizes), sum(sizes)
 
 
 # Names Windows refuses or silently alters. Enforced on every platform so a

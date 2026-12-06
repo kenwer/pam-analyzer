@@ -243,6 +243,7 @@ class CampaignDetailWidget(QWidget):
         self,
         campaign: Campaign,
         audio_count: int,
+        audio_bytes: int,
         species_text: str | None = None,
         must_have_text: str | None = None,
     ) -> None:
@@ -252,13 +253,11 @@ class CampaignDetailWidget(QWidget):
             self._species_text = species_text
         if must_have_text is not None:
             self._must_have_text = must_have_text
-        if audio_count == 0:
-            msg = f'Delete campaign "{campaign.name}"?\nThis will remove the campaign folder.'
-        else:
-            msg = (
-                f'Delete campaign "{campaign.name}"?\n'
-                f"This will permanently delete the campaign folder and "
-                f"{audio_count} audio file(s) inside it."
+        msg = f'Move campaign "{campaign.name}" to the Trash?'
+        if audio_count:
+            msg += (
+                f"\nIts {audio_count} audio file(s) ({format_bytes(audio_bytes)}) "
+                "stay on disk until you empty the Trash."
             )
         self.ui.confirm_label.setText(msg)
         self.ui.stack.setCurrentWidget(self.ui.confirm_page)

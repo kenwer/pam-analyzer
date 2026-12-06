@@ -11,7 +11,13 @@ from PySide6.QtTest import QAbstractItemModelTester
 
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import Campaign, ExamineView, FilterMode, LatLon, ProjectSettings, SpeciesFilter
-from pam_analyzer.session import CampaignModel, CampaignPartlyCreated, CampaignPartlyUpdated, CampaignRole
+from pam_analyzer.session import (
+    CampaignModel,
+    CampaignPartlyCreated,
+    CampaignPartlyUpdated,
+    CampaignRole,
+    TrashUnavailable,
+)
 
 HERE = LatLon(48.0, 11.0)
 
@@ -150,16 +156,40 @@ def test_a_failed_rename_changes_nothing(model: CampaignModel, events: list[str]
     assert events == []
 
 
-def test_deleting_announces_the_campaign_before_removing_its_row(
-    model: CampaignModel, events: list[str], folder: Path
+def test_moving_to_the_trash_announces_the_campaign_before_removing_its_row(
+    model: CampaignModel, events: list[str], folder: Path, trashed: list[Path]
+) -> None:
+    row = model.row_of("beta")
+
+    model.move_to_trash(model.campaign(row))
+
+    assert trashed == [folder / "beta"]
+    assert _names(model) == ["alpha"]
+    assert events == ["removed beta", f"rowsRemoved {row} {row}"]
+
+
+def test_a_folder_the_trash_refuses_raises_and_keeps_the_campaign(
+    model: CampaignModel, events: list[str], folder: Path, no_trash: None
+) -> None:
+    with pytest.raises(TrashUnavailable) as raised:
+        model.move_to_trash(model.campaign(model.row_of("beta")))
+
+    assert raised.value.path == folder / "beta"
+    assert (folder / "beta" / "campaign.toml").exists()
+    assert sorted(_names(model)) == ["alpha", "beta"]
+    assert events == []
+
+
+def test_deleting_bypasses_the_trash(
+    model: CampaignModel, events: list[str], folder: Path, trashed: list[Path]
 ) -> None:
     row = model.row_of("beta")
 
     model.delete(model.campaign(row))
 
-    assert _names(model) == ["alpha"]
-    assert events == ["removed beta", f"rowsRemoved {row} {row}"]
+    assert trashed == []
     assert not (folder / "beta").exists()
+    assert events == ["removed beta", f"rowsRemoved {row} {row}"]
 
 
 def _failing_delete(remove_toml: bool):

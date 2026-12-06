@@ -5,6 +5,7 @@ from .campaign_model import CampaignModel, CampaignPartlyCreated, CampaignPartly
 from .inventory_store import InventoryStore
 from .project import Project
 from .review_session import ReviewSession
+from .trash import TrashUnavailable
 
 __all__ = [
     "AutoSaver",
@@ -15,4 +16,5 @@ __all__ = [
     "InventoryStore",
     "Project",
     "ReviewSession",
+    "TrashUnavailable",
 ]

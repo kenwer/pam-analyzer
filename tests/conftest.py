@@ -6,6 +6,7 @@ headless CI works the same as a developer laptop.
 
 import gc
 import os
+import shutil
 import time
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
@@ -44,7 +45,7 @@ from pam_analyzer.infrastructure.update.feed import Update
 from pam_analyzer.infrastructure.update.install import LinuxAppInstall
 from pam_analyzer.orchestrators import UpdateSource
 from pam_analyzer.runtime import TaskRunner
-from pam_analyzer.session import auto_saver
+from pam_analyzer.session import auto_saver, trash
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # Models come from `poe prewarm`, so a lib download during tests means a file it
@@ -263,6 +264,32 @@ def _no_live_map(monkeypatch) -> None:
     the QML the widget has no root object and its methods do nothing.
     """
     monkeypatch.setattr(QQuickWidget, "setSource", lambda self, url: None)
+
+
+@pytest.fixture(autouse=True)
+def trashed(monkeypatch) -> list[Path]:
+    """Each path moved to the trash, deleted instead, so no test fills the real trash."""
+    seen: list[Path] = []
+
+    def move_to_trash(path: Path) -> None:
+        seen.append(path)
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.exists():
+            path.unlink()
+
+    monkeypatch.setattr(trash, "move_to_trash", move_to_trash)
+    return seen
+
+
+@pytest.fixture
+def no_trash(monkeypatch) -> None:
+    """A trash that refuses every path, as on a drive without one."""
+
+    def move_to_trash(path: Path) -> None:
+        raise trash.TrashUnavailable(path)
+
+    monkeypatch.setattr(trash, "move_to_trash", move_to_trash)
 
 
 @pytest.fixture(autouse=True)
