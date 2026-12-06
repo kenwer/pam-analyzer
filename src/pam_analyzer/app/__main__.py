@@ -14,6 +14,10 @@ _STARTUP = StartupTimer()
 # Windows is covered by infrastructure/onnx_telemetry, which also reaches the workers
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
+# Composite every window through RHI from its first show. Otherwise the map's
+# QQuickWidget makes Qt recreate the shown main window, which flickers.
+os.environ.setdefault("QT_WIDGETS_RHI", "1")
+
 # PySide6 before ..domain pulls in polars, or the frozen build recurses in PySide's import hook
 import shiboken6  # noqa: E402
 from PySide6.QtCore import QTimer  # noqa: E402
@@ -139,6 +143,10 @@ def main() -> int:
     QTimer.singleShot(0, log_startup)
     if settings.check_updates_at_startup:
         QTimer.singleShot(0, services.app_update.check)
+    # The map view blocks the GUI thread for seconds on a cold Windows start.
+    # The delay lets the first paint settle, so the stall moves to the welcome
+    # page, where the user is least likely to click, instead of the first campaign visit.
+    QTimer.singleShot(500, window, window.prewarm_map)
     exit_code = app.exec()
     # Only reached once the close went through, so a declined quit applies nothing
     services.app_update.apply_pending_update()

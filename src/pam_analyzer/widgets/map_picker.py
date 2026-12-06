@@ -42,9 +42,10 @@ def _resolve_qml_path() -> Path:
 class MapPickerWidget(QWidget):
     """An OpenStreetMap view for picking a location.
 
-    The QML view is built on first show, as loading Qt Quick and the QML
-    modules costs seconds on a cold Windows start. Until then set_location()
-    and clear() only record the marker that the view shows once it exists.
+    The QML view is built by prewarm() or on first show, as loading Qt Quick
+    and the QML modules costs seconds on a cold Windows start. Until then
+    set_location() and clear() only record the marker that the view shows
+    once it exists.
     """
 
     locationPicked = Signal(float, float)
@@ -57,32 +58,39 @@ class MapPickerWidget(QWidget):
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
 
-    def _build_view(self) -> QQuickWidget:
+    def prewarm(self) -> None:
+        """Build the view now, so the first show does not stall on it."""
+        self._view()
+
+    def _view(self) -> QQuickWidget:
+        """Return the QML view, building it on the first call."""
+        if self._qw is not None:
+            return self._qw
         from PySide6.QtQuickWidgets import QQuickWidget
 
-        qw = QQuickWidget()  # No parent yet, see showEvent()
+        qw = QQuickWidget()
         qw.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
         qw.setSource(QUrl.fromLocalFile(str(_resolve_qml_path())))
         root = cast("_MapRoot | None", qw.rootObject())
         if root:
             root.locationPicked.connect(self._on_location_picked)
             root.zoomChanged.connect(self._on_zoom_changed)
+        # Parenting the first QQuickWidget to a shown window recreates the
+        # native window and re-enters showEvent(), so set _qw before addWidget().
+        self._qw = qw
+        self._layout.addWidget(qw)
+        # A child added to a visible parent stays hidden until shown
+        qw.show()
+        self._apply_marker()
         return qw
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        if self._qw is None:
-            # Parenting the first QQuickWidget to a shown window recreates the
-            # native window and re-enters showEvent(), so set _qw before addWidget().
-            self._qw = self._build_view()
-            self._layout.addWidget(self._qw)
-            # A child added to a visible parent stays hidden until shown
-            self._qw.show()
-            self._apply_marker()
+        qw = self._view()
         # QQuickWidget inside QStackedWidget doesn't repaint on first show;
         # a deferred update forces the scene graph to render once the event
         # loop processes the visibility change.
-        QTimer.singleShot(0, self._qw, self._qw.update)
+        QTimer.singleShot(0, qw, qw.update)
 
     @Slot(float, float)
     def _on_location_picked(self, lat: float, lon: float) -> None:

@@ -17,6 +17,20 @@ def test_map_view_is_built_on_first_show(qtbot):
     assert widget.findChild(QQuickWidget) is not None
 
 
+def test_prewarm_builds_the_view_that_show_reuses(qtbot):
+    """Startup prewarms the map while hidden, so its first show loads nothing."""
+    widget = MapPickerWidget()
+    qtbot.addWidget(widget)
+
+    widget.prewarm()
+    view = widget.findChild(QQuickWidget)
+    assert view is not None
+    widget.show()
+
+    assert widget.findChildren(QQuickWidget) == [view]
+    assert view.isVisible()
+
+
 def test_no_map_is_loaded_under_test(qtbot):
     """Guards the _no_live_map fixture: a loaded map would fetch real tiles."""
     widget = MapPickerWidget()

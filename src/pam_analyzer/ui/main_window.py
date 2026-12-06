@@ -39,6 +39,7 @@ from ..orchestrators import (
 )
 from ..runtime import Notifier, TaskRunner, TaskScope
 from ..session import Project
+from ..widgets import MapPickerWidget
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
 from .dialogs.update_dialog import UpdateDialog
@@ -135,6 +136,11 @@ class MainWindow(QMainWindow):
         self._on_project_state_changed()
         self._rebuild_recent_menu()
         self._show_welcome()
+
+    def prewarm_map(self) -> None:
+        """Build the campaign map's Qt Quick view ahead of its first show."""
+        for picker in self.findChildren(MapPickerWidget):
+            picker.prewarm()
 
     def _widen_tab_selection_contrast(self) -> None:
         """Make the current tab visible under the Windows 11 style.
