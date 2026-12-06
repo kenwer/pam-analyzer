@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 
-from ...domain import AnalysisInventory, AnalysisInventoryEntry
+from ...domain import AnalysisInventory, AnalysisInventoryEntry, Campaign
 
 PATH_ROLE = Qt.ItemDataRole.UserRole
 _SORT_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -23,28 +23,28 @@ _NUMBER_ALIGNMENT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
 
 class BirdnetResultsModel(QStandardItemModel):
-    def __init__(self, parent=None) -> None:
+    def __init__(self, shipped_keys: Iterable[str], parent=None) -> None:
         super().__init__(parent)
+        self._shipped_keys = frozenset(shipped_keys)
         self.setSortRole(_SORT_ROLE)
-        self.set_result((), AnalysisInventory(campaigns=()), ())
+        self.set_result((), AnalysisInventory(campaigns=()))
 
-    def set_result(
-        self, campaigns: Iterable[tuple[str, Path]], result: AnalysisInventory, shipped_keys: Iterable[str]
-    ) -> None:
-        """Show campaigns, as (name, folder), with the CSVs result holds for them.
+    def set_result(self, campaigns: Iterable[Campaign], result: AnalysisInventory) -> None:
+        """Show campaigns with the CSVs result holds for them.
 
         A CSV of a campaign not listed is left out, as the campaigns and the
         inventory are re-read separately and can briefly disagree.
         """
         self.clear()
-        model_keys = sorted({*shipped_keys, *(e.model_key for e in result.campaigns)})
+        model_keys = sorted({*self._shipped_keys, *(e.model_key for e in result.campaigns)})
         self.setHorizontalHeaderLabels([_CAMPAIGN_HEADER, *model_keys])
         by_campaign: dict[str, dict[str, AnalysisInventoryEntry]] = {}
         for entry in result.campaigns:
             by_campaign.setdefault(entry.campaign_name, {})[entry.model_key] = entry
-        for name, folder in campaigns:
+        for campaign in campaigns:
+            name = campaign.name
             entries = by_campaign.get(name, {})
-            row = [_item(name, name.casefold(), folder)]
+            row = [_item(name, name.casefold(), campaign.folder)]
             for key in model_keys:
                 entry = entries.get(key)
                 if entry is None:

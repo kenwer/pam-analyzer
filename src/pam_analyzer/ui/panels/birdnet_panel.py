@@ -74,7 +74,7 @@ class BirdNetPanel(QWidget):
         self._runner_key: str = next(iter(runners))
         self._runner: AnalysisRunner = runners[self._runner_key]
         self._analysis = analysis
-        self._results_model = BirdnetResultsModel(self)
+        self._results_model = BirdnetResultsModel(runners, self)
         self.ui.results_table.setModel(self._results_model)
         self.ui.results_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         disable_item_hover(self.ui.results_table)
@@ -347,7 +347,7 @@ class BirdNetPanel(QWidget):
         if self._analysis.phase is not RunPhase.IDLE:
             return
         if not results.campaigns:
-            self._results_model.set_result((), results, ())
+            self._results_model.set_result((), results)
             self.ui.summary_label.clear()
             self._set_status_page(_StatusPage.IDLE)
         else:
@@ -355,8 +355,7 @@ class BirdNetPanel(QWidget):
             self._set_status_page(_StatusPage.RESULTS)
 
     def _render_results(self, result: AnalysisInventory) -> None:
-        campaigns = ((c.name, c.folder) for c in self._project.campaigns.campaigns)
-        self._results_model.set_result(campaigns, result, self._runners)
+        self._results_model.set_result(self._project.campaigns.campaigns, result)
         table = self.ui.results_table
         header = table.horizontalHeader()
         # A refilled model is unsorted, while the header still shows the user's last sort
