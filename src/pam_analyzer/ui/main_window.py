@@ -604,7 +604,7 @@ class MainWindow(QMainWindow):
             self._project.flush()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Ask, write the pending edits, hide, then stop every task and wait for the writing ones.
+        """Ask, hide, write the pending edits, then stop every task and wait for the writing ones.
 
         The same drain and wait as leaving a project. A pool task needs no
         event loop to return, so the wait blocks and no slot runs meanwhile.
@@ -617,8 +617,8 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._settings.window_geometry = self.saveGeometry()
-        self._project.flush(quiet=True)
         self.hide()
+        self._project.flush(quiet=True)
         self._tasks.drain()
         self._tasks.wait_for_writers(None, _QUIT_TIMEOUT_S)
         super().closeEvent(event)
