@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSignalBlocker, Signal
 
 from ..domain import DetectionStore
+from ..domain.detection_store import annotated_row_count
 from ..runtime import Notifier
 from .auto_saver import AutoSaver
 
@@ -59,6 +60,14 @@ class ReviewSession(QObject):
         """Write the pending edits now and forget any that still fail, as the project is left."""
         self._saver.flush(wait=True)
         self._saver.discard()
+
+    def reviewed_rows(self, csv: Path) -> int:
+        """Rows of the detection CSV with a review, unsaved edits included, as they are written first.
+
+        A failed write is reported, and its edits are missing from the count.
+        """
+        self.flush(wait=True)
+        return annotated_row_count(csv)
 
     @contextmanager
     def moving_files(self) -> Generator[None]:

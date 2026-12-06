@@ -7,7 +7,6 @@ from pathlib import Path
 from PySide6.QtCore import Property, QFile, QObject, QSignalBlocker, Signal, Slot
 
 from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
-from ..domain.detection_store import annotated_row_count
 from ..infrastructure import ProjectLoadResult, load_project
 from ..runtime import Notifier, TaskRunner, TaskScope
 from .auto_saver import AutoSaver
@@ -112,14 +111,6 @@ class Project(QObject):
         else:
             self._saver.flush()
             self.review.flush()
-
-    def save_and_count_reviews(self, csv: Path) -> int:
-        """Write the pending detection edits, then count the reviewed rows of one detection CSV.
-
-        A failed write is reported by the review, and its edits are missing from the count.
-        """
-        self.review.flush(wait=True)
-        return annotated_row_count(csv)
 
     def trash_detections_csv(self, csv: Path) -> None:
         """Move one detection CSV to the trash after writing the pending edits. Raises OSError if it stays."""

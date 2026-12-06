@@ -383,7 +383,7 @@ class BirdNetPanel(QWidget):
 
     def _trash_csv(self, csv: Path, campaign: str, model_key: str) -> None:
         text = f"Move the {model_key} detections of {campaign} to the trash?"
-        if reviewed := self._project.save_and_count_reviews(csv):
+        if reviewed := self._project.review.reviewed_rows(csv):
             text += f"\n\nThe file holds {_plural(reviewed, 'reviewed detection')}."
         if not ask_application_modal(self, "Move CSV to Trash?", text):
             return
