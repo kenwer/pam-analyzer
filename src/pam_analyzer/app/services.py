@@ -10,6 +10,7 @@ from ..orchestrators import (
     AppUpdateOrchestrator,
     AudioImportOrchestrator,
     ModelInstallOrchestrator,
+    SnippetExportOrchestrator,
     UpdateSource,
 )
 from ..runtime import Notifier, TaskRunner
@@ -44,7 +45,9 @@ class Services(QObject):
         self.audio_import = AudioImportOrchestrator(
             self.project, self.tasks, self.notifier, audio_importer, sd_scanner, self
         )
+        self.snippet_export = SnippetExportOrchestrator(self.tasks, self.notifier, self)
         self.tasks.draining.connect(self.model_install.on_draining)
         self.tasks.draining.connect(self.analysis.on_draining)
         self.tasks.draining.connect(self.app_update.on_draining)
         self.tasks.draining.connect(self.audio_import.on_draining)
+        self.tasks.draining.connect(self.snippet_export.on_draining)

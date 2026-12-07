@@ -22,12 +22,14 @@ from PySide6.QtWidgets import (
 from ...domain import (
     ExamineView,
     ProjectSettings,
+    SnippetExportResult,
+    SnippetJob,
     SortColumn,
     TableViewState,
     snippet_filename,
     unique_snippet_filename,
 )
-from ...infrastructure import extract_snippet
+from ...orchestrators import SnippetExportOrchestrator
 from ...session import Project
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.detections_table_model import DetectionsTableModel
@@ -44,6 +46,7 @@ class ExaminePanel(QWidget):
     def __init__(
         self,
         project: Project,
+        snippet_export: SnippetExportOrchestrator,
         settings: AppSettings,
         parent: QWidget | None = None,
     ) -> None:
@@ -52,6 +55,8 @@ class ExaminePanel(QWidget):
         self.ui.setupUi(self)
 
         self._project = project
+        self._snippet_export = snippet_export
+        self._snippet_progress: QProgressDialog | None = None
         self._campaigns = AllCampaignsProxy(project.campaigns, self)
         self._inventory = project.inventory
         self.ui.campaign_combo.setModel(self._campaigns)
@@ -121,6 +126,9 @@ class ExaminePanel(QWidget):
         self.ui.detections_table.statusChanged.connect(self._on_detection_count_changed)
         self.ui.detections_table.bindPlaybackSettings(self._settings)
         self._review.storeChanged.connect(self._reload_detections)
+        self._snippet_export.busyChanged.connect(self._on_snippet_export_busy_changed)
+        self._snippet_export.progress.connect(self._on_snippet_progress)
+        self._snippet_export.exportFinished.connect(self._on_snippets_exported)
 
     # popups
     def _build_padding_menu(self) -> None:
@@ -367,12 +375,9 @@ class ExaminePanel(QWidget):
         self._export_snippets(list(range(self._model.rowCount())))
 
     def _export_snippets(self, rows: list[int]) -> None:
-        """Export one audio snippet per model row in *rows*."""
+        """Export one audio snippet per model row in *rows* on a background task."""
         project = self._project.settings
-        if project is None:
-            return
-        total = len(rows)
-        if total == 0:
+        if project is None or not rows or self._snippet_export.busy:
             return
         folder_str = QFileDialog.getExistingDirectory(
             self,
@@ -383,50 +388,58 @@ class ExaminePanel(QWidget):
             return
         self._settings.snippet_export_directory = folder_str
         folder = Path(folder_str)
-        audio_root = project.folder
         pad_before = float(project.snippet_padding_before or 0.0)
         pad_after = float(project.snippet_padding_after or 0.0)
-
-        progress = QProgressDialog("Exporting audio snippets...", "Cancel", 0, total, self.window())
-        progress.setWindowTitle("Export audio snippets")
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(500)
-
-        ok = 0
-        errors: list[str] = []
+        jobs: list[SnippetJob] = []
         used_names: set[str] = set()
-        for done, row in enumerate(rows):
-            progress.setValue(done)
-            if progress.wasCanceled():
-                break
+        for row in rows:
             d = self._model.detection_at(row)
             if d is None:
                 continue
-            src = audio_root / d.file
-            if not src.exists():
-                errors.append(f"missing: {d.file}")
-                continue
             start = max(0.0, d.start_time - pad_before)
             end = d.end_time + pad_after
-            dst = folder / unique_snippet_filename(snippet_filename(d, start, end), used_names)
-            try:
-                extract_snippet(src, start, end, dst)
-                ok += 1
-            except Exception as exc:
-                errors.append(f"{d.file}: {exc}")
+            target = folder / unique_snippet_filename(snippet_filename(d, start, end), used_names)
+            jobs.append(SnippetJob(project.folder / d.file, start, end, target, d.file))
+        if not self._snippet_export.start(folder, tuple(jobs)):
+            return
 
-        cancelled = progress.wasCanceled()
-        progress.close()
+        progress = QProgressDialog("Exporting audio snippets...", "Cancel", 0, len(jobs), self.window())
+        progress.setWindowTitle("Export audio snippets")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(500)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.canceled.connect(self._snippet_export.cancel)
+        self._snippet_progress = progress
 
+    @Slot(int, int)
+    def _on_snippet_progress(self, done: int, _total: int) -> None:
+        if self._snippet_progress is not None:
+            self._snippet_progress.setValue(done)
+
+    @Slot(bool)
+    def _on_snippet_export_busy_changed(self, busy: bool) -> None:
+        # Not on exportFinished, which a stopped export never emits
+        if busy:
+            return
+        progress, self._snippet_progress = self._snippet_progress, None
+        if progress is not None:
+            progress.canceled.disconnect(self._snippet_export.cancel)
+            progress.close()
+            progress.deleteLater()
+
+    @Slot(object)
+    def _on_snippets_exported(self, result: SnippetExportResult) -> None:
+        ok, total, folder = result.exported, result.total, result.folder
         links = [("Show in file manager", lambda: open_in_file_manager(folder))] if ok else []
-        if errors:
+        if result.errors:
             show_warning_toast(
                 self.window(),
                 "Snippet export incomplete",
-                f"Exported {ok} of {plural(total, 'snippet')}, {len(errors)} failed. First error: {errors[0]}",
+                f"Exported {ok} of {plural(total, 'snippet')}, {len(result.errors)} failed. First error: {result.errors[0]}",
                 links=links,
             )
-        elif cancelled:
+        elif result.cancelled:
             show_info_toast(
                 self.window(),
                 "Snippet export cancelled",

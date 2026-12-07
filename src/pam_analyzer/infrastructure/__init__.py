@@ -1,5 +1,5 @@
 from .analysis_inventory_discovery import discover_analysis_inventory
-from .audio_extractor import extract_snippet
+from .audio_extractor import extract_snippet, extract_snippets
 from .audio_import import AudioImporter
 from .audio_inventory_discovery import (
     discover_audio_inventory,
@@ -24,6 +24,7 @@ __all__ = [
     "discover_audio_inventory",
     "discover_audio_structure",
     "extract_snippet",
+    "extract_snippets",
     "resolve_audio_sizes",
     "load_project",
     "models_folder",

@@ -32,6 +32,7 @@ def make_main_window(services: Services, runner: FakeRunner | None = None) -> Re
         services.model_install,
         services.app_update,
         services.analysis,
+        services.snippet_export,
     )
 
 

@@ -35,6 +35,7 @@ from ..orchestrators import (
     AppUpdateOrchestrator,
     AudioImportOrchestrator,
     ModelInstallOrchestrator,
+    SnippetExportOrchestrator,
     UpdateState,
 )
 from ..runtime import Notifier, TaskRunner, TaskScope
@@ -72,6 +73,7 @@ class MainWindow(QMainWindow):
         model_install: ModelInstallOrchestrator,
         app_update: AppUpdateOrchestrator,
         analysis: AnalysisOrchestrator,
+        snippet_export: SnippetExportOrchestrator,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -118,6 +120,7 @@ class MainWindow(QMainWindow):
 
         self._examine_panel = ExaminePanel(
             project,
+            snippet_export,
             settings,
             self.ui.examine_tab,
         )

@@ -38,6 +38,7 @@ from .inventory import (
     WeekInventory,
 )
 from .project_settings import ProjectSettings
+from .snippet_export import SnippetExportResult, SnippetJob
 from .snippet_names import snippet_filename, unique_snippet_filename
 from .species_filter import ResolvedSpeciesFilter, SpeciesFilter
 from .table_view_state import SortColumn, TableViewState
@@ -91,6 +92,8 @@ __all__ = [
     "RunStatus",
     "SortColumn",
     "shared_locales",
+    "SnippetExportResult",
+    "SnippetJob",
     "snippet_filename",
     "SpeciesFilter",
     "TableViewState",

@@ -94,6 +94,7 @@ def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[Ma
         services.model_install,
         services.app_update,
         services.analysis,
+        services.snippet_export,
     )
     return window, services
 

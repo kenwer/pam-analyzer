@@ -1,6 +1,7 @@
 """pytest-qt smoke tests for the Examine panel."""
 
 import csv
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -122,7 +123,7 @@ def project(tmp_path: Path) -> ProjectSettings:
 
 @pytest.fixture
 def panel(qtbot, services, project: ProjectSettings, load_project) -> ExaminePanel:
-    panel = ExaminePanel(services.project, AppSettings())
+    panel = ExaminePanel(services.project, services.snippet_export, AppSettings())
     qtbot.addWidget(panel)
     load_project(project.folder)
     # ExaminePanel coalesces its campaign reload onto a single-shot timer, so pump
@@ -349,7 +350,7 @@ def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePan
 
 def _new_panel(qtbot, services, load_project, folder: Path, settings: AppSettings | None = None) -> ExaminePanel:
     """A second panel on the project, as after an app restart."""
-    panel = ExaminePanel(services.project, settings or AppSettings())
+    panel = ExaminePanel(services.project, services.snippet_export, settings or AppSettings())
     qtbot.addWidget(panel)
     load_project(folder)
     QCoreApplication.processEvents()
@@ -528,7 +529,7 @@ def test_the_chosen_campaign_is_restored_into_a_shown_panel(
     qtbot, services, project: ProjectSettings, load_project
 ) -> None:
     replace(project, examine_view=ExamineView(campaign="beta")).save()
-    panel = ExaminePanel(services.project, AppSettings())
+    panel = ExaminePanel(services.project, services.snippet_export, AppSettings())
     qtbot.addWidget(panel)
     with qtbot.waitExposed(panel):
         panel.show()
@@ -928,7 +929,7 @@ def test_padding_spinboxes_init_from_project(qtbot, services, project: ProjectSe
     p = replace(project, snippet_padding_before=1.5, snippet_padding_after=2.0)
     p.save()
 
-    panel = ExaminePanel(services.project, AppSettings())
+    panel = ExaminePanel(services.project, services.snippet_export, AppSettings())
     qtbot.addWidget(panel)
     load_project(p.folder)
 
@@ -956,7 +957,7 @@ def test_project_toml_without_padding_loads_with_zero(
         encoding="utf-8",
     )
 
-    panel = ExaminePanel(services.project, AppSettings())
+    panel = ExaminePanel(services.project, services.snippet_export, AppSettings())
     qtbot.addWidget(panel)
     load_project(tmp_path)
 
@@ -1075,7 +1076,9 @@ def test_export_csv_skips_hidden_columns(panel: ExaminePanel, tmp_path: Path, mo
     assert "Campaign" in header.split(",")
 
 
-def test_export_snippets_uses_padding(panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch) -> None:
+def test_export_snippets_uses_padding(
+    qtbot, panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
+) -> None:
     """Export snippets must call the extractor with start/end padded by the
     project's snippet_padding_before/_after."""
     # Set padding to a known non-zero value via the in-memory project.
@@ -1089,8 +1092,9 @@ def test_export_snippets_uses_padding(panel: ExaminePanel, project: ProjectSetti
     def fake_extract(src, start, end, dst):
         calls.append((src, start, end, dst))
 
-    monkeypatch.setattr("pam_analyzer.ui.panels.examine_panel.extract_snippet", fake_extract)
+    monkeypatch.setattr(_EXTRACT, fake_extract)
     _trigger_export_action(panel, "Export audio snippets")
+    qtbot.waitUntil(lambda: bool(toasts))
 
     # Each visible detection should have produced one extract call.
     assert len(calls) == panel._model.rowCount()
@@ -1102,6 +1106,10 @@ def test_export_snippets_uses_padding(panel: ExaminePanel, project: ProjectSetti
     assert end == pytest.approx(detection.end_time + 1.0)
     assert dst.parent == folder
     assert dst.suffix == ".flac"
+
+
+# Where the export task looks the extractor up, on its pool thread
+_EXTRACT = "pam_analyzer.infrastructure.audio_extractor.extract_snippet"
 
 
 def _prepare_snippet_export(panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch) -> Path:
@@ -1120,13 +1128,15 @@ def _prepare_snippet_export(panel: ExaminePanel, project: ProjectSettings, tmp_p
 
 
 def test_export_snippets_toasts_success(
+    qtbot,
     panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
 ) -> None:
     folder = _prepare_snippet_export(panel, project, tmp_path, monkeypatch)
-    monkeypatch.setattr("pam_analyzer.ui.panels.examine_panel.extract_snippet", lambda *_a: None)
+    monkeypatch.setattr(_EXTRACT, lambda *_a: None)
     opened: list[Path] = []
     monkeypatch.setattr("pam_analyzer.ui.panels.examine_panel.open_in_file_manager", opened.append)
     _trigger_export_action(panel, "Export audio snippets")
+    qtbot.waitUntil(lambda: bool(toasts))
 
     [(kind, _title, text, kwargs)] = toasts
     assert kind == "success"
@@ -1136,6 +1146,7 @@ def test_export_snippets_toasts_success(
 
 
 def test_export_snippets_toasts_warning_on_partial_failure(
+    qtbot,
     panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
 ) -> None:
     _prepare_snippet_export(panel, project, tmp_path, monkeypatch)
@@ -1147,8 +1158,9 @@ def test_export_snippets_toasts_warning_on_partial_failure(
         if calls == 2:
             raise OSError("disk full")
 
-    monkeypatch.setattr("pam_analyzer.ui.panels.examine_panel.extract_snippet", flaky_extract)
+    monkeypatch.setattr(_EXTRACT, flaky_extract)
     _trigger_export_action(panel, "Export audio snippets")
+    qtbot.waitUntil(lambda: bool(toasts))
 
     [(kind, _title, text, kwargs)] = toasts
     assert kind == "warning"
@@ -1158,28 +1170,64 @@ def test_export_snippets_toasts_warning_on_partial_failure(
     assert kwargs["duration"] == 0
 
 
-def test_export_snippets_cancel_stops_the_loop(
-    panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
+def test_export_snippets_cancel_stops_before_the_next_snippet(
+    qtbot, panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
 ) -> None:
     _prepare_snippet_export(panel, project, tmp_path, monkeypatch)
     calls = 0
+    second_started = threading.Event()
+    release = threading.Event()
 
-    def cancelling_extract(*_a):
+    def pausing_extract(*_a):
         nonlocal calls
         calls += 1
         if calls == 2:
-            progress = panel.window().findChild(QProgressDialog)
-            assert progress is not None
-            progress.cancel()
+            second_started.set()
+            release.wait(5)
 
-    monkeypatch.setattr("pam_analyzer.ui.panels.examine_panel.extract_snippet", cancelling_extract)
+    monkeypatch.setattr(_EXTRACT, pausing_extract)
     _trigger_export_action(panel, "Export audio snippets")
+    qtbot.waitUntil(second_started.is_set)
+    progress = panel.window().findChild(QProgressDialog)
+    assert progress is not None
+    # The button, as cancel() only resets the dialog without emitting canceled
+    cancel_button = progress.findChild(QPushButton)
+    assert cancel_button is not None
+    cancel_button.click()
+    release.set()
+    qtbot.waitUntil(lambda: bool(toasts))
 
     assert calls == 2
     [(kind, title, text, _kwargs)] = toasts
     assert kind == "information"
     assert "cancelled" in title
     assert "Exported 2 of 6 snippets" in text
+
+
+def test_leaving_the_project_stops_a_snippet_export_without_a_toast(
+    qtbot, services, panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
+) -> None:
+    _prepare_snippet_export(panel, project, tmp_path, monkeypatch)
+    started = threading.Event()
+    release = threading.Event()
+
+    def pausing_extract(*_a):
+        started.set()
+        release.wait(5)
+
+    monkeypatch.setattr(_EXTRACT, pausing_extract)
+    _trigger_export_action(panel, "Export audio snippets")
+    qtbot.waitUntil(started.is_set)
+    assert services.tasks.activity_labels() == ("audio snippet export",)
+
+    release.set()
+    assert services.project.close()
+
+    assert not services.snippet_export.busy
+    assert panel._snippet_progress is None
+    qtbot.wait(800)  # past the dialog's minimum duration, when Qt would show it unasked
+    assert not [d for d in panel.window().findChildren(QProgressDialog) if d.isVisible()]
+    assert toasts == []
 
 
 def test_combo_delegate_species_choices_reflect_data(panel: ExaminePanel) -> None:
@@ -1205,7 +1253,7 @@ def test_filter_inputs_visible_when_mounted_in_hidden_tab(
     tabs = QTabWidget()
     dummy = QWidget()
     tabs.addTab(dummy, "Other")
-    panel = ExaminePanel(services.project, AppSettings())
+    panel = ExaminePanel(services.project, services.snippet_export, AppSettings())
     tabs.addTab(panel, "Examine")
     qtbot.addWidget(tabs)
     with qtbot.waitExposed(tabs):
@@ -1764,16 +1812,18 @@ def test_verified_shortcut_marks_all_selected_rows(panel: ExaminePanel, monkeypa
 
 
 def test_context_menu_exports_only_the_selected_rows_as_snippets(
+    qtbot,
     panel: ExaminePanel, project: ProjectSettings, tmp_path: Path, monkeypatch, toasts
 ) -> None:
     _quiet(panel, monkeypatch)
     _prepare_snippet_export(panel, project, tmp_path, monkeypatch)
     starts: list[float] = []
     monkeypatch.setattr(
-        "pam_analyzer.ui.panels.examine_panel.extract_snippet", lambda _src, start, _end, _dst: starts.append(start)
+        _EXTRACT, lambda _src, start, _end, _dst: starts.append(start)
     )
     _select_rows(panel, [0, 2])
     _menu_action(_row_menu(panel, 0, "ARU"), "Export Selected as Audio Snippets…").trigger()
+    qtbot.waitUntil(lambda: bool(toasts))
 
     assert starts == [_detection(panel, 0).start_time, _detection(panel, 2).start_time]
     [(kind, _title, text, _kwargs)] = toasts
@@ -1878,7 +1928,7 @@ def test_right_click_position_opens_the_menu_for_the_cell_under_it(qtbot, panel:
 
 def test_the_player_restores_and_saves_the_playback_settings(qtbot, services) -> None:
     AppSettings().playback_volume = (0.4, False)
-    panel = ExaminePanel(services.project, AppSettings())
+    panel = ExaminePanel(services.project, services.snippet_export, AppSettings())
     qtbot.addWidget(panel)
     menu = panel.ui.detections_table._player.output_menu
     assert menu._volume_slider.value() == 40
