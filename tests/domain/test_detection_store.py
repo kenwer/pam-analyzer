@@ -386,3 +386,14 @@ def test_load_combined_frame_is_one_chunk_per_column(tmp_path: Path) -> None:
     _seed_csv(tmp_path, "west", [_sample("west")], DEFAULT_MODEL_KEY)
     frame = DetectionStore.load_combined(tmp_path).frame
     assert frame.n_chunks("all") == [1] * frame.width
+
+
+def test_a_csv_resaved_in_windows_1252_is_named_in_the_load_error(tmp_path: Path) -> None:
+    # Excel's plain "CSV (Comma delimited)" format on Windows writes the ANSI code page, not UTF-8
+    _seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY)
+    west = _campaign_dir(tmp_path, "west")
+    lines = [",".join(_HEADERS), ",".join(_sample("west", Species="Mönchsgrasmücke"))]
+    campaign_csv_for_model(west, DEFAULT_MODEL_KEY).write_bytes("\r\n".join(lines).encode("cp1252"))
+
+    with pytest.raises(Exception, match="west"):
+        DetectionStore.load_combined(tmp_path)

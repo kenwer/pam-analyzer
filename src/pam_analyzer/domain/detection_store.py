@@ -35,14 +35,18 @@ def read_detections_csv(path: Path) -> tuple[pl.DataFrame, list[str]]:
     """Typed frame and header of one detections CSV.
 
     Blank or unparsable numbers become 0.0 in NUMERIC_DEFAULT_ZERO columns
-    and null elsewhere. An unknown Verified value raises ValueError. Schema
+    and null elsewhere. An unknown Verified value, or a file polars cannot
+    parse, such as one not in UTF-8, raises ValueError naming the file. Schema
     columns the file lacks are added, blank. File gains the campaign folder
     prefix so it resolves against the project folder.
     """
     if path.stat().st_size == 0:
         return empty_detections_frame(), []
     # All columns as String, so parsing below controls every conversion.
-    raw = pl.read_csv(path, infer_schema_length=0, truncate_ragged_lines=True).fill_null("")
+    try:
+        raw = pl.read_csv(path, infer_schema_length=0, truncate_ragged_lines=True).fill_null("")
+    except pl.exceptions.PolarsError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
     fieldnames = raw.columns
     raw = raw.with_columns(
         [pl.lit("").alias(c.name) for c in schema.COLUMNS if c.name not in raw.columns]
