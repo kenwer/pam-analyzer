@@ -1,6 +1,6 @@
 from pam_analyzer.ui.panels.model_status_widget import ModelStatusWidget
 
-_MB = 1024 * 1024
+_MB = 1_000_000
 
 
 def _widget(qtbot) -> ModelStatusWidget:
@@ -12,7 +12,7 @@ def _widget(qtbot) -> ModelStatusWidget:
 def test_shows_not_downloaded_with_size(qtbot) -> None:
     w = _widget(qtbot)
     w.show_model(430_000_000)
-    assert w.status_label.text() == "Model not downloaded (411 MB)"
+    assert w.status_label.text() == "Model not downloaded (430 MB)"
     assert w.progress_bar.isHidden()
 
 

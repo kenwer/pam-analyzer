@@ -17,7 +17,7 @@ from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication
 
 from ...domain import CampaignInventory, CardInventory, merge_date_ranges
-from .audio_inventory_tree_model import SIZE_PENDING, format_bytes
+from ..text import SIZE_PENDING, format_bytes
 
 _INDENT = "&nbsp;" * 4
 

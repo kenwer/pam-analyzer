@@ -42,9 +42,9 @@ from ...session import Project
 from ...widgets import MapPickerWidget
 from ..dialogs.folder_import_dialog import FolderImportDialog
 from ..dialogs.import_conflict_dialog import ImportConflictDialog
-from ..models.audio_inventory_tree_model import SIZE_PENDING, AudioInventoryTreeModel, format_bytes, format_size
+from ..models.audio_inventory_tree_model import AudioInventoryTreeModel
 from ..models.campaign_overview import CampaignOverviewEntry, render_overview
-from ..text import plural
+from ..text import format_bytes, format_size, plural
 from ..toasts import open_in_file_manager, show_error_toast, show_info_toast, show_success_toast, show_warning_toast
 from .ui_campaign_detail_widget import Ui_CampaignDetailWidget
 
@@ -443,7 +443,7 @@ class CampaignDetailWidget(QWidget):
             self._inventory_model.set_campaign(None)
             return
         n = campaign_inv.file_count
-        size = SIZE_PENDING if campaign_inv.total_bytes is None else format_bytes(campaign_inv.total_bytes)
+        size = format_size(campaign_inv.total_bytes)
         cards = len(campaign_inv.cards)
         self.ui.inventory_label.setText(
             f"Audio inventory:  {cards} ARU{'s' if cards != 1 else ''}  ·  {n:,} files  ·  {size}"

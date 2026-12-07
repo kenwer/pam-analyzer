@@ -31,7 +31,7 @@ from pam_analyzer.ui.panels import birdnet_panel
 from pam_analyzer.ui.panels.birdnet_panel import BirdNetPanel, ask_application_modal
 from tests.conftest import ALT_MODEL_KEY, DEFAULT_MODEL_KEY, FAKE_MODEL_INFO
 
-_MB = 1024 * 1024
+_MB = 1_000_000
 
 
 class _FakeRunner:
@@ -887,7 +887,7 @@ def test_model_caption_shows_selected_runner(panel: BirdNetPanel):
 
 
 def test_info_panel_not_downloaded_status(qtbot, state: Project, analysis_runners, make_panel):
-    analysis_runners[DEFAULT_MODEL_KEY].download_bytes = 5 * 1024 * 1024
+    analysis_runners[DEFAULT_MODEL_KEY].download_bytes = 5 * _MB
     p = make_panel()
     qtbot.addWidget(p)
     assert p._model_status.status_label.text() == "Model not downloaded (5 MB)"
@@ -901,7 +901,7 @@ def test_run_download_updates_the_progress_page(panel: BirdNetPanel):
 
 def test_info_refreshes_after_run(qtbot, panel: BirdNetPanel):
     runner = _fake_runner(panel)
-    runner.download_bytes = 5 * 1024 * 1024
+    runner.download_bytes = 5 * _MB
     panel._refresh_model_status()
     assert panel._model_status.status_label.text().startswith("Model not downloaded")
     _run(qtbot, panel, AnalysisRunResult(status=RunStatus.CANCELLED))  # its install leaves nothing missing
@@ -924,7 +924,7 @@ def missing_panel(qtbot, state: Project, project_and_campaigns, load_project, se
     of a download still running.
     """
     for runner in analysis_runners.values():
-        runner.download_bytes = 5 * 1024 * 1024
+        runner.download_bytes = 5 * _MB
     p = make_panel()
     load_project(project_and_campaigns[0].folder)
     yield p

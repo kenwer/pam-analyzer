@@ -10,8 +10,8 @@ from pam_analyzer.domain import (
     date_range_from_stems,
     merge_date_ranges,
 )
-from pam_analyzer.ui.models.audio_inventory_tree_model import SIZE_PENDING
 from pam_analyzer.ui.models.campaign_overview import CampaignOverviewEntry, render_overview
+from pam_analyzer.ui.text import SIZE_PENDING
 
 
 def _card(name: str, stamps: list[str]) -> CardInventory:

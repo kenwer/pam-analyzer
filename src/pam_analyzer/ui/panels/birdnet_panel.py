@@ -33,9 +33,9 @@ from ...widgets.no_hover_style import disable_item_hover
 from ..links import link
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.birdnet_results_model import PATH_ROLE, BirdnetResultsModel
-from ..text import plural
+from ..text import plural, to_mb
 from ..toasts import show_error_toast, show_success_toast
-from .model_status_widget import ModelStatusWidget, to_mb
+from .model_status_widget import ModelStatusWidget
 from .ui_birdnet_panel import Ui_BirdNetPanel
 
 

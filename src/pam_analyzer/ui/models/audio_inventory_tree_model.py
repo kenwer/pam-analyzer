@@ -16,6 +16,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 
 from ...domain import CampaignInventory, CardInventory, WeekInventory
+from ..text import format_size
 
 _ROLE_PATH = int(Qt.ItemDataRole.UserRole) + 1
 
@@ -72,25 +73,3 @@ class AudioInventoryTreeModel(QStandardItemModel):
         for item in (name, empty, size_item):
             item.setEditable(False)
         return [name, empty, size_item]
-
-
-# Placeholder shown wherever a byte total is not yet known: the tree's Size
-# column and the overview/detail summary lines both render it until the size
-# pass fills their totals in.
-SIZE_PENDING = "computing..."
-
-
-def format_size(n: int | None) -> str:
-    """Human-readable bytes, or a placeholder while the size pass is pending."""
-    return SIZE_PENDING if n is None else format_bytes(n)
-
-
-def format_bytes(n: int) -> str:
-    """Render bytes as KB / MB / GB. Decimal thousands, since users think in MB."""
-    if n < 1000:
-        return f"{n} B"
-    if n < 1_000_000:
-        return f"{n / 1_000:.1f} KB"
-    if n < 1_000_000_000:
-        return f"{n / 1_000_000:.1f} MB"
-    return f"{n / 1_000_000_000:.2f} GB"

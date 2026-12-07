@@ -1,15 +1,9 @@
 """Download status of the engine selected for a run."""
 
-import math
-
 from PySide6.QtCore import Signal, SignalInstance
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QWidget
 
-_MB = 1024 * 1024
-
-
-def to_mb(n_bytes: int) -> int:
-    return math.ceil(n_bytes / _MB)
+from ..text import to_mb
 
 
 class ModelStatusWidget(QWidget):

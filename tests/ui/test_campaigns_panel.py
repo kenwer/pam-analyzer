@@ -17,12 +17,12 @@ from pam_analyzer.domain.audio_import import DetectedCard
 from pam_analyzer.orchestrators import ImportState
 from pam_analyzer.runtime import TaskScope
 from pam_analyzer.session import InventoryStore, Project, inventory_store
-from pam_analyzer.ui.models.audio_inventory_tree_model import SIZE_PENDING
 from pam_analyzer.ui.panels.campaigns_panel import (
     CampaignSortOrder,
     CampaignsPanel,
 )
 from pam_analyzer.ui.settings import AppSettings
+from pam_analyzer.ui.text import SIZE_PENDING
 from tests.conftest import FakeScanner, ImporterUntilCancelled, wait_until_cancelled
 
 
