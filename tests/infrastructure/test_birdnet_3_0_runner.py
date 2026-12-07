@@ -33,6 +33,7 @@ from pam_analyzer.domain import (
     DetectionStore,
     FilterMode,
     RunStatus,
+    detection_schema,
 )
 from pam_analyzer.infrastructure.base_analysis_runner import ParsedRow
 from pam_analyzer.infrastructure.birdnet_3_0_runner import MODEL_KEY, Birdnet30Runner
@@ -167,7 +168,7 @@ def test_runner_csv_survives_load_and_save_unchanged(minute_run) -> None:
     camp_dir, result, _ = minute_run
     written = result.campaigns[0].detections_csv.read_bytes()
 
-    DetectionStore.load_for_campaign(camp_dir).save()
+    DetectionStore.from_paths(detection_schema.campaign_csvs(camp_dir)).save()
 
     assert result.campaigns[0].detections_csv.read_bytes() == written
 

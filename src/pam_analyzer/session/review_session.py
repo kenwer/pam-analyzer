@@ -1,33 +1,44 @@
 """The detections under review and the saving of their edits."""
 
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSignalBlocker, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, Signal, Slot
 
 from ..domain import DetectionStore
 from ..domain.detection_store import annotated_row_count
-from ..runtime import Notifier
+from ..runtime import Notifier, TaskRunner
 from .auto_saver import AutoSaver
+
+READ_KEY = "detections"
 
 
 class ReviewSession(QObject):
     """The loaded DetectionStore and the single writer of its edits.
 
-    Owned by Project. The Examine panel chooses what is loaded and shows the
-    store, and every annotation edit goes through set_annotations(). Nothing
-    else changes the store or writes its CSVs. Every replacement of the store first saves the edits of the
+    Owned by Project. The store holds every campaign of the project, read
+    off the UI thread, and the Examine panel shows it. Every annotation edit
+    goes through set_annotations(). Nothing else changes the store or writes
+    its CSVs. Every replacement of the store first saves the edits of the
     one it replaces, and edits that still fail are lost, after being reported
     through the Notifier.
+
+    Edits are refused while a read is pending, so a store that is read never
+    misses an edit and is always adopted.
     """
 
     storeChanged = Signal()
+    readingChanged = Signal(bool)
 
-    def __init__(self, notifier: Notifier, parent: QObject | None = None) -> None:
+    def __init__(self, notifier: Notifier, tasks: TaskRunner, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._notifier = notifier
+        self._tasks = tasks
         self._store = DetectionStore.empty()
+        # The folder of the running read(), None while no read is wanted
+        self._reading: Path | None = None
+        self._awaiting_load = False
         self._saver = AutoSaver(self._write, self)
         self._saver.saveFailed.connect(self._on_save_failed)
 
@@ -35,20 +46,60 @@ class ReviewSession(QObject):
     def store(self) -> DetectionStore:
         return self._store
 
-    def load_campaign(self, campaign_folder: Path) -> None:
-        self._replace(lambda: DetectionStore.load_for_campaign(campaign_folder))
+    @property
+    def reading(self) -> bool:
+        """Whether a read is pending, during which edits are refused."""
+        return self._reading is not None or self._awaiting_load
 
-    def load_all_campaigns(self, project_folder: Path) -> None:
-        self._replace(lambda: DetectionStore.load_combined(project_folder))
+    def holds(self, folder: Path) -> bool:
+        """Whether the store holds the detections of every campaign in the project folder."""
+        return self._store.source == folder
+
+    def read(self, project_folder: Path) -> None:
+        """Save the pending edits, then read every campaign on a read-only task into the store.
+
+        Edits are refused until the read lands or fails. A replacement of the
+        store drops the read.
+        """
+        self._saver.flush(wait=True)
+        task = self._tasks.start(lambda _context: DetectionStore.load_combined(project_folder), writes=False, key=READ_KEY)
+        if task is None:
+            return  # the project is being left
+        task.succeeded.connect(self._on_read)
+        task.failed.connect(self._on_read_failed)
+        self._set_reading(project_folder, self._awaiting_load)
+
+    def await_load(self) -> None:
+        """Save the pending edits and refuse new ones until adopt(), as a project load reads the store.
+
+        Only adopt() or restart_dropped() ends this. A read or clear() meanwhile
+        keeps edits refused, as the store the load read replaces theirs.
+        """
+        self._saver.flush(wait=True)
+        self._set_reading(self._reading, awaiting_load=True)
+
+    def restart_dropped(self) -> None:
+        """Accept edits again and restart a read that leaving the project dropped, after a failed switch."""
+        folder = self._reading
+        self._set_reading(None, awaiting_load=False)
+        if folder is not None:
+            self.read(folder)
+
+    def adopt(self, store: DetectionStore) -> None:
+        """Make store, read by a project load while edits were refused, the loaded one, and accept edits again."""
+        self._replace(store, ends_load=True)
 
     def clear(self) -> None:
-        self._replace(DetectionStore.empty)
+        self._replace(DetectionStore.empty())
 
     def set_annotations(self, row_ids: Sequence[int], column: str, value: str) -> None:
         """Set an annotation column on the store's rows and save once edits pause.
 
-        Raises ValueError, with nothing changed, for a column or value the store rejects.
+        Raises ValueError, with nothing changed, for a column or value the
+        store rejects, and while a read is pending.
         """
+        if self.reading:
+            raise ValueError("Detections are being read")
         self._store.set_annotations(row_ids, column, value)
         self._saver.schedule()
 
@@ -85,18 +136,31 @@ class ReviewSession(QObject):
         self._saver.discard()
         self.clear()
 
-    def _replace(self, load: Callable[[], DetectionStore]) -> None:
+    def _replace(self, store: DetectionStore, *, ends_load: bool = False) -> None:
         self._saver.flush(wait=True)
         self._saver.discard()
-        try:
-            store = load()
-        except Exception as exc:
-            self._notifier.post_error("Could not load detections", str(exc))
-            store = DetectionStore.empty()
         self._store = store
+        self._set_reading(None, awaiting_load=self._awaiting_load and not ends_load)
         self.storeChanged.emit()
         if store.unreadable:
             self._notifier.post_error("Could not load detections", "\n".join(store.unreadable))
+
+    def _set_reading(self, folder: Path | None, awaiting_load: bool) -> None:
+        was = self.reading
+        self._reading, self._awaiting_load = folder, awaiting_load
+        if self.reading != was:
+            self.readingChanged.emit(self.reading)
+
+    @Slot(object)
+    def _on_read(self, store: DetectionStore) -> None:
+        if self._reading is not None:
+            self._replace(store)
+
+    @Slot(str)
+    def _on_read_failed(self, error: str) -> None:
+        if self._reading is not None:
+            self._notifier.post_error("Could not load detections", error)
+            self.clear()
 
     def _on_save_failed(self, error: str) -> None:
         self._notifier.post_error("Could not save detection edits", error)

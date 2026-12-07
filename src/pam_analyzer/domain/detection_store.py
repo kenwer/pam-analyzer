@@ -164,6 +164,8 @@ class DetectionStore:
     ) -> None:
         self._frame = frame
         self.files = files
+        # The project folder load_combined read, None for any other store
+        self.source: Path | None = None
         # One error per CSV left out. Saves write only self.files, so a CSV left out is never overwritten.
         self.unreadable = unreadable
         # Position in files of the CSV each row came from, row-aligned with the frame.
@@ -199,19 +201,17 @@ class DetectionStore:
         return cls(frame, files, pl.concat(index, rechunk=True), tuple(unreadable))
 
     @classmethod
-    def load_for_campaign(cls, campaign_folder: Path) -> DetectionStore:
-        return cls.from_paths(schema.campaign_csvs(campaign_folder))
-
-    @classmethod
     def load_combined(cls, project_folder: Path) -> DetectionStore:
         """Every campaign's CSVs in one store.
 
         Each campaign CSV carries its own annotations, so the concatenation is
         always current. There is no combined file to fall out of sync.
         """
-        return cls.from_paths(
+        store = cls.from_paths(
             p for folder in paths.campaign_folders(project_folder) for p in schema.campaign_csvs(folder)
         )
+        store.source = project_folder
+        return store
 
     @property
     def frame(self) -> pl.DataFrame:
@@ -221,6 +221,16 @@ class DetectionStore:
     @property
     def row_count(self) -> int:
         return self._frame.height
+
+    def rows_per_file(self) -> dict[Path, int]:
+        """Rows of each loaded CSV, as read."""
+        counts = dict(self._file_index.value_counts().iter_rows())
+        return {f.path: counts.get(i, 0) for i, f in enumerate(self.files)}
+
+    def rows_in_folder(self, folder: Path) -> pl.Series:
+        """True at each row read from a CSV in folder, row-aligned with the frame."""
+        owners = pl.Series([i for i, f in enumerate(self.files) if f.path.parent == folder], dtype=pl.UInt32)
+        return self._file_index.is_in(owners.implode())
 
     def detection(self, row_id: int) -> Detection:
         """A snapshot of one row. Changing it does not change the store."""

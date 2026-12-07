@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QSignalBlocker, Signal, Slot
 
-from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
+from ..domain import AnalysisInventory, AudioInventory, Campaign, DetectionStore, ProjectSettings
 from ..infrastructure import ProjectLoadResult, load_project
 from ..runtime import Notifier, TaskRunner, TaskScope
 from . import trash
@@ -57,7 +57,7 @@ class Project(QObject):
         self._written_toml: bytes | None = None
         self._saver = AutoSaver(self._write_settings, self)
         self._saver.saveFailed.connect(self._on_save_failed)
-        self.review = ReviewSession(notifier, self)
+        self.review = ReviewSession(notifier, tasks, self)
         self.inventory = InventoryStore(tasks, self)
         self.campaigns = CampaignModel(self.moving_files, self)
         # Connected before any view, and the model emits these before its row signals
@@ -120,6 +120,8 @@ class Project(QObject):
         with self.moving_files():
             trash.move_to_trash(csv)
         self.inventory.refresh_analysis()
+        if self.folder is not None:
+            self.review.read(self.folder)
 
     @contextmanager
     def moving_files(self) -> Generator[None]:
@@ -191,6 +193,8 @@ class Project(QObject):
         task.succeeded.connect(self._on_load_succeeded)
         task.failed.connect(self._on_load_failed)
         self._loading_folder = folder
+        # The load reads the store the review adopts, so an edit made meanwhile would be lost
+        self.review.await_load()
         self.stateChanged.emit()
         return True
 
@@ -200,8 +204,12 @@ class Project(QObject):
         campaigns: Sequence[Campaign],
         audio: AudioInventory,
         analysis: AnalysisInventory | None,
+        store: DetectionStore | None = None,
     ) -> None:
-        """Make settings and the parts read from its folder the open project, None for none (invariant 2)."""
+        """Make settings and the parts read from its folder the open project, None for none (invariant 2).
+
+        store, read by the load, becomes the review's store. Without it the review is emptied.
+        """
         folder = settings.folder if settings is not None else None
         self._entering = True
         try:
@@ -210,7 +218,7 @@ class Project(QObject):
             self.settingsChanged.emit(settings)
             self.campaigns.reset(campaigns, folder)
             self.inventory.reset(audio, analysis, folder)
-            self.review.clear()
+            self.review.adopt(store if store is not None else DetectionStore.empty())
         finally:
             self._entering = False
         self._loading_folder = None
@@ -261,7 +269,13 @@ class Project(QObject):
 
     @Slot(object)
     def _on_load_succeeded(self, result: ProjectLoadResult) -> None:
-        self._enter(result.project, result.campaigns, result.audio_inventory, result.analysis_inventory)
+        self._enter(
+            result.project,
+            result.campaigns,
+            result.audio_inventory,
+            result.analysis_inventory,
+            result.store,
+        )
         self._notifier.post_message(f"Opened {result.project.name}")
         if result.unreadable_campaigns:
             self._notifier.post_error("Some campaigns could not be read", "\n".join(result.unreadable_campaigns))
@@ -272,4 +286,5 @@ class Project(QObject):
         self._loading_folder = None
         self.stateChanged.emit()
         self.inventory.restart_dropped()
+        self.review.restart_dropped()
         self._notifier.post_error("Could not open project", f"{name}: {message}")

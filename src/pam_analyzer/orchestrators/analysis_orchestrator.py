@@ -243,6 +243,9 @@ class AnalysisOrchestrator(QObject):
     @Slot(object)
     def _on_succeeded(self, result: AnalysisRunResult) -> None:
         self._task = None
+        # Before the tabs unlock, so the rows read before the run can no longer be edited and saved over its CSVs
+        if (folder := self._project.folder) is not None:
+            self._project.review.read(folder)
         self._end()
         if result.status is RunStatus.CANCELLED:
             self._notifier.post_message(CANCELLED_MESSAGE)

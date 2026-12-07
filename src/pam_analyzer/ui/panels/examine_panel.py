@@ -58,16 +58,10 @@ class ExaminePanel(QWidget):
         self._snippet_export = snippet_export
         self._snippet_progress: QProgressDialog | None = None
         self._campaigns = AllCampaignsProxy(project.campaigns, self)
-        self._inventory = project.inventory
         self.ui.campaign_combo.setModel(self._campaigns)
         self._settings = settings
         self._review = project.review
         self._model = DetectionsTableModel(self._review.set_annotations, self)
-        # Full detection count per model for the loaded campaign, cached at
-        # load time so the count line can show a per-model breakdown without
-        # recounting the raw list on every filter keystroke. See
-        # _model_breakdown.
-        self._model_totals: Counter[str] = Counter()
         self._project_folder: Path | None = None
         self._table = self.ui.detections_table.table()
 
@@ -112,8 +106,6 @@ class ExaminePanel(QWidget):
         self._project.opened.connect(self._show_saved_campaign)
         for signal in (self._campaigns.rowsInserted, self._campaigns.rowsRemoved, self._campaigns.dataChanged):
             signal.connect(self._show_saved_campaign)
-        # A finished analysis rewrote the CSVs, so the user need not bounce the combo to see new rows
-        self._inventory.analysisChanged.connect(self._reload_current_campaign)
 
         # Not currentIndexChanged, which a model change also emits (invariant 3)
         self.ui.campaign_combo.activated.connect(self._on_campaign_selected)
@@ -126,6 +118,7 @@ class ExaminePanel(QWidget):
         self.ui.detections_table.statusChanged.connect(self._on_detection_count_changed)
         self.ui.detections_table.bindPlaybackSettings(self._settings)
         self._review.storeChanged.connect(self._reload_detections)
+        self._review.readingChanged.connect(self._on_reading_changed)
         self._snippet_export.busyChanged.connect(self._on_snippet_export_busy_changed)
         self._snippet_export.progress.connect(self._on_snippet_progress)
         self._snippet_export.exportFinished.connect(self._on_snippets_exported)
@@ -212,13 +205,23 @@ class ExaminePanel(QWidget):
         # A saved campaign that no longer exists falls back to All campaigns,
         # but stays saved until the user picks another one. A rename or
         # delete has already updated the saved campaign.
-        self.ui.campaign_combo.setCurrentIndex(self._campaigns.row_of(self._view().campaign))
-        # A project was opened, or the model re-read the folders and a rename or delete dropped the review's store
-        self._reload_current_campaign()
+        index = self._campaigns.row_of(self._view().campaign)
+        self.ui.campaign_combo.setCurrentIndex(index)
+        self._narrow_to_campaign(index)
+        # A project was opened, or the model re-read the folders and a rename or delete dropped the review's store.
+        # An open has read the store already.
+        folder = self._project.folder
+        if folder is None or not self._review.holds(folder):
+            self._read_detections()
 
     @Slot()
-    def _reload_current_campaign(self) -> None:
-        self._load_campaign(self.ui.campaign_combo.currentIndex())
+    def _read_detections(self) -> None:
+        """Read every campaign's detections into the review, or clear it while there are no campaigns."""
+        folder = self._project.folder
+        if folder is None or self._campaigns.rowCount() == 0:
+            self._review.clear()
+        else:
+            self._review.read(folder)
 
     def show_campaign(self, name: str) -> None:
         """Pick the campaign called name as the user would, which keeps the column filters and sort.
@@ -239,27 +242,24 @@ class ExaminePanel(QWidget):
     def _on_campaign_selected(self, index: int) -> None:
         campaign = self._campaigns.campaign(index)
         self._save_view(campaign=campaign.name if campaign is not None else None)
-        self._load_campaign(index)
+        self._narrow_to_campaign(index)
 
-    def _load_campaign(self, index: int) -> None:
-        # -1 when the project has no campaigns, 0 for All campaigns
-        folder = self._project.folder
+    def _narrow_to_campaign(self, index: int) -> None:
+        """Show the rows of the campaign at index, or every row for All campaigns."""
         campaign = self._campaigns.campaign(index)
-        if folder is None or index < 0:
-            self._review.clear()
-        elif campaign is None:
-            self._review.load_all_campaigns(folder)
-        else:
-            self._review.load_campaign(campaign.folder)
+        self._model.set_campaign(campaign.folder if campaign is not None else None)
+        self._show_model_choice()
+        self._table.resizeColumnsToContents()
+
+    def _show_model_choice(self) -> None:
+        """Offer the Best detections model choice only while the campaign shown has several models."""
+        self.ui.best_box.setModelChoiceVisible(len(self._model.campaign_model_counts()) > 1)
 
     def _reload_detections(self) -> None:
         """Load the current store into the model. The table keeps its view state."""
-        # Recount per model before set_store, since that call synchronously
-        # emits statusChanged into _on_detection_count_changed, which reads this.
         store = self._review.store
-        self._model_totals = Counter(dict(store.frame["Model"].value_counts().iter_rows()))
         self._model.set_store(store)
-        self.ui.best_box.setModelChoiceVisible(len(self._model_totals) > 1)
+        self._show_model_choice()
         self._push_best_detections()
         # Refresh the Corrected_Species combo choices from the loaded data.
         species = store.frame["Species"].unique().to_list()
@@ -291,6 +291,11 @@ class ExaminePanel(QWidget):
         self._model.set_max_per(self.ui.best_box.maxPer())
         self._model.set_spread(self.ui.best_box.spread())
 
+    @Slot(bool)
+    def _on_reading_changed(self, reading: bool) -> None:
+        self._model.set_editable(not reading)
+        self._update_count_line(self._model.rowCount())
+
     def _on_detection_count_changed(self, shown: int) -> None:
         for action in self._export_actions:
             action.setEnabled(shown > 0)
@@ -303,7 +308,8 @@ class ExaminePanel(QWidget):
         off drop out, so an untouched table shows just the total.
         """
         ui = self.ui
-        ui.info_label.setText(f"{self._review.store.row_count:,} detections")
+        reading = "  (loading, read-only)" if self._review.reading else ""
+        ui.info_label.setText(f"{self._model.campaign_row_count():,} detections{reading}")
         filtered = self._model.has_filters()
         ui.filters_step_label.setText(f">  {self._model.filtered_row_count():,} match filters")
         ui.filters_step_label.setVisible(filtered)
@@ -324,12 +330,13 @@ class ExaminePanel(QWidget):
         number when nothing is filtered out of it (see _fmt_count). The shown
         halves sum to the shown rows and track the filters, while the totals
         stay fixed at the full-campaign figures."""
-        if len(self._model_totals) < 2:
+        totals = self._model.campaign_model_counts()
+        if len(totals) < 2:
             return ""
         shown_by_model = Counter(dict(self._model.visible_column("Model").value_counts().iter_rows()))
-        order = sorted(self._model_totals, key=lambda m: (-self._model_totals[m], m))
+        order = sorted(totals, key=lambda m: (-totals[m], m))
         breakdown = "]   [".join(
-            f"{m or 'unknown'}: {_fmt_count(shown_by_model.get(m, 0), self._model_totals[m])}"
+            f"{m or 'unknown'}: {_fmt_count(shown_by_model.get(m, 0), totals[m])}"
             for m in order
         )
         return f"[{breakdown}]"

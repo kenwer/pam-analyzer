@@ -274,12 +274,11 @@ def test_invariant_4_pending_detection_edits_are_written_before_a_load_reads_the
 ) -> None:
     alpha = first.folder / "alpha"
     alpha.mkdir()
+    (alpha / "campaign.toml").write_text('species_filter_mode = "location"\n', encoding="utf-8")
     csv = alpha / "detections-test.csv"
     csv.write_bytes(b"Species\r\nRobin\r\n")
     _open(qtbot, services.project, first.folder)
-    review = services.project.review
-    review.load_campaign(alpha)
-    review.set_annotations([0], "Verified", "true")
+    services.project.review.set_annotations([0], "Verified", "true")
 
     _open(qtbot, services.project, first.folder)
 
@@ -299,3 +298,87 @@ def test_a_project_with_an_unreadable_campaign_opens_and_reports_it(
     assert services.project.campaigns.row_of("alpha") >= 0
     assert services.project.campaigns.row_of("beta") < 0
     assert errors == ["Some campaigns could not be read: beta/campaign.toml: 'region' is not a valid FilterMode"]
+
+
+def test_an_open_hands_its_store_to_the_review(qtbot, services: Services, first: ProjectSettings) -> None:
+    alpha = first.folder / "alpha"
+    alpha.mkdir()
+    (alpha / "campaign.toml").write_text('species_filter_mode = "location"\n', encoding="utf-8")
+    (alpha / "detections-test.csv").write_bytes(b"Species\r\nRobin\r\nWren\r\n")
+
+    _open(qtbot, services.project, first.folder)
+
+    review = services.project.review
+    assert review.holds(first.folder)
+    assert review.store.row_count == 2
+
+
+def test_edits_are_refused_while_a_reopen_reads_the_store(
+    qtbot, services: Services, first: ProjectSettings, monkeypatch
+) -> None:
+    alpha = first.folder / "alpha"
+    alpha.mkdir()
+    (alpha / "campaign.toml").write_text('species_filter_mode = "location"\n', encoding="utf-8")
+    csv = alpha / "detections-test.csv"
+    csv.write_bytes(b"Species\r\nRobin\r\n")
+    project = services.project
+    _open(qtbot, project, first.folder)
+    read, release = threading.Event(), threading.Event()
+    real_load = project_module.load_project
+
+    def load_then_wait(folder: Path) -> ProjectLoadResult:
+        result = real_load(folder)
+        read.set()
+        assert release.wait(10)
+        return result
+
+    monkeypatch.setattr(project_module, "load_project", load_then_wait)
+
+    assert project.open(first.folder)
+    assert read.wait(5)
+    # An edit saved now would be missing from the store the load read
+    with pytest.raises(ValueError):
+        project.review.set_annotations([0], "Verified", "true")
+    release.set()
+    qtbot.waitSignal(project.stateChanged, timeout=5000).wait()
+
+    assert "true" not in csv.read_text(encoding="utf-8")
+    assert project.review.holds(first.folder)
+    assert not project.review.reading
+    project.review.set_annotations([0], "Verified", "true")
+
+
+def test_a_failed_reopen_accepts_edits_again(qtbot, services: Services, first: ProjectSettings, monkeypatch) -> None:
+    alpha = first.folder / "alpha"
+    alpha.mkdir()
+    (alpha / "campaign.toml").write_text('species_filter_mode = "location"\n', encoding="utf-8")
+    (alpha / "detections-test.csv").write_bytes(b"Species\r\nRobin\r\n")
+    project = services.project
+    _open(qtbot, project, first.folder)
+
+    def fail(_folder: Path) -> ProjectLoadResult:
+        raise OSError("share gone")
+
+    monkeypatch.setattr(project_module, "load_project", fail)
+    assert project.open(first.folder)
+    qtbot.waitSignal(project.stateChanged, timeout=5000).wait()
+
+    assert not project.review.reading
+    project.review.set_annotations([0], "Verified", "true")
+
+
+def test_trashing_a_csv_reads_the_other_detections_again(qtbot, services: Services, first: ProjectSettings) -> None:
+    alpha = first.folder / "alpha"
+    alpha.mkdir()
+    (alpha / "campaign.toml").write_text('species_filter_mode = "location"\n', encoding="utf-8")
+    (alpha / "detections-test.csv").write_bytes(b"Species\r\nRobin\r\nWren\r\n")
+    (alpha / "detections-other.csv").write_bytes(b"Species\r\nCrow\r\n")
+    project = services.project
+    _open(qtbot, project, first.folder)
+    assert project.review.store.row_count == 3
+
+    with qtbot.waitSignal(project.review.storeChanged, timeout=5000):
+        project.trash_detections_csv(alpha / "detections-test.csv")
+    qtbot.waitUntil(lambda: project.review.holds(first.folder))
+
+    assert project.review.store.frame["Species"].to_list() == ["Crow"]

@@ -63,7 +63,7 @@ def test_rename_keeps_detection_csvs_valid(audio_root):
 
     # Same filename, new folder: the CSV name never carried the campaign name.
     assert schema.campaign_csvs(renamed.folder) == [renamed.folder / csv_path.name]
-    detection = DetectionStore.load_for_campaign(renamed.folder).detection(0)
+    detection = DetectionStore.from_paths(schema.campaign_csvs(renamed.folder)).detection(0)
     assert detection.file == "after/MSD-1/week_08/r.flac"
     assert (audio_root / detection.file).parent == renamed.folder / "MSD-1" / "week_08"
 

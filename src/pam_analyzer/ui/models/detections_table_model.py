@@ -5,7 +5,8 @@ fast-path bypasses the Qt proxy comparator on large datasets, plus
 ``set_column_filters`` so the FilterTableView can drive its filter row.
 
 Cells are read straight from the store's polars frame, so the table, its
-filters and the saved CSVs all see one copy of the data. The model writes
+filters and the saved CSVs all see one copy of the data. The store holds
+every campaign, and picking one is the first filter step. The model writes
 no edit itself: it hands each one to the annotate callable its owner gives,
 which is ReviewSession.set_annotations in the app.
 
@@ -13,7 +14,8 @@ Column 0 is a virtual play-button column (no payload, never sortable).
 The real detection fields start at column 1.
 """
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import polars as pl
@@ -57,18 +59,25 @@ Annotate = Callable[[Sequence[int], str, str], None]
 
 
 class DetectionsTableModel(QAbstractTableModel):
-    """Table model over a DetectionStore, with column filters, a max-per cap and sort.
+    """Table model over a DetectionStore, with a campaign, column filters, a max-per cap and sort.
 
-    Read-only without annotate, the writer each annotation edit goes to.
+    Read-only without annotate, the writer each annotation edit goes to, and
+    while set_editable(False).
     """
 
     def __init__(self, annotate: Annotate | None = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._annotate = annotate
+        self._editable = True
         self._store = DetectionStore.empty()
         # Parsed date/time helper columns, row-aligned with the store frame, so
         # filtering never re-parses the ISO strings. Recording_Time is read-only.
         self._helpers: pl.DataFrame = pl.DataFrame()
+        # The campaign folder shown and True at its rows, None for every campaign
+        self._campaign: Path | None = None
+        self._campaign_mask: pl.Series | None = None
+        # Rows per Model value in the campaign, counted once per campaign or store, as value_counts scans every row
+        self._campaign_models: dict[str, int] = {}
         # Row ids (store frame positions) in display order, post-filter and post-sort.
         self._visible: list[int] = []
         # True at every row id in _visible, for vectorized visibility tests.
@@ -100,6 +109,7 @@ class DetectionsTableModel(QAbstractTableModel):
             ]
             + [detected_day_expr()]
         )
+        self._select_campaign_rows()
         self._rebuild_visible()
         self._apply_sort()
         self.endResetModel()
@@ -116,10 +126,9 @@ class DetectionsTableModel(QAbstractTableModel):
         if not (0 <= col < len(_COLUMNS)) or col == PLAY_COLUMN_INDEX:
             return []
         name = _COLUMNS[col].name
-        frame = self._store.frame
-        if frame.is_empty() or name not in frame.columns:
+        if name not in self._store.frame.columns:
             return []
-        values = frame[name].cast(pl.String).drop_nulls().unique().sort().to_list()
+        values = self._campaign_column(name).cast(pl.String).drop_nulls().unique().sort().to_list()
         return [v for v in values if v != ""]
 
     def index_of(self, name: str) -> int:
@@ -184,6 +193,34 @@ class DetectionsTableModel(QAbstractTableModel):
             & (pl.col("__row") != exclude_row_id)
         )
 
+    def set_editable(self, editable: bool) -> None:
+        """Offer the annotation cells for editing, or show them read-only. Edits through set_annotation still reach annotate."""
+        if editable == self._editable:
+            return
+        self._editable = editable
+        if self.rowCount() and self.columnCount():
+            self.dataChanged.emit(self.index(0, 0), self.index(self.rowCount() - 1, self.columnCount() - 1), [])
+
+    def set_campaign(self, folder: Path | None) -> None:
+        """Show only the rows read from the campaign folder, or every row for None.
+
+        Stays across set_store. A folder the store read nothing from shows no rows.
+        """
+        if folder == self._campaign:
+            return
+        self._campaign = folder
+        self._select_campaign_rows()
+        self._refresh()
+
+    def campaign_row_count(self) -> int:
+        """Rows of the campaign shown, before the column filters."""
+        mask = self._campaign_mask
+        return int(mask.sum()) if mask is not None else self._store.row_count
+
+    def campaign_model_counts(self) -> Mapping[str, int]:
+        """Rows of the campaign shown per Model value, before the column filters."""
+        return self._campaign_models
+
     def set_column_filters(self, filters: Iterable[ColumnFilter]) -> None:
         """Replace every column filter.
 
@@ -207,7 +244,7 @@ class DetectionsTableModel(QAbstractTableModel):
         ]
 
     def filtered_row_count(self) -> int:
-        """Rows that pass the column filters, before the max-per cap."""
+        """Rows of the campaign shown that pass the column filters, before the max-per cap."""
         return self._filtered_count
 
     def set_spread(self, keys: set[SpreadKey] | frozenset[SpreadKey]) -> None:
@@ -268,7 +305,7 @@ class DetectionsTableModel(QAbstractTableModel):
         flags = super().flags(index)
         if not index.isValid():
             return flags
-        if self._annotate is not None and _COLUMNS[index.column()].editable:
+        if self._annotate is not None and self._editable and _COLUMNS[index.column()].editable:
             flags |= Qt.ItemFlag.ItemIsEditable
         return flags
 
@@ -323,6 +360,15 @@ class DetectionsTableModel(QAbstractTableModel):
         self._apply_sort()
         self.endResetModel()
 
+    def _select_campaign_rows(self) -> None:
+        """Recompute the campaign mask and its rows per model. The caller then rebuilds the visible rows."""
+        self._campaign_mask = self._store.rows_in_folder(self._campaign) if self._campaign is not None else None
+        self._campaign_models = dict(self._campaign_column("Model").value_counts().iter_rows())
+
+    def _campaign_column(self, name: str) -> pl.Series:
+        column = self._store.frame.get_column(name)
+        return column.filter(self._campaign_mask) if self._campaign_mask is not None else column
+
     def _filter_frame(self) -> pl.DataFrame:
         """Store frame plus the date/time helper columns the filters read."""
         if not self._helpers.width:
@@ -330,14 +376,14 @@ class DetectionsTableModel(QAbstractTableModel):
         return self._store.frame.hstack(self._helpers)
 
     def _rebuild_visible(self) -> None:
-        """Recompute _visible from the store, the column filters and the cap.
+        """Recompute _visible from the store, the campaign, the column filters and the cap.
 
-        Column filters run first (their masks are ANDed over the frame), then
-        the cap ranks the survivors within Species plus the spread keys.
-        Called inside a model reset.
+        The campaign and the column filters run first (their masks are ANDed
+        over the frame), then the cap ranks the survivors within Species plus
+        the spread keys. Called inside a model reset.
         """
         frame = self._filter_frame().with_row_index("__row")
-        mask = pl.lit(True)
+        mask = pl.lit(self._campaign_mask) if self._campaign_mask is not None else pl.lit(True)
         for cf, kind in self._applied_filters():
             mask = mask & cf.to_polars(kind)
         frame = frame.filter(mask)

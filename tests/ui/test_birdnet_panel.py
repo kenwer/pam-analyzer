@@ -420,11 +420,12 @@ def test_run_does_not_ask_without_reviews_of_the_selected_model(
 
 
 def test_run_saves_pending_detection_edits_before_asking_about_reviews(
-    panel: BirdNetPanel, state: Project, project_and_campaigns, questions
+    qtbot, panel: BirdNetPanel, state: Project, project_and_campaigns, questions
 ):
     _, campaigns = project_and_campaigns
     _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, ["", ""])
-    state.review.load_campaign(campaigns[0].folder)
+    with qtbot.waitSignal(state.review.storeChanged):
+        state.review.read(campaigns[0].folder.parent)
     state.review.set_annotations([0], "Verified", "true")
     asked, _ = questions
     _select_campaign(panel, "alpha")
@@ -437,14 +438,15 @@ def test_run_saves_pending_detection_edits_before_asking_about_reviews(
 
 @pytest.mark.usefixtures("short_save_delays")
 def test_run_is_refused_while_detection_edits_cannot_be_saved(
-    panel: BirdNetPanel, services: Services, state: Project, project_and_campaigns, questions, monkeypatch
+    qtbot, panel: BirdNetPanel, services: Services, state: Project, project_and_campaigns, questions, monkeypatch
 ):
     def fail(_store: DetectionStore) -> int:
         raise PermissionError("read-only")
 
     _, campaigns = project_and_campaigns
     _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, [""])
-    state.review.load_campaign(campaigns[0].folder)
+    with qtbot.waitSignal(state.review.storeChanged):
+        state.review.read(campaigns[0].folder.parent)
     monkeypatch.setattr(DetectionStore, "save_dirty", fail)
     state.review.set_annotations([0], "Verified", "true")
     errors: list[tuple[str, str]] = []

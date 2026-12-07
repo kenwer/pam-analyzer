@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..domain import AnalysisInventory, AudioInventory, Campaign, ProjectSettings
+from ..domain import AnalysisInventory, AudioInventory, Campaign, DetectionStore, ProjectSettings
 from .analysis_inventory_discovery import discover_analysis_inventory
 from .audio_inventory_discovery import discover_audio_structure
 
@@ -24,6 +24,8 @@ class ProjectLoadResult:
     audio_inventory: AudioInventory
     analysis_inventory: AnalysisInventory | None
     unreadable_campaigns: tuple[str, ...] = ()  # one error per campaign left out
+    # What the Examine panel shows first, None if nothing was read here. See ReviewSession.adopt.
+    store: DetectionStore | None = None
 
 
 def load_project(folder: Path) -> ProjectLoadResult:
@@ -41,6 +43,10 @@ def load_project(folder: Path) -> ProjectLoadResult:
     afterward on a separate thread (see session.InventoryStore.reset,
     given this already-walked inventory) and lets the UI show the tree in the
     meantime.
+
+    The detections the Examine panel shows are read here too, and the
+    analysis inventory takes their row counts from them, so each detection
+    CSV is read once.
     """
     dbg = _log.isEnabledFor(logging.DEBUG)
     t0 = time.perf_counter() if dbg else 0.0
@@ -62,7 +68,13 @@ def load_project(folder: Path) -> ProjectLoadResult:
         t, prev = time.perf_counter(), t
         _log.debug("load_project: discover_audio_structure %.2fs", t - prev)
 
-    analysis_inventory = discover_analysis_inventory(project.folder)
+    store = _read_detections(project.folder) if campaigns else None
+    if dbg:
+        t, prev = time.perf_counter(), t
+        _log.debug("load_project: read detections %.2fs", t - prev)
+
+    known_counts = store.rows_per_file() if store is not None else None
+    analysis_inventory = discover_analysis_inventory(project.folder, known_counts)
     if dbg:
         t, prev = time.perf_counter(), t
         _log.debug("load_project: discover_analysis_inventory %.2fs", t - prev)
@@ -74,4 +86,15 @@ def load_project(folder: Path) -> ProjectLoadResult:
         audio_inventory=audio_inventory,
         analysis_inventory=analysis_inventory,
         unreadable_campaigns=tuple(unreadable),
+        store=store,
     )
+
+
+def _read_detections(folder: Path) -> DetectionStore | None:
+    """Every campaign's detections, as the Examine panel shows them, None if they could not be read."""
+    try:
+        return DetectionStore.load_combined(folder)
+    except Exception:
+        # The Examine panel reads them again, and that read reports the error
+        _log.debug("load_project: detections unreadable", exc_info=True)
+        return None

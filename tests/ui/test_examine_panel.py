@@ -36,6 +36,7 @@ from pam_analyzer.domain import (
     VerifiedState,
     paths,
 )
+from pam_analyzer.domain import detection_store as detection_store_module
 from pam_analyzer.domain.detection_schema import COLUMN_NAMES
 from pam_analyzer.domain.filter_ops import FilterOp, default_op, label_for
 from pam_analyzer.session import Project
@@ -132,6 +133,12 @@ def panel(qtbot, services, project: ProjectSettings, load_project) -> ExaminePan
     return panel
 
 
+def _read_detections(qtbot, panel: ExaminePanel) -> None:
+    """Read the CSVs again, as a finished analysis does, and wait for the store."""
+    with qtbot.waitSignal(panel._project.review.storeChanged):
+        panel._read_detections()
+
+
 def _pick_campaign(panel: ExaminePanel, name: str | None) -> None:
     """Pick a campaign, or All campaigns for None, as a user would from the combo's list."""
     combo = panel.ui.campaign_combo
@@ -167,7 +174,7 @@ def test_panel_loads_detections_for_first_campaign(panel: ExaminePanel) -> None:
 
 
 def test_info_label_breaks_down_counts_by_model(
-    panel: ExaminePanel, project: ProjectSettings, monkeypatch
+    qtbot, panel: ExaminePanel, project: ProjectSettings, monkeypatch
 ) -> None:
     """A campaign with two model runs shows a per-model total after the count."""
     # A campaign switch selects a row, which schedules a deferred audio prepare
@@ -187,9 +194,10 @@ def test_info_label_breaks_down_counts_by_model(
     )
     _write_model_csv(project.folder / "alpha" / "detections-Perch-2.0.csv", "alpha", "MSD-1", "Perch-2.0", rows=2)
 
-    # Switch to the alpha campaign (found by data, since combo order isn't
-    # guaranteed). This is a synchronous reload, and it excludes beta's
-    # model-less rows so the breakdown is a clean two-model split.
+    # Read the rewritten CSVs, as a finished analysis does, then narrow to
+    # alpha, which excludes beta's model-less rows so the breakdown is a
+    # clean two-model split.
+    _read_detections(qtbot, panel)
     _pick_campaign(panel, "alpha")
 
     # alpha only: 3 current + 2 Perch = 5. Unfiltered, so every cell collapses
@@ -327,7 +335,7 @@ def _filter_input(panel: ExaminePanel, name: str):
 
 
 @pytest.mark.parametrize("reload", ["campaign switch", "inventory refresh"])
-def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePanel, reload: str) -> None:
+def test_loading_detections_keeps_the_filters_and_their_inputs(qtbot, panel: ExaminePanel, reload: str) -> None:
     table = panel.ui.detections_table
     table.table().setColumnFilter(panel._model.index_of("ARU"), "MSD-1", FilterOp.EQUALS)
     table.table().setColumnFilter(panel._model.index_of("Verified"), "", FilterOp.BLANK)
@@ -337,8 +345,7 @@ def test_loading_detections_keeps_the_filters_and_their_inputs(panel: ExaminePan
         _pick_campaign(panel, "beta")
         assert panel._model.rowCount() == 0
     else:
-        panel._reload_current_campaign()  # what a finished analysis triggers
-        QCoreApplication.processEvents()
+        _read_detections(qtbot, panel)
         assert panel._model.rowCount() == 3
 
     aru, verified = _filter_input(panel, "ARU"), _filter_input(panel, "Verified")
@@ -541,7 +548,9 @@ def test_the_chosen_campaign_is_restored_into_a_shown_panel(
     assert panel._model.rowCount() == 3
 
 
-def test_the_chosen_campaign_follows_a_rename(services, panel: ExaminePanel, project: ProjectSettings) -> None:
+def test_the_chosen_campaign_follows_a_rename(
+    qtbot, services, panel: ExaminePanel, project: ProjectSettings
+) -> None:
     state = panel._project
     combo = panel.ui.campaign_combo
     _pick_campaign(panel, "beta")
@@ -549,10 +558,10 @@ def test_the_chosen_campaign_follows_a_rename(services, panel: ExaminePanel, pro
     beta = campaigns.campaign(campaigns.row_of("beta"))
 
     campaigns.rename(beta, "gamma")
-    QCoreApplication.processEvents()
 
     assert combo.currentText() == "gamma"
-    assert panel._model.rowCount() == 3
+    # The rename dropped the store, which is read again off the UI thread
+    qtbot.waitUntil(lambda: panel._model.rowCount() == 3)
     state.flush()
     assert ProjectSettings.load(project.folder).examine_view.campaign == "gamma"
 
@@ -801,7 +810,9 @@ def _mark_first_row_true(panel: ExaminePanel, project: ProjectSettings) -> Path:
     return project.folder / detection.campaign / f"detections-{DEFAULT_MODEL_KEY}.csv"
 
 
-def test_editing_a_file_with_locale_columns_keeps_them_and_its_annotations(panel: ExaminePanel, project) -> None:
+def test_editing_a_file_with_locale_columns_keeps_them_and_its_annotations(
+    qtbot, panel: ExaminePanel, project
+) -> None:
     path = project.folder / "alpha" / f"detections-{DEFAULT_MODEL_KEY}.csv"
     rows = list(csv.reader(path.read_text(encoding="utf-8").splitlines()))
     at = rows[0].index("Species") + 1
@@ -812,13 +823,13 @@ def test_editing_a_file_with_locale_columns_keeps_them_and_its_annotations(panel
     rows[2][header.index("Comment")] = "far away"
     with open(path, "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows(rows)
+    _read_detections(qtbot, panel)
     _pick_campaign(panel, "alpha")
-    QCoreApplication.processEvents()
     assert panel._model.column_names() == list(COLUMN_NAMES)
 
     row = next(r for r in range(panel._model.rowCount()) if _detection(panel, r).start_time == 6.0)
     assert panel._model.setData(panel._model.index(row, panel._model.index_of("Verified")), "true")
-    _pick_campaign(panel, "beta")
+    assert panel._project.review.flush(wait=True)
 
     saved = list(csv.reader(path.read_text(encoding="utf-8").splitlines()))
     assert saved[0] == header
@@ -830,10 +841,15 @@ def test_editing_a_file_with_locale_columns_keeps_them_and_its_annotations(panel
     assert [r["Verified"] for r in by_column] == ["", "", "true"]
 
 
-def test_switching_campaigns_saves_a_pending_edit(panel: ExaminePanel, project) -> None:
-    csv_path = _mark_first_row_true(panel, project)
+def test_switching_campaigns_keeps_the_store_and_its_pending_edit(panel: ExaminePanel, project) -> None:
+    store = panel._project.review.store
+    _mark_first_row_true(panel, project)
+
     _pick_campaign(panel, "beta")
-    assert "true" in csv_path.read_text(encoding="utf-8")
+    _pick_campaign(panel, None)
+
+    assert panel._project.review.store is store
+    assert store._dirty
 
 
 def test_closing_the_project_saves_a_pending_edit(panel: ExaminePanel, project) -> None:
@@ -1389,6 +1405,12 @@ def test_distinct_values_for_set_popup(panel: ExaminePanel) -> None:
     assert panel._model.distinct_values(0) == []
 
 
+def test_distinct_values_are_those_of_the_campaign_shown(panel: ExaminePanel) -> None:
+    _pick_campaign(panel, "beta")
+
+    assert panel._model.distinct_values(panel._model.index_of("ARU")) == ["MSD-2"]
+
+
 def test_funnel_menu_is_one_of_flow(panel: ExaminePanel) -> None:
     """End-to-end: pick "Is one of..." in the funnel menu, check a value in
     the set popup, apply, and see the canonical text and filtered rows.
@@ -1558,7 +1580,7 @@ def test_reload_does_not_reselect_an_unrelated_row(qtbot, panel: ExaminePanel) -
     # Loading already selected row 0, so wait for the deferred prepare of row 3.
     qtbot.waitUntil(lambda: table._current_row is not None and table._current_row[1] == picked, timeout=2000)
 
-    panel._on_campaign_selected(panel.ui.campaign_combo.currentIndex())
+    _read_detections(qtbot, panel)
     QCoreApplication.processEvents()
 
     assert view.currentIndex().row() == 0
@@ -1935,3 +1957,67 @@ def test_the_player_restores_and_saves_the_playback_settings(qtbot, services) ->
 
     menu._volume_slider.setValue(70)
     assert AppSettings().playback_volume == (0.7, False)
+
+
+def test_opening_reads_each_csv_once_and_off_the_ui_thread(
+    qtbot, services, project: ProjectSettings, load_project, monkeypatch
+) -> None:
+    replace(project, examine_view=ExamineView(campaign="beta")).save()
+    panel = ExaminePanel(services.project, services.snippet_export, AppSettings())
+    qtbot.addWidget(panel)
+    reads: list[tuple[str, bool]] = []
+    real_read = detection_store_module.read_detections_csv
+
+    def recording_read(path: Path):
+        reads.append((path.parent.name, threading.current_thread() is threading.main_thread()))
+        return real_read(path)
+
+    monkeypatch.setattr(detection_store_module, "read_detections_csv", recording_read)
+
+    load_project(project.folder)
+    QCoreApplication.processEvents()
+
+    assert sorted(reads) == [("alpha", False), ("beta", False)]
+    assert panel.ui.campaign_combo.currentText() == "beta"
+    assert panel._model.rowCount() == 3
+
+
+def test_creating_a_campaign_reads_no_csv(qtbot, services, panel: ExaminePanel, monkeypatch) -> None:
+    reads: list[Path] = []
+    real_read = detection_store_module.read_detections_csv
+
+    def recording_read(path: Path):
+        reads.append(path)
+        return real_read(path)
+
+    monkeypatch.setattr(detection_store_module, "read_detections_csv", recording_read)
+
+    with qtbot.waitSignal(services.project.inventory.analysisChanged, timeout=5000):
+        services.project.campaigns.create("gamma", FilterMode.LOCATION, LatLon(48.0, 11.0), "", "")
+    QCoreApplication.processEvents()
+
+    assert reads == []
+    assert panel._model.rowCount() == 6
+
+
+def test_the_table_is_read_only_while_the_detections_are_read(qtbot, panel: ExaminePanel, monkeypatch) -> None:
+    release = threading.Event()
+    real_load = detection_store_module.DetectionStore.load_combined
+
+    def held_load(folder: Path):
+        assert release.wait(10)
+        return real_load(folder)
+
+    monkeypatch.setattr(detection_store_module.DetectionStore, "load_combined", held_load)
+    idx = panel._model.index(0, COLUMNS_BY_NAME["Verified"])
+    assert panel._model.flags(idx) & Qt.ItemFlag.ItemIsEditable
+
+    panel._read_detections()
+
+    assert not panel._model.flags(idx) & Qt.ItemFlag.ItemIsEditable
+    assert not panel._model.setData(idx, "true")
+    assert panel.ui.info_label.text() == "6 detections  (loading, read-only)"
+    with qtbot.waitSignal(panel._project.review.storeChanged, timeout=5000):
+        release.set()
+    assert panel._model.flags(idx) & Qt.ItemFlag.ItemIsEditable
+    assert panel.ui.info_label.text() == "6 detections"

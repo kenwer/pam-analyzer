@@ -40,6 +40,7 @@
 - Opening a project without campaigns no longer shows the previous project's detections.
 - Updates on macOS no longer fail when the downloaded disk image is briefly busy.
 - The status bar keeps showing a running task after a short message.
+- Opening a project on a network drive no longer freezes the app while the detections load.
 
 ## [0.11.3] - 2026-11-24
 ### Fixed

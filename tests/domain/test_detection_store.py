@@ -135,12 +135,16 @@ def _rows(store: DetectionStore):
     return [store.detection(i) for i in range(store.row_count)]
 
 
+def _load(campaign_folder: Path) -> DetectionStore:
+    return DetectionStore.from_paths(schema.campaign_csvs(campaign_folder))
+
+
 def test_load_parses_numeric_and_annotation_columns(tmp_path: Path) -> None:
     folder = _seed_csv(tmp_path, "east", [
         _sample("east", Verified="true"),
         _sample("east", Species="Crow", Confidence="0.5", Corrected_Species="Magpie", Comment="uncertain id"),
     ], DEFAULT_MODEL_KEY)
-    rows = _rows(DetectionStore.load_for_campaign(folder))
+    rows = _rows(_load(folder))
     assert len(rows) == 2
     assert rows[0].confidence == 0.85
     assert rows[0].verified is VerifiedState.TRUE
@@ -150,7 +154,7 @@ def test_load_parses_numeric_and_annotation_columns(tmp_path: Path) -> None:
 
 def test_load_prefixes_file_with_campaign_folder_name(tmp_path: Path) -> None:
     folder = _seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY)
-    assert DetectionStore.load_for_campaign(folder).detection(0).file == "east/f.wav"
+    assert _load(folder).detection(0).file == "east/f.wav"
 
 
 def test_load_combined_concatenates_campaign_csvs(tmp_path: Path) -> None:
@@ -160,12 +164,23 @@ def test_load_combined_concatenates_campaign_csvs(tmp_path: Path) -> None:
     assert {d.campaign for d in _rows(store)} == {"east", "west"}
 
 
+def test_rows_in_folder_marks_the_rows_of_its_csvs(tmp_path: Path) -> None:
+    east = _seed_csv(tmp_path, "east", [_sample("east"), _sample("east")], DEFAULT_MODEL_KEY)
+    # The Campaign cell of a row says nothing about the folder it was read from
+    west = _seed_csv(tmp_path, "west", [_sample("east")], DEFAULT_MODEL_KEY)
+    store = DetectionStore.load_combined(tmp_path)
+
+    assert store.rows_in_folder(east).to_list() == [True, True, False]
+    assert store.rows_in_folder(west).to_list() == [False, False, True]
+    assert not store.rows_in_folder(tmp_path / "gone").any()
+
+
 def test_load_reads_several_models_in_one_campaign(tmp_path: Path) -> None:
     folder = _campaign_dir(tmp_path, "east")
     _write_csv(folder, DEFAULT_MODEL_KEY, [_sample("east")])
     for retired in RETIRED_MODEL_KEYS:
         _write_csv(folder, retired, [_sample("east")])
-    assert DetectionStore.load_for_campaign(folder).row_count == 1 + len(RETIRED_MODEL_KEYS)
+    assert _load(folder).row_count == 1 + len(RETIRED_MODEL_KEYS)
 
 
 def test_load_combined_skips_non_campaign_dirs(tmp_path: Path) -> None:
@@ -179,7 +194,7 @@ def test_load_combined_skips_non_campaign_dirs(tmp_path: Path) -> None:
 def test_unknown_columns_go_to_extra(tmp_path: Path) -> None:
     folder = _campaign_dir(tmp_path, "east")
     _write_csv(folder, DEFAULT_MODEL_KEY, [_sample("east") + ["mytag"]], headers=_HEADERS + ["CustomTag"])
-    assert DetectionStore.load_for_campaign(folder).detection(0).extra == {"CustomTag": "mytag"}
+    assert _load(folder).detection(0).extra == {"CustomTag": "mytag"}
 
 
 def test_extra_column_of_one_file_is_absent_from_another_files_rows(tmp_path: Path) -> None:
@@ -193,19 +208,19 @@ def test_extra_column_of_one_file_is_absent_from_another_files_rows(tmp_path: Pa
 
 def test_set_annotation_round_trip(tmp_path: Path) -> None:
     folder = _seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY)
-    store = DetectionStore.load_for_campaign(folder)
+    store = _load(folder)
     store.set_annotation(0, "Verified", "true")
     store.set_annotation(0, "Comment", "edited")
     assert len(store._dirty) == 1
     assert store.save_dirty() == 1
     assert len(store._dirty) == 0
-    reloaded = DetectionStore.load_for_campaign(folder).detection(0)
+    reloaded = _load(folder).detection(0)
     assert reloaded.verified is VerifiedState.TRUE
     assert reloaded.comment == "edited"
 
 
 def test_set_annotation_rejects_read_only_column_and_bad_value(tmp_path: Path) -> None:
-    store = DetectionStore.load_for_campaign(_seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY))
+    store = _load(_seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY))
     with pytest.raises(ValueError):
         store.set_annotation(0, "Species", "Crow")
     with pytest.raises(ValueError):
@@ -215,12 +230,12 @@ def test_set_annotation_rejects_read_only_column_and_bad_value(tmp_path: Path) -
 
 def test_set_annotations_edits_many_rows_at_once(tmp_path: Path) -> None:
     folder = _seed_csv(tmp_path, "east", [_sample("east"), _sample("east"), _sample("east")], DEFAULT_MODEL_KEY)
-    store = DetectionStore.load_for_campaign(folder)
+    store = _load(folder)
     store.set_annotations([0, 2], "Verified", "true")
     assert store.frame["Verified"].to_list() == ["true", "", "true"]
     assert len(store._dirty) == 2
     assert store.save_dirty() == 2
-    assert [d.verified for d in _rows(DetectionStore.load_for_campaign(folder))] == [
+    assert [d.verified for d in _rows(_load(folder))] == [
         VerifiedState.TRUE,
         VerifiedState.UNSET,
         VerifiedState.TRUE,
@@ -228,7 +243,7 @@ def test_set_annotations_edits_many_rows_at_once(tmp_path: Path) -> None:
 
 
 def test_set_annotations_rejects_bad_input_without_editing(tmp_path: Path) -> None:
-    store = DetectionStore.load_for_campaign(_seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY))
+    store = _load(_seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY))
     with pytest.raises(ValueError):
         store.set_annotations([0], "Species", "Crow")
     with pytest.raises(ValueError):
@@ -237,7 +252,7 @@ def test_set_annotations_rejects_bad_input_without_editing(tmp_path: Path) -> No
 
 
 def test_edit_does_not_change_an_earlier_frame(tmp_path: Path) -> None:
-    store = DetectionStore.load_for_campaign(_seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY))
+    store = _load(_seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY))
     before = store.frame
     store.set_annotation(0, "Comment", "edited")
     assert before["Comment"][0] == ""
@@ -266,7 +281,7 @@ def test_save_dirty_rewrites_only_the_owning_file(tmp_path: Path, monkeypatch) -
 
 
 def test_failed_save_keeps_rows_dirty(tmp_path: Path, monkeypatch) -> None:
-    store = DetectionStore.load_for_campaign(_seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY))
+    store = _load(_seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY))
     store.set_annotation(0, "Comment", "edited")
 
     def _unplugged(*_args, **_kwargs):
@@ -283,7 +298,7 @@ def test_failed_save_keeps_rows_dirty(tmp_path: Path, monkeypatch) -> None:
 
 def test_save_keeps_file_campaign_relative_on_disk(tmp_path: Path) -> None:
     folder = _seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY)
-    store = DetectionStore.load_for_campaign(folder)
+    store = _load(folder)
     store.set_annotation(0, "Comment", "edited")
     store.save_dirty()
     with open(campaign_csv_for_model(folder, DEFAULT_MODEL_KEY), encoding="utf-8") as f:
@@ -295,16 +310,16 @@ def test_save_without_edits_changes_nothing(tmp_path: Path) -> None:
     """After a first save settles the format, loading and saving again must not touch a byte."""
     folder = _seed_csv(tmp_path, "east", [_sample("east")], DEFAULT_MODEL_KEY)
     path = campaign_csv_for_model(folder, DEFAULT_MODEL_KEY)
-    DetectionStore.load_for_campaign(folder).save()
+    _load(folder).save()
     settled = path.read_bytes()
-    DetectionStore.load_for_campaign(folder).save()
+    _load(folder).save()
     assert path.read_bytes() == settled
 
 
 def test_store_and_list_writer_write_the_same_bytes(tmp_path: Path) -> None:
     """The runner writes Detection lists and the store writes frames: one format for both."""
     folder = _seed_csv(tmp_path, "east", [_sample("east"), _sample("east", Comment="a, b")], DEFAULT_MODEL_KEY)
-    store = DetectionStore.load_for_campaign(folder)
+    store = _load(folder)
     rows = [store.detection(i) for i in range(store.row_count)]
     fieldnames = store.files[0].fieldnames
     from_frame, from_list = folder / "from_frame.csv", folder / "from_list.csv"
@@ -318,7 +333,7 @@ def test_store_and_list_writer_write_the_same_bytes(tmp_path: Path) -> None:
 def test_lat_lon_round_trip(tmp_path: Path) -> None:
     folder = _campaign_dir(tmp_path, "east")
     path = _write_csv(folder, DEFAULT_MODEL_KEY, [_sample("east") + ["48.0", "11.0"]], headers=_HEADERS + ["Lat", "Lon"])
-    store = DetectionStore.load_for_campaign(folder)
+    store = _load(folder)
     d = store.detection(0)
     assert (d.lat, d.lon) == (48.0, 11.0)
     assert "Lat" not in d.extra
@@ -331,8 +346,8 @@ def test_lat_lon_round_trip(tmp_path: Path) -> None:
 def test_text_needing_quotes_round_trips(tmp_path: Path) -> None:
     awkward = _sample("east", Species="Tit, Blue", Comment='said "hi"\nnext line', Corrected_Species=" padded ")
     folder = _seed_csv(tmp_path, "east", [awkward], DEFAULT_MODEL_KEY)
-    DetectionStore.load_for_campaign(folder).save()
-    d = DetectionStore.load_for_campaign(folder).detection(0)
+    _load(folder).save()
+    d = _load(folder).detection(0)
     assert (d.species, d.comment, d.corrected_species) == ("Tit, Blue", 'said "hi"\nnext line', " padded ")
 
 

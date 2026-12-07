@@ -222,7 +222,8 @@ def test_invariant_4_pending_detection_edits_are_written_before_the_run_rewrites
 ) -> None:
     alpha = services.project.campaigns.campaigns[services.project.campaigns.row_of("alpha")]
     csv = _write_reviewed_csv(alpha.folder, ["", ""])
-    project.review.load_campaign(alpha.folder)
+    with qtbot.waitSignal(project.review.storeChanged):
+        project.review.read(alpha.folder.parent)
     project.review.set_annotations([0], "Verified", "true")
     seen: list[str] = []
     runner.during_run = lambda _progress: seen.append(csv.read_text(encoding="utf-8"))
@@ -233,10 +234,38 @@ def test_invariant_4_pending_detection_edits_are_written_before_the_run_rewrites
     assert ",true" in text
 
 
-def test_invariant_4_prepare_counts_the_reviews_after_writing_the_pending_edits(services: Services, project: Project) -> None:
+def test_an_annotation_right_after_a_run_is_refused_and_keeps_the_run_rows(
+    qtbot, services: Services, project: Project, runner: _Runner
+) -> None:
+    alpha = services.project.campaigns.campaigns[services.project.campaigns.row_of("alpha")]
+    csv = _write_reviewed_csv(alpha.folder, ["", ""])
+    with qtbot.waitSignal(project.review.storeChanged):
+        project.review.read(alpha.folder.parent)
+    runner.during_run = lambda _progress: _write_reviewed_csv(alpha.folder, ["", "", ""])
+    refused: list[bool] = []
+
+    def annotate(_result: AnalysisRunResult) -> None:
+        try:
+            project.review.set_annotations([0], "Verified", "true")
+        except ValueError:
+            refused.append(True)
+
+    services.analysis.runFinished.connect(annotate)
+    with qtbot.waitSignal(project.review.storeChanged, timeout=5000):
+        _run(qtbot, services)
+
+    assert refused == [True]
+    assert project.review.store.row_count == 3
+    assert csv.read_text(encoding="utf-8").count("Robin") == 3
+
+
+def test_invariant_4_prepare_counts_the_reviews_after_writing_the_pending_edits(
+    qtbot, services: Services, project: Project
+) -> None:
     alpha = services.project.campaigns.campaigns[services.project.campaigns.row_of("alpha")]
     _write_reviewed_csv(alpha.folder, ["", "false", ""])
-    project.review.load_campaign(alpha.folder)
+    with qtbot.waitSignal(project.review.storeChanged):
+        project.review.read(alpha.folder.parent)
     project.review.set_annotations([0], "Verified", "true")
 
     preparation = services.analysis.prepare(DEFAULT_MODEL_KEY, ("alpha", "beta"))
