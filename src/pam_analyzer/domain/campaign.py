@@ -33,15 +33,24 @@ class Campaign:
 
     @classmethod
     def load(cls, name: str, folder: Path) -> Campaign:
-        with open(paths.campaign_toml(folder), "rb") as f:
-            data = tomllib.load(f)
-        mode = FilterMode(data.get("species_filter_mode", FilterMode.LOCATION.value))
-        location: LatLon | None = None
-        if mode == FilterMode.LOCATION:
-            location = LatLon(
-                latitude=float(data.get("latitude", 0.0)),
-                longitude=float(data.get("longitude", 0.0)),
-            )
+        """Read the campaign in folder.
+
+        Raises ValueError naming the campaign's file when its contents cannot
+        be read, as the parse errors alone do not say which campaign failed.
+        """
+        toml = paths.campaign_toml(folder)
+        with open(toml, "rb") as f:
+            try:
+                data = tomllib.load(f)
+                mode = FilterMode(data.get("species_filter_mode", FilterMode.LOCATION.value))
+                location: LatLon | None = None
+                if mode == FilterMode.LOCATION:
+                    location = LatLon(
+                        latitude=float(data.get("latitude", 0.0)),
+                        longitude=float(data.get("longitude", 0.0)),
+                    )
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"{folder.name}/{toml.name}: {exc}") from exc
         return cls(name=name, folder=folder, species_filter_mode=mode, location=location)
 
     @classmethod
