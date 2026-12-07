@@ -23,6 +23,7 @@ class ProjectLoadResult:
     campaigns: list[Campaign]
     audio_inventory: AudioInventory
     analysis_inventory: AnalysisInventory | None
+    unreadable_campaigns: tuple[str, ...] = ()  # one error per campaign left out
 
 
 def load_project(folder: Path) -> ProjectLoadResult:
@@ -50,7 +51,8 @@ def load_project(folder: Path) -> ProjectLoadResult:
         t, prev = time.perf_counter(), t
         _log.debug("load_project: load project %.2fs", t - prev)
 
-    campaigns = Campaign.discover(project.folder)
+    unreadable: list[str] = []
+    campaigns = Campaign.discover(project.folder, unreadable)
     if dbg:
         t, prev = time.perf_counter(), t
         _log.debug("load_project: discover campaigns %.2fs", t - prev)
@@ -71,4 +73,5 @@ def load_project(folder: Path) -> ProjectLoadResult:
         campaigns=campaigns,
         audio_inventory=audio_inventory,
         analysis_inventory=analysis_inventory,
+        unreadable_campaigns=tuple(unreadable),
     )

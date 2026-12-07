@@ -54,8 +54,13 @@ class Campaign:
         return cls(name=name, folder=folder, species_filter_mode=mode, location=location)
 
     @classmethod
-    def discover(cls, project_folder: Path) -> list[Campaign]:
-        """Every campaign under a project folder, newest folder first."""
+    def discover(cls, project_folder: Path, unreadable: list[str] | None = None) -> list[Campaign]:
+        """Every readable campaign under a project folder, newest folder first.
+
+        A campaign whose campaign.toml cannot be read is left out and logged,
+        and its error is appended to unreadable when given, so one damaged
+        file does not hide the other campaigns.
+        """
         dbg = _log.isEnabledFor(logging.DEBUG)
 
         t0 = time.perf_counter() if dbg else 0.0
@@ -69,7 +74,14 @@ class Campaign:
             _log.debug("Campaign.discover: sort (stat x%d) %.2fs", len(candidates), time.perf_counter() - t1)
 
         t2 = time.perf_counter() if dbg else 0.0
-        result = [cls.load(d.name, d) for d in candidates]
+        result: list[Campaign] = []
+        for d in candidates:
+            try:
+                result.append(cls.load(d.name, d))
+            except (OSError, ValueError) as exc:
+                _log.warning("Leaving out campaign %s: %s", d.name, exc)
+                if unreadable is not None:
+                    unreadable.append(str(exc))
         if dbg:
             _log.debug("Campaign.discover: load %d campaigns %.2fs", len(result), time.perf_counter() - t2)
         return result

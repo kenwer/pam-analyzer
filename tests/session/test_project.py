@@ -284,3 +284,18 @@ def test_invariant_4_pending_detection_edits_are_written_before_a_load_reads_the
     _open(qtbot, services.project, first.folder)
 
     assert "true" in csv.read_text(encoding="utf-8")
+
+
+def test_a_project_with_an_unreadable_campaign_opens_and_reports_it(
+    qtbot, services: Services, first: ProjectSettings, errors: list[str]
+) -> None:
+    for name, text in (("alpha", 'species_filter_mode = "list"\n'), ("beta", 'species_filter_mode = "region"\n')):
+        (first.folder / name).mkdir()
+        (first.folder / name / "campaign.toml").write_text(text, encoding="utf-8")
+
+    _open(qtbot, services.project, first.folder)
+
+    assert services.project.is_open
+    assert services.project.campaigns.row_of("alpha") >= 0
+    assert services.project.campaigns.row_of("beta") < 0
+    assert errors == ["Some campaigns could not be read: beta/campaign.toml: 'region' is not a valid FilterMode"]

@@ -263,6 +263,8 @@ class Project(QObject):
     def _on_load_succeeded(self, result: ProjectLoadResult) -> None:
         self._enter(result.project, result.campaigns, result.audio_inventory, result.analysis_inventory)
         self._notifier.post_message(f"Opened {result.project.name}")
+        if result.unreadable_campaigns:
+            self._notifier.post_error("Some campaigns could not be read", "\n".join(result.unreadable_campaigns))
 
     @Slot(str)
     def _on_load_failed(self, message: str) -> None:

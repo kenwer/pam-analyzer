@@ -31,12 +31,15 @@ def test_missing_project_toml_raises(tmp_path: Path) -> None:
         load_project(tmp_path)
 
 
-def test_an_unreadable_campaign_toml_is_named_in_the_error(tmp_path: Path) -> None:
+def test_an_unreadable_campaign_is_left_out_and_named(tmp_path: Path) -> None:
     ProjectSettings.create(tmp_path)
     # "beta" holds what a write cut off mid-file leaves behind
     for name, text in (("alpha", 'species_filter_mode = "location"\n'), ("beta", "latitude = 48.5\nlongitude = ")):
         (tmp_path / name).mkdir()
         (tmp_path / name / "campaign.toml").write_text(text, encoding="utf-8")
 
-    with pytest.raises(Exception, match="beta"):
-        load_project(tmp_path)
+    result = load_project(tmp_path)
+
+    assert [c.name for c in result.campaigns] == ["alpha"]
+    (error,) = result.unreadable_campaigns
+    assert error.startswith("beta/campaign.toml: ")
