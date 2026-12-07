@@ -3,14 +3,14 @@ SD-card regex and preferred species language."""
 
 import re
 
-from PySide6.QtCore import QSignalBlocker, QUrl, Slot
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QSignalBlocker, Slot
 from PySide6.QtWidgets import QWidget
 
 from ...domain import DEFAULT_MIN_CONF, DEFAULT_SPECIES_LANG, MAX_OVERLAP_S, ProjectSettings, paths
 from ...infrastructure.birdnet_taxonomy import normalize_lang_code
 from ...session import Project
 from ..links import link
+from ..toasts import open_in_file_manager
 from .ui_project_panel import Ui_ProjectPanel
 
 _VALID_STYLE = "color: #2e7d32;"
@@ -155,7 +155,7 @@ class ProjectPanel(QWidget):
 
     def _open_folder(self, _link: str) -> None:
         if (folder := self._project.folder) is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+            open_in_file_manager(folder)
 
     def _refresh_regex_indicator(self, value: str) -> None:
         if not value:

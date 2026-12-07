@@ -80,7 +80,7 @@ def test_debug_menu_opens_the_log_models_and_install_folders(
     monkeypatch.setattr(main_window, "models_folder", lambda: folders["models"])
     monkeypatch.setattr(main_window.paths, "install_dir", lambda: folders["install"])
     opened = []
-    monkeypatch.setattr(main_window.QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())))
+    monkeypatch.setattr(main_window, "open_in_file_manager", opened.append)
 
     assert window.ui.menu_debug.menuAction() in window.ui.menu_help.actions()
     debug_actions = window.ui.menu_debug.actions()

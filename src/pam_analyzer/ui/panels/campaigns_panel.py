@@ -2,10 +2,9 @@
 
 import logging
 
-from PySide6.QtCore import QModelIndex, Qt, QTimer, QUrl
+from PySide6.QtCore import QModelIndex, Qt, QTimer
 from PySide6.QtGui import (
     QActionGroup,
-    QDesktopServices,
     QKeySequence,
     QShortcut,
 )
@@ -23,6 +22,7 @@ from ...session import CampaignPartlyCreated, CampaignPartlyUpdated, Project, Tr
 from ..models.campaign_overview import CampaignOverviewEntry
 from ..models.campaign_sort_proxy import SORT_ORDER_LABELS, CampaignSortOrder, CampaignSortProxy
 from ..settings import AppSettings
+from ..toasts import open_in_file_manager
 from .campaign_detail_widget import CampaignDetailWidget
 from .ui_campaigns_panel import Ui_CampaignsPanel
 
@@ -382,7 +382,7 @@ class CampaignsPanel(QWidget):
         self._settings.campaign_sort_order = order.value
 
     def _open_campaign_folder(self, campaign: Campaign) -> None:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(campaign.folder)))
+        open_in_file_manager(campaign.folder)
 
     def _on_delete_shortcut(self) -> None:
         if self._list_locked:

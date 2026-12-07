@@ -49,7 +49,7 @@ from .panels.examine_panel import ExaminePanel
 from .panels.project_panel import ProjectPanel
 from .panels.welcome_panel import WelcomePanel
 from .settings import AppSettings
-from .toasts import show_error_toast, show_info_toast, show_warning_toast
+from .toasts import open_in_file_manager, show_error_toast, show_info_toast, show_warning_toast
 from .ui_main_window import Ui_MainWindow
 
 # How long quitting waits for the writing tasks, then main() exits without Qt teardown (invariant 7)
@@ -500,7 +500,7 @@ class MainWindow(QMainWindow):
     def _reveal_folder(self, folder: Path) -> None:
         # Nothing is logged or downloaded until first needed, so the folder may not exist yet
         folder.mkdir(parents=True, exist_ok=True)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        open_in_file_manager(folder)
 
     def _on_keyboard_shortcuts(self) -> None:
         if self._shortcuts_dialog is None:

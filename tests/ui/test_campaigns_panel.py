@@ -479,18 +479,14 @@ def test_context_menu_new_campaign_action_triggers_on_new(
     assert called == [True]
 
 
-def test_open_campaign_folder_uses_desktop_services(
+def test_open_campaign_folder_opens_it_in_the_file_manager(
     panel: CampaignsPanel, project_with_campaign, monkeypatch
 ):
     _, campaign = project_with_campaign
     opened = []
-    monkeypatch.setattr(
-        "pam_analyzer.ui.panels.campaigns_panel.QDesktopServices.openUrl",
-        lambda url: opened.append(url),
-    )
+    monkeypatch.setattr("pam_analyzer.ui.panels.campaigns_panel.open_in_file_manager", opened.append)
     panel._open_campaign_folder(campaign)
-    assert len(opened) == 1
-    assert Path(opened[0].toLocalFile()) == campaign.folder
+    assert opened == [campaign.folder]
 
 
 def test_inventory_clears_when_project_switches(
