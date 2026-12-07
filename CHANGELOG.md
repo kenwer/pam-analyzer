@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.12.0] - 2026-12-07
 ### Added
 - Detections can be marked for a recheck with the new Verified value `recheck` (shortcut R).
 - The Examine panel remembers how you left each project and restores it when you reopen the project:
