@@ -6,6 +6,7 @@ snapshot, so anything the user has accumulated under
 not a run event, so it carries no outcome.
 """
 
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,7 +16,9 @@ from ..domain import AnalysisInventory, AnalysisInventoryEntry, paths
 from ..domain import detection_schema as schema
 
 
-def discover_analysis_inventory(project_folder: Path) -> AnalysisInventory | None:
+def discover_analysis_inventory(
+    project_folder: Path, known_counts: Mapping[Path, int] | None = None
+) -> AnalysisInventory | None:
     """Build an AnalysisInventory view from campaign CSVs under the project folder.
 
     Returns None when no campaign detection CSV is found (a clean project, or
@@ -24,11 +27,18 @@ def discover_analysis_inventory(project_folder: Path) -> AnalysisInventory | Non
 
     One AnalysisInventoryEntry is emitted per CSV so multiple model runs of the
     same campaign coexist as sibling entries tagged with model_key.
+
+    known_counts holds row counts of CSVs the caller has just read, which
+    are then not read again.
     """
+    known = known_counts or {}
     campaigns: list[AnalysisInventoryEntry] = []
     for folder in paths.campaign_folders(project_folder):
         for csv_path in schema.campaign_csvs(folder):
-            campaigns.append(_synthesize_campaign(folder, csv_path))
+            count = known.get(csv_path)
+            if count is None:
+                count = _count_csv_rows(csv_path)
+            campaigns.append(_synthesize_campaign(folder, csv_path, count))
 
     if not campaigns:
         return None
@@ -36,7 +46,7 @@ def discover_analysis_inventory(project_folder: Path) -> AnalysisInventory | Non
     return AnalysisInventory(campaigns=tuple(campaigns))
 
 
-def _synthesize_campaign(campaign_folder: Path, csv_path: Path) -> AnalysisInventoryEntry:
+def _synthesize_campaign(campaign_folder: Path, csv_path: Path, detection_count: int) -> AnalysisInventoryEntry:
     """Build an AnalysisInventoryEntry for one on-disk detection CSV.
 
     model_key is inferred from the filename: detections-<key>.csv.
@@ -46,7 +56,7 @@ def _synthesize_campaign(campaign_folder: Path, csv_path: Path) -> AnalysisInven
         output_dir=campaign_folder,
         detections_csv=csv_path,
         species_list_txt=_optional(paths.applied_species_list_file(campaign_folder)),
-        detection_count=_count_csv_rows(csv_path),
+        detection_count=detection_count,
         model_key=schema.model_key_from_csv_name(csv_path.name) or "",
     )
 

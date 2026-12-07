@@ -76,3 +76,14 @@ def _count(project: Path) -> int:
     assert inventory is not None
     [entry] = inventory.campaigns
     return entry.detection_count
+
+
+def test_a_known_count_is_taken_instead_of_reading_the_csv(tmp_path: Path) -> None:
+    east = _campaign(tmp_path, "east")
+    csv = schema.campaign_csv_for_model(east, DEFAULT_MODEL_KEY)
+    csv.write_text("Species\nRobin\nCrow\n", encoding="utf-8")
+
+    inventory = discover_analysis_inventory(tmp_path, {csv: 7})
+
+    assert inventory is not None
+    assert [e.detection_count for e in inventory.campaigns] == [7]
