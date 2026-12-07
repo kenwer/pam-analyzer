@@ -8,7 +8,7 @@
   - the Best detections settings
   - the sort order and column filters
   - the hidden columns
-- Improved audio player on the Examine panel with: 
+- Improved audio player on the Examine panel with:
   - buttons to jump to the start of the detection or the beginning of the audio recording
   - added audio output control menu with:
     - a Slider do adjust the volume and/or mute
@@ -30,7 +30,16 @@
   - Error and warning notifications stay until dismissed, all others close automatically
   - A failed analysis is reported in a notification and on the BirdNET panel instead of a dialog
 - A disabled Run button on the BirdNET panel says why in its tooltip.
-- [Dev] Rework the code that saves project settings and detection edits.
+- [Dev] Rework the application architecture:
+  - Project settings and detection edits save through one debounced saver
+  - Background work runs on a shared TaskRunner, with Notifier and Services wired into quit and project switches
+  - A session Project loads and leaves projects and replaces AppState
+  - Analyses, imports, model installs and app updates each run through their own orchestrator
+  - The audio and analysis inventories live in an InventoryStore
+  - The campaign list and combos bind to a shared CampaignModel
+  - Every detection edit goes through ReviewSession
+  - The Examine table's sort, filters and hidden columns live in FilterTableView
+  - A test checks that each package imports only the layers below it
 - [Dev] pyright type-checks `src` and `tests` in standard mode.
 - [Dev] `poe lint` also runs ty through `uv check`.
 - [Dev] Upgrade dependencies.
