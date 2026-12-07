@@ -2,7 +2,7 @@
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QTextBrowser, QVBoxLayout, QWidget
 
-from ...infrastructure.update.feed import Update
+from ...orchestrators import Update
 
 
 class UpdateDialog(QDialog):
