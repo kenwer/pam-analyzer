@@ -149,7 +149,8 @@ def test_cancel_before_start_takes_the_task_off_the_queue(qtbot, single_thread: 
         with qtbot.waitSignal(blocker.task.finished):
             pass
         assert ran == []
-    _wait_idle(single_thread)
+        # finished arrives before the runnable leaves run(), so the next iteration's running_count() could still include it
+        _wait_idle(single_thread)
 
 
 def test_draining_a_task_cancelled_before_start_drops_its_cancelled_signal(single_thread: TaskRunner) -> None:
