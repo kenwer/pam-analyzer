@@ -942,3 +942,15 @@ def test_delete_key_asks_to_delete_the_selected_campaign(qtbot, panel: Campaigns
     qtbot.keyClick(panel.ui.campaign_list, key)
 
     assert panel._detail.ui.stack.currentWidget() is panel._detail.ui.confirm_page
+
+
+def test_dropped_species_lists_in_the_windows_ansi_code_page_are_read(panel: CampaignsPanel, tmp_path: Path):
+    """German Windows saves lists as ANSI unless told otherwise, so 'ä' is not UTF-8."""
+    path = tmp_path / "arten.txt"
+    path.write_bytes("Buteo buteo_Mäusebussard\n".encode("cp1252"))
+
+    panel._detail._on_text_dropped(path)
+    panel._detail._on_must_have_dropped(path)
+
+    assert panel._detail.ui.species_text.toPlainText() == "Buteo buteo_Mäusebussard\n"
+    assert panel._detail.ui.must_have_text.toPlainText() == "Buteo buteo_Mäusebussard\n"

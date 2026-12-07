@@ -356,7 +356,7 @@ class CampaignDetailWidget(QWidget):
 
     def _load_species_file(self, path: Path) -> None:
         try:
-            text = path.read_text(encoding="utf-8")
+            text = _read_species_file(path)
         except OSError:
             return
         self.ui.species_text.setPlainText(text)
@@ -374,7 +374,7 @@ class CampaignDetailWidget(QWidget):
 
     def _load_must_have_file(self, path: Path) -> None:
         try:
-            text = path.read_text(encoding="utf-8")
+            text = _read_species_file(path)
         except OSError:
             return
         self.ui.must_have_text.setPlainText(text)
@@ -475,6 +475,20 @@ def _dropped_folder_paths(mime_data: QMimeData) -> list[Path]:
         return []
     paths = (Path(url.toLocalFile()) for url in mime_data.urls() if url.isLocalFile())
     return [p for p in paths if p.is_dir()]
+
+
+def _read_species_file(path: Path) -> str:
+    """The text of a species list file, in UTF-8 or else the Windows ANSI code page.
+
+    Lists saved by Windows Notepad or Excel in a German locale are often ANSI.
+    Only the scientific names, which are ASCII, decide the filter, so a wrong
+    guess can only garble a common name.
+    """
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
 
 
 def _attach_text_drop_handler(edit: QPlainTextEdit, on_drop) -> None:
