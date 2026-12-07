@@ -575,10 +575,13 @@ def test_invariant_4_quitting_writes_the_pending_project_changes(edited_window: 
 
 @pytest.mark.usefixtures("short_save_delays")
 def test_a_failed_save_when_quitting_shows_no_error(
-    edited_window: RecordingWindow, flaky_save: FlakySave, toasts, caplog
+    window: RecordingWindow, saved_project: ProjectSettings, load_project, flaky_save: FlakySave, toasts, caplog
 ) -> None:
+    load_project(saved_project.folder)
+    # Locked before the edit, as the short debounce may write it before close() on a slow runner
     flaky_save.failures = 999
-    edited_window.close()
+    window._project.edit(min_conf=0.42)
+    window.close()
     assert toasts == []
     assert "locked by the sync client" in caplog.text
 
