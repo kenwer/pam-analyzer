@@ -304,7 +304,8 @@ def test_queue_label_shows_pending_cards(
     # The stopped card's return must not start the next queued card.
     qtbot.waitUntil(lambda: audio_import._task is None)
     assert [c.name for c in audio_import.queue] == ["MSD-B", "MSD-C"]
-    assert services.tasks.running_count() == 0
+    # The task's result arrives before its pool thread stops counting it
+    qtbot.waitUntil(lambda: services.tasks.running_count() == 0)
 
 
 def test_campaign_switch_while_watching_prompts(
