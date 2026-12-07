@@ -90,7 +90,7 @@ def test_annotated_row_count_of_missing_empty_and_unannotated_files(tmp_path: Pa
     empty.write_text("", encoding="utf-8")
     assert annotated_row_count(empty) == 0
     no_annotation_columns = tmp_path / "plain.csv"
-    no_annotation_columns.write_text("Campaign,Species\r\neast,Robin\r\n", encoding="utf-8")
+    no_annotation_columns.write_bytes(b"Campaign,Species\r\neast,Robin\r\n")
     assert annotated_row_count(no_annotation_columns) == 0
 
 

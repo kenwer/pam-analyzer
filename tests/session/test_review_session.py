@@ -12,7 +12,7 @@ pytestmark = pytest.mark.usefixtures("short_save_delays")
 def _campaign(project_folder: Path, name: str) -> Path:
     folder = project_folder / name
     folder.mkdir(parents=True)
-    (folder / "detections-test.csv").write_text("Species\r\nRobin\r\nWren\r\n", encoding="utf-8")
+    (folder / "detections-test.csv").write_bytes(b"Species\r\nRobin\r\nWren\r\n")
     return folder
 
 
@@ -116,7 +116,7 @@ def test_a_campaign_that_cannot_be_read_loads_as_empty_with_an_error(
     tmp_path: Path, review: ReviewSession, errors: list[str]
 ) -> None:
     broken = _campaign(tmp_path, "broken")
-    (broken / "detections-test.csv").write_text("Verified\r\nmaybe\r\n", encoding="utf-8")
+    (broken / "detections-test.csv").write_bytes(b"Verified\r\nmaybe\r\n")
     review.load_campaign(broken)
     assert review.store.row_count == 0
     assert len(errors) == 1

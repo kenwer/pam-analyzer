@@ -275,7 +275,7 @@ def test_invariant_4_pending_detection_edits_are_written_before_a_load_reads_the
     alpha = first.folder / "alpha"
     alpha.mkdir()
     csv = alpha / "detections-test.csv"
-    csv.write_text("Species\r\nRobin\r\n", encoding="utf-8")
+    csv.write_bytes(b"Species\r\nRobin\r\n")
     _open(qtbot, services.project, first.folder)
     review = services.project.review
     review.load_campaign(alpha)
