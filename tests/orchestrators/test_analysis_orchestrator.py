@@ -324,9 +324,10 @@ def test_a_cancelled_download_skips_the_run(qtbot, services: Services, runner: _
 
 @pytest.mark.usefixtures("project")
 def test_leaving_the_project_stops_the_run_and_waits_for_it(qtbot, services: Services, runner: _Runner) -> None:
-    returned = threading.Event()
+    started, returned = threading.Event(), threading.Event()
 
     def until_cancelled(progress) -> AnalysisRunResult:
+        started.set()
         wait_until_cancelled(progress.is_cancelled)
         returned.set()
         return AnalysisRunResult(status=RunStatus.CANCELLED)
@@ -335,6 +336,8 @@ def test_leaving_the_project_stops_the_run_and_waits_for_it(qtbot, services: Ser
     finished: list[AnalysisRunResult] = []
     services.analysis.runFinished.connect(finished.append)
     assert services.analysis.start(DEFAULT_MODEL_KEY, ("alpha",))
+    # A run still queued when the leave drains is taken off the queue and never writes
+    assert started.wait(5)
 
     assert services.project.leave()
 
