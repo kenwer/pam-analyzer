@@ -95,6 +95,8 @@ class ReviewSession(QObject):
             store = DetectionStore.empty()
         self._store = store
         self.storeChanged.emit()
+        if store.unreadable:
+            self._notifier.post_error("Could not load detections", "\n".join(store.unreadable))
 
     def _on_save_failed(self, error: str) -> None:
         self._notifier.post_error("Could not save detection edits", error)

@@ -159,9 +159,13 @@ class SourceFile:
 class DetectionStore:
     """Detections from one campaign or a whole project, editable and savable."""
 
-    def __init__(self, frame: pl.DataFrame, files: list[SourceFile], file_index: pl.Series) -> None:
+    def __init__(
+        self, frame: pl.DataFrame, files: list[SourceFile], file_index: pl.Series, unreadable: tuple[str, ...] = ()
+    ) -> None:
         self._frame = frame
         self.files = files
+        # One error per CSV left out. Saves write only self.files, so a CSV left out is never overwritten.
+        self.unreadable = unreadable
         # Position in files of the CSV each row came from, row-aligned with the frame.
         self._file_index = file_index
         self._dirty: set[int] = set()
@@ -172,21 +176,27 @@ class DetectionStore:
 
     @classmethod
     def from_paths(cls, csv_paths: Iterable[Path]) -> DetectionStore:
+        """The detections of every readable CSV, with each other CSV's error in unreadable."""
         frames: list[pl.DataFrame] = []
         files: list[SourceFile] = []
         index: list[pl.Series] = []
-        for i, path in enumerate(csv_paths):
-            frame, fieldnames = read_detections_csv(path)
+        unreadable: list[str] = []
+        for path in csv_paths:
+            try:
+                frame, fieldnames = read_detections_csv(path)
+            except (OSError, ValueError) as exc:
+                unreadable.append(str(exc))
+                continue
+            index.append(pl.repeat(len(files), frame.height, dtype=pl.UInt32, eager=True))
             frames.append(frame)
             files.append(SourceFile(path, fieldnames))
-            index.append(pl.repeat(i, frame.height, dtype=pl.UInt32, eager=True))
         if not frames:
-            return cls.empty()
+            return cls(empty_detections_frame(), [], pl.Series(dtype=pl.UInt32), tuple(unreadable))
         # diagonal_relaxed fills an extra column that only some files have with null.
         # Rechunked because every per-file save filters the whole frame, which
         # took seconds over the thousands of chunks read_csv returns.
         frame = pl.concat(frames, how="diagonal_relaxed", rechunk=True)
-        return cls(frame, files, pl.concat(index, rechunk=True))
+        return cls(frame, files, pl.concat(index, rechunk=True), tuple(unreadable))
 
     @classmethod
     def load_for_campaign(cls, campaign_folder: Path) -> DetectionStore:

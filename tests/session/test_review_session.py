@@ -151,3 +151,18 @@ def test_edits_that_failed_to_save_do_not_recreate_a_moved_folder(
     assert not alpha.exists()
     assert review.store.row_count == 0
     assert errors == ["Could not save detection edits: locked by the sync client"]
+
+
+def test_a_csv_that_cannot_be_read_is_reported_and_the_rest_load(
+    tmp_path: Path, alpha: Path, notifier: Notifier, errors: list[str]
+) -> None:
+    broken = _campaign(tmp_path, "beta") / "detections-test.csv"
+    broken.write_bytes("Species\r\nM\xf6nchsgrasm\xfccke\r\n".encode("cp1252"))
+    for campaign in (alpha, broken.parent):
+        (campaign / "campaign.toml").write_text("", encoding="utf-8")
+    review = ReviewSession(notifier)
+
+    review.load_all_campaigns(tmp_path)
+
+    assert review.store.row_count == 2
+    assert errors == [f"Could not load detections: {broken}: invalid utf-8 sequence"]
