@@ -7,6 +7,7 @@ headless CI works the same as a developer laptop.
 import gc
 import os
 import shutil
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
@@ -44,7 +45,7 @@ from pam_analyzer.infrastructure.birdnet_3_0_runner import MODEL_KEY as MODEL_KE
 from pam_analyzer.infrastructure.update.feed import Update
 from pam_analyzer.infrastructure.update.install import LinuxAppInstall
 from pam_analyzer.orchestrators import UpdateSource
-from pam_analyzer.runtime import TaskRunner
+from pam_analyzer.runtime import TaskContext, TaskRunner, TaskScope
 from pam_analyzer.session import auto_saver, trash
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -230,6 +231,22 @@ def services(
         # Not deleted: deleting the pool would block until the task returns
         pytest.fail(f"{left} tasks still running at teardown")
     shiboken6.delete(owned)
+
+
+@pytest.fixture
+def busy_pool(services: Services) -> Iterator[None]:
+    """Leave the services fixture's TaskRunner one pool thread and keep it busy, so a started task waits queued."""
+    services.tasks._pool.setMaxThreadCount(1)
+    started, release = threading.Event(), threading.Event()
+
+    def block(_context: TaskContext) -> None:
+        started.set()
+        release.wait(10)
+
+    assert services.tasks.start(block, writes=False, scope=TaskScope.APP) is not None
+    assert started.wait(5)
+    yield
+    release.set()
 
 
 def _drain_qt_events() -> None:

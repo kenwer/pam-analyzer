@@ -59,6 +59,7 @@ class SnippetExportOrchestrator(QObject):
         task.progress.connect(self._on_progress)
         task.succeeded.connect(self._on_succeeded)
         task.failed.connect(self._on_failed)
+        task.cancelled.connect(self._on_cancelled)
         self._task = task
         self._activity = activity
         self._nothing_written = SnippetExportResult(folder, len(jobs))
@@ -84,6 +85,7 @@ class SnippetExportOrchestrator(QObject):
             task.progress.disconnect(self._on_progress)
             task.succeeded.disconnect(self._on_succeeded)
             task.failed.disconnect(self._on_failed)
+            task.cancelled.disconnect(self._on_cancelled)
             task.cancel()
         self._end()
 
@@ -108,3 +110,9 @@ class SnippetExportOrchestrator(QObject):
         # extract_snippets collects every per-snippet error, so only a bug in it lands here
         result = self._nothing_written
         self._on_succeeded(SnippetExportResult(result.folder, result.total, errors=(error,)))
+
+    @Slot()
+    def _on_cancelled(self) -> None:
+        # Only an export cancelled before it started lands here, extract_snippets returns after that
+        result = self._nothing_written
+        self._on_succeeded(SnippetExportResult(result.folder, result.total, cancelled=True))

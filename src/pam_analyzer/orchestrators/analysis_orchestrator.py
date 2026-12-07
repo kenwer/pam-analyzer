@@ -185,6 +185,7 @@ class AnalysisOrchestrator(QObject):
         task.progress.connect(self._on_progress)
         task.succeeded.connect(self._on_succeeded)
         task.failed.connect(self._on_failed)
+        task.cancelled.connect(self._on_cancelled)
         self._task = task
         self._activity = activity
         self._set_phase(RunPhase.RUNNING)
@@ -213,6 +214,7 @@ class AnalysisOrchestrator(QObject):
             task.progress.disconnect(self._on_progress)
             task.succeeded.disconnect(self._on_succeeded)
             task.failed.disconnect(self._on_failed)
+            task.cancelled.disconnect(self._on_cancelled)
             task.cancel()
         self._end()
 
@@ -252,3 +254,8 @@ class AnalysisOrchestrator(QObject):
     def _on_failed(self, error: str) -> None:
         # _run turns every exception into a result, so only a bug in it lands here
         self._on_succeeded(AnalysisRunResult(status=RunStatus.FAILED, error=error))
+
+    @Slot()
+    def _on_cancelled(self) -> None:
+        # Only a run cancelled before it started lands here, _run turns a cancel after that into a result
+        self._on_succeeded(AnalysisRunResult(status=RunStatus.CANCELLED))

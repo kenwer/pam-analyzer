@@ -93,6 +93,22 @@ def test_invariant_8_a_cancelled_export_reports_the_snippets_it_wrote(
     assert (result.exported, result.cancelled, paused.calls) == (2, True, 2)
 
 
+@pytest.mark.usefixtures("busy_pool")
+def test_an_export_cancelled_before_it_starts_finishes_as_cancelled(
+    qtbot, services: Services, tmp_path: Path, monkeypatch
+) -> None:
+    written: list[Path] = []
+    monkeypatch.setattr(_EXTRACT, lambda _src, _start, _end, dst: written.append(dst))
+
+    with qtbot.waitSignal(services.snippet_export.exportFinished, timeout=2000) as finished:
+        assert services.snippet_export.start(tmp_path, _jobs(tmp_path, 2))
+        services.snippet_export.cancel()
+
+    assert finished.args == [SnippetExportResult(tmp_path, 2, cancelled=True)]
+    assert not services.snippet_export.busy
+    assert written == []
+
+
 @pytest.mark.parametrize("leave", ["drain", "stop"])
 def test_invariant_5_a_stopped_export_reports_nothing(
     qtbot, services: Services, tmp_path: Path, monkeypatch, leave: str

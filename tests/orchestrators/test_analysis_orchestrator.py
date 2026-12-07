@@ -346,6 +346,20 @@ def test_leaving_the_project_stops_the_run_and_waits_for_it(qtbot, services: Ser
     assert finished == []  # the drained run's late result is dropped
 
 
+@pytest.mark.usefixtures("project", "busy_pool")
+def test_a_run_cancelled_before_it_starts_finishes_as_cancelled(
+    qtbot, services: Services, runner: _Runner, messages: list[str]
+) -> None:
+    with qtbot.waitSignal(services.analysis.runFinished, timeout=2000) as blocker:
+        assert services.analysis.start(DEFAULT_MODEL_KEY, ("alpha",))
+        services.analysis.cancel()
+    assert blocker.args[0] == AnalysisRunResult(status=RunStatus.CANCELLED)
+    assert services.analysis.phase is RunPhase.IDLE
+    assert services.tasks.activity_labels() == ()
+    assert messages == [CANCELLED_MESSAGE]
+    assert runner.calls == []
+
+
 @pytest.mark.usefixtures("project")
 def test_start_cancel_and_leave_loop(qtbot, services: Services, runner: _Runner) -> None:
     runner.during_run = lambda progress: (
