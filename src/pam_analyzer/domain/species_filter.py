@@ -152,7 +152,8 @@ class SpeciesFilter:
 
 
 def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8") if path.exists() else ""
+    # -sig drops the BOM Notepad and Excel can write, which would hide the first species
+    return path.read_text(encoding="utf-8-sig") if path.exists() else ""
 
 
 def _write(path: Path, text: str) -> None:

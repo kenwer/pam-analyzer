@@ -156,3 +156,15 @@ def test_a_campaign_named_like_a_week_folder_keeps_each_files_own_week() -> None
     resolved = sf.resolve([recording], _fake_region, _fake_resolve)
 
     assert resolved.allowed_for(recording) == frozenset({"Region sp30"})
+
+
+def test_list_file_saved_with_a_bom_keeps_its_first_species(tmp_path: Path) -> None:
+    """A species list edited outside the app may start with a UTF-8 BOM."""
+    (tmp_path / "species_list.txt").write_text("Parus major\nTurdus merula\n", encoding="utf-8-sig")
+    (tmp_path / "must_have_species.txt").write_text("Parus major\n", encoding="utf-8-sig")
+
+    listed = SpeciesFilter.load(tmp_path, FilterMode.LIST, None)
+    located = SpeciesFilter.load(tmp_path, FilterMode.LOCATION, LatLon(48.0, 11.0))
+
+    assert listed.resolve([], _fake_region, _fake_resolve).fixed_allowed == {"Parus major", "Turdus merula"}
+    assert located.resolve([], _fake_region, _fake_resolve).must_haves == {"Parus major"}
