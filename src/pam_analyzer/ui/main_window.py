@@ -43,6 +43,7 @@ from ..session import Project
 from ..widgets import MapPickerWidget
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
+from .dialogs.stop_confirmation import confirm_stop
 from .dialogs.update_dialog import UpdateDialog
 from .panels.birdnet_panel import BirdNetPanel
 from .panels.campaigns_panel import CampaignsPanel
@@ -628,12 +629,4 @@ class MainWindow(QMainWindow):
         else:
             joined = ", ".join(busy)
             msg = f"Background tasks are running ({joined}). {doing} will stop them."
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle(f"{action}?")
-        box.setText(msg)
-        action_btn = box.addButton(action, QMessageBox.ButtonRole.DestructiveRole)
-        keep_btn = box.addButton("Keep running", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(keep_btn)
-        box.exec()
-        return box.clickedButton() is action_btn
+        return confirm_stop(self, action, msg)

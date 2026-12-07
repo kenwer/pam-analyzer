@@ -321,8 +321,7 @@ class BirdNetPanel(QWidget):
             show_success_toast(
                 self.window(),
                 "Analysis finished",
-                f"{detections:,} detection{'s' if detections != 1 else ''} "
-                f"in {campaigns} campaign{'s' if campaigns != 1 else ''}.",
+                f"{plural(detections, 'detection')} in {plural(campaigns, 'campaign')}.",
                 links=[("Show results", self.showResultsRequested.emit)],
             )
         QApplication.alert(self.window())

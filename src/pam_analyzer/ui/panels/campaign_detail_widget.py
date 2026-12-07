@@ -44,7 +44,7 @@ from ..dialogs.folder_import_dialog import FolderImportDialog
 from ..dialogs.import_conflict_dialog import ImportConflictDialog
 from ..models.audio_inventory_tree_model import AudioInventoryTreeModel
 from ..models.campaign_overview import CampaignOverviewEntry, render_overview
-from ..text import format_bytes, format_size, plural
+from ..text import format_bytes, format_location, format_size, plural
 from ..toasts import open_in_file_manager, show_error_toast, show_info_toast, show_success_toast, show_warning_toast
 from .ui_campaign_detail_widget import Ui_CampaignDetailWidget
 
@@ -301,9 +301,7 @@ class CampaignDetailWidget(QWidget):
     def _filter_summary_text(self, campaign: Campaign) -> str:
         if campaign.species_filter_mode == FilterMode.LOCATION and campaign.location is not None:
             loc = campaign.location
-            ns = "N" if loc.latitude >= 0 else "S"
-            ew = "E" if loc.longitude >= 0 else "W"
-            summary = f"● Location  {abs(loc.latitude):.4f}°{ns}, {abs(loc.longitude):.4f}°{ew}"
+            summary = f"● Location  {format_location(loc)}"
             must_have_count = sum(1 for line in self._must_have_text.splitlines() if line.strip())
             if must_have_count:
                 summary += f"  ·  +{must_have_count} must-have species"
@@ -446,7 +444,7 @@ class CampaignDetailWidget(QWidget):
         size = format_size(campaign_inv.total_bytes)
         cards = len(campaign_inv.cards)
         self.ui.inventory_label.setText(
-            f"Audio inventory:  {cards} ARU{'s' if cards != 1 else ''}  ·  {n:,} files  ·  {size}"
+            f"Audio inventory:  {plural(cards, 'ARU')}  ·  {plural(n, 'file')}  ·  {size}"
         )
         self._inventory_model.set_campaign(campaign_inv)
         tree = self.ui.inventory_tree
@@ -649,7 +647,7 @@ def _attach_text_drop_handler(edit: QPlainTextEdit, on_drop) -> None:
 def _toast_import_result(parent: QWidget, result: CardImportResult) -> None:
     """Report one card's import outcome."""
     name = result.card.name
-    copied = f"{result.files_copied:,} file{'s' if result.files_copied != 1 else ''}"
+    copied = plural(result.files_copied, "file")
     dest = result.dest_dir
     links = [("Show in file manager", lambda: open_in_file_manager(dest))] if dest is not None else []
     if result.cancelled:
@@ -662,8 +660,7 @@ def _toast_import_result(parent: QWidget, result: CardImportResult) -> None:
         if result.files_skipped:
             text += f", skipped {result.files_skipped:,} already imported"
         if result.files_empty:
-            unit = "recording" if result.files_empty == 1 else "recordings"
-            text += f", left out {result.files_empty:,} empty {unit} without audio"
+            text += f", left out {plural(result.files_empty, 'empty recording')} without audio"
         if result.warnings:
             more = len(result.warnings) - 1
             text += f". {result.warnings[0]}" + (f" (and {more:,} more, see the log)" if more else "")

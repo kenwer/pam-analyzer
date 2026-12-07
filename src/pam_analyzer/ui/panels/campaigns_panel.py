@@ -19,9 +19,11 @@ from PySide6.QtWidgets import (
 from ...domain import Campaign, FilterMode, LatLon
 from ...orchestrators import AudioImportOrchestrator, ImportState
 from ...session import CampaignPartlyCreated, CampaignPartlyUpdated, Project, TrashUnavailable
+from ..dialogs.stop_confirmation import confirm_stop
 from ..models.campaign_overview import CampaignOverviewEntry
 from ..models.campaign_sort_proxy import SORT_ORDER_LABELS, CampaignSortOrder, CampaignSortProxy
 from ..settings import AppSettings
+from ..text import format_location
 from ..toasts import open_in_file_manager
 from .campaign_detail_widget import CampaignDetailWidget
 from .ui_campaigns_panel import Ui_CampaignsPanel
@@ -179,9 +181,7 @@ class CampaignsPanel(QWidget):
         loc = campaign.location
         if loc is None:
             return "Location"
-        ns = "N" if loc.latitude >= 0 else "S"
-        ew = "E" if loc.longitude >= 0 else "W"
-        text = f"{abs(loc.latitude):.4f}°{ns}, {abs(loc.longitude):.4f}°{ew}"
+        text = format_location(loc)
         if campaign.has_must_have_species():
             text += " · +must-have"
         return text
@@ -437,17 +437,9 @@ class CampaignsPanel(QWidget):
         self._select_row(self._campaigns.row_of(new_name))
 
     def _confirm_stop_import(self) -> bool:
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Switch campaign?")
-        box.setText(
-            f'An audio import into "{self._audio_import.campaign_name}" is running. Switching campaigns will stop it.'
-        )
-        switch_btn = box.addButton("Switch campaign", QMessageBox.ButtonRole.DestructiveRole)
-        keep_btn = box.addButton("Keep running", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(keep_btn)
-        box.exec()
-        return box.clickedButton() is switch_btn
+        name = self._audio_import.campaign_name
+        text = f'An audio import into "{name}" is running. Switching campaigns will stop it.'
+        return confirm_stop(self, "Switch campaign", text)
 
     def _set_list_locked(self, locked: bool) -> None:
         self._list_locked = locked

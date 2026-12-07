@@ -144,7 +144,7 @@ def test_selecting_campaign_with_pending_sizes_does_not_crash(
     )
 
     text = panel._detail.ui.inventory_label.text()
-    assert "1 files" in text  # count renders immediately
+    assert "1 file " in text  # count renders immediately
     assert SIZE_PENDING in text  # summary shows the pending placeholder, not bytes
 
 

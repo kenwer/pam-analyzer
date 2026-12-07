@@ -17,7 +17,7 @@ from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication
 
 from ...domain import CampaignInventory, CardInventory, merge_date_ranges
-from ..text import SIZE_PENDING, format_bytes
+from ..text import SIZE_PENDING, format_bytes, plural
 
 _INDENT = "&nbsp;" * 4
 
@@ -105,8 +105,7 @@ def _disk_usage(inventories: list[CampaignInventory]) -> str:
 
 
 def _stats(inv: CampaignInventory | CardInventory) -> str:
-    unit = "file" if inv.file_count == 1 else "files"
-    text = f"{inv.file_count:,} {unit}"
+    text = plural(inv.file_count, "file")
     if inv.total_bytes is not None:
         text += f" &middot; {format_bytes(inv.total_bytes)}"
     dates = _format_range(inv.date_range)
