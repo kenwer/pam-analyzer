@@ -24,7 +24,7 @@ from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import CardImportResult, DetectedCard
 from pam_analyzer.orchestrators import ImportState
 from pam_analyzer.ui.dialogs.folder_import_dialog import FolderImportDialog
-from pam_analyzer.ui.panels.campaign_detail_widget import _toast_import_result
+from pam_analyzer.ui.panels.audio_import_controls import toast_import_result
 from pam_analyzer.ui.panels.campaigns_panel import CampaignsPanel
 from pam_analyzer.ui.settings import AppSettings
 from tests.conftest import FakeScanner, ImporterUntilCancelled
@@ -303,10 +303,10 @@ def _card_result(
 
 def test_import_success_toast_links_to_the_destination(qtbot, tmp_path: Path, monkeypatch, toasts) -> None:
     opened: list[Path] = []
-    monkeypatch.setattr("pam_analyzer.ui.panels.campaign_detail_widget.open_in_file_manager", opened.append)
+    monkeypatch.setattr("pam_analyzer.ui.panels.audio_import_controls.open_in_file_manager", opened.append)
     parent = QWidget()
     qtbot.addWidget(parent)
-    _toast_import_result(parent, _card_result(tmp_path, copied=3, skipped=2))
+    toast_import_result(parent, _card_result(tmp_path, copied=3, skipped=2))
 
     [(kind, _title, text, kwargs)] = toasts
     assert kind == "success"
@@ -319,7 +319,7 @@ def test_import_with_warnings_toasts_a_sticky_warning(qtbot, tmp_path: Path, toa
     parent = QWidget()
     qtbot.addWidget(parent)
     warnings = ("a.WAV: GUANO time differs", "b.WAV: GUANO time differs", "c.WAV: GUANO time differs")
-    _toast_import_result(parent, _card_result(tmp_path, copied=3, warnings=warnings))
+    toast_import_result(parent, _card_result(tmp_path, copied=3, warnings=warnings))
 
     [(kind, title, text, kwargs)] = toasts
     assert (kind, title) == ("warning", "Import finished with warnings")
@@ -331,7 +331,7 @@ def test_import_with_warnings_toasts_a_sticky_warning(qtbot, tmp_path: Path, toa
 def test_import_with_empty_recordings_toasts_a_sticky_warning(qtbot, tmp_path: Path, toasts) -> None:
     parent = QWidget()
     qtbot.addWidget(parent)
-    _toast_import_result(parent, _card_result(tmp_path, copied=3, empty=2))
+    toast_import_result(parent, _card_result(tmp_path, copied=3, empty=2))
 
     [(kind, title, text, kwargs)] = toasts
     assert (kind, title) == ("warning", "Import finished with warnings")
@@ -342,7 +342,7 @@ def test_import_with_empty_recordings_toasts_a_sticky_warning(qtbot, tmp_path: P
 def test_import_cancel_toasts_a_timed_info(qtbot, tmp_path: Path, toasts) -> None:
     parent = QWidget()
     qtbot.addWidget(parent)
-    _toast_import_result(parent, _card_result(tmp_path, copied=1, error="Cancelled"))
+    toast_import_result(parent, _card_result(tmp_path, copied=1, error="Cancelled"))
 
     [(kind, title, text, kwargs)] = toasts
     assert (kind, title) == ("information", "Import cancelled")
@@ -353,7 +353,7 @@ def test_import_cancel_toasts_a_timed_info(qtbot, tmp_path: Path, toasts) -> Non
 def test_import_error_toast_is_sticky(qtbot, tmp_path: Path, toasts) -> None:
     parent = QWidget()
     qtbot.addWidget(parent)
-    _toast_import_result(parent, _card_result(tmp_path, copied=0, error="card removed"))
+    toast_import_result(parent, _card_result(tmp_path, copied=0, error="card removed"))
 
     [(kind, title, text, kwargs)] = toasts
     assert (kind, title) == ("error", "Import failed")
