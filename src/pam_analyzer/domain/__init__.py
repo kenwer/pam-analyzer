@@ -24,7 +24,7 @@ from .audio_import import (
 )
 from .campaign import Campaign, campaign_name_error
 from .detection import Detection
-from .detection_store import DetectionStore
+from .detection_store import DetectionStore, export_detections
 from .detections import SpreadKey
 from .enums import FilterMode, VerifiedState
 from .examine_view import BestDetections, ExamineView
@@ -101,6 +101,7 @@ __all__ = [
     "WeekInventory",
     "birdnet_week",
     "date_range_from_stems",
+    "export_detections",
     "merge_date_ranges",
     "parse_recording_time",
     "unique_snippet_filename",

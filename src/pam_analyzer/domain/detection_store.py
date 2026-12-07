@@ -117,20 +117,31 @@ def write_detections_frame(path: Path, frame: pl.DataFrame, fieldnames: list[str
     The analysis runner and every save end up here, so a file keeps one format
     and a save without edits rewrites nothing. File is project-relative in
     memory but campaign-relative on disk, so the campaign prefix is stripped.
-    Blank text is written as null, because polars writes an empty string as ""
-    but a null as an empty cell.
     """
     out = frame.select(_header(fieldnames))
     if "File" in out.columns:
         out = out.with_columns(pl.col("File").str.strip_prefix(path.parent.name + "/"))
-    out = out.with_columns(pl.col(pl.String).replace("", None))
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
     try:
-        out.write_csv(tmp, line_terminator="\r\n")
+        _write_csv(tmp, out)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def export_detections(path: Path, frame: pl.DataFrame, columns: list[str]) -> None:
+    """Write *columns* of *frame* in order, in the detection CSVs' format.
+
+    Unlike write_detections_frame, File keeps its project-relative form and no
+    annotation columns are added, because an export holds exactly what the table shows.
+    """
+    _write_csv(path, frame.select(columns))
+
+
+def _write_csv(path: Path, frame: pl.DataFrame) -> None:
+    # Blank text is written as null, because polars writes an empty string as "" but a null as an empty cell
+    frame.with_columns(pl.col(pl.String).replace("", None)).write_csv(path, line_terminator="\r\n")
 
 
 _ANNOTATIONS = {c.name: c for c in schema.COLUMNS if c.annotation}

@@ -4,7 +4,6 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
-import polars as pl
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtGui import QAction, QShowEvent
 from PySide6.QtWidgets import (
@@ -26,6 +25,7 @@ from ...domain import (
     SnippetJob,
     SortColumn,
     TableViewState,
+    export_detections,
     snippet_filename,
     unique_snippet_filename,
 )
@@ -359,7 +359,7 @@ class ExaminePanel(QWidget):
             path = path.with_suffix(".csv")
         self._settings.csv_export_directory = str(path.parent)
         try:
-            _write_visible_csv(path, rows, self._visible_column_names())
+            export_detections(path, rows, self._visible_column_names())
         except Exception as exc:
             show_error_toast(self.window(), "CSV export failed", str(exc))
             return
@@ -492,13 +492,3 @@ def _fmt_count(shown: int, total: int) -> str:
     if shown == total:
         return f"{total:,}"
     return f"{shown:,} of {total:,}"
-
-
-def _write_visible_csv(path: Path, frame: pl.DataFrame, columns: list[str]) -> None:
-    """Write *columns* of *frame* in order, in the detection CSVs' format.
-
-    Unlike write_detections_frame, File keeps its project-relative form and no
-    annotation columns are added, because this exports exactly what the table shows.
-    """
-    out = frame.select(columns).with_columns(pl.col(pl.String).replace("", None))
-    out.write_csv(path, line_terminator="\r\n")

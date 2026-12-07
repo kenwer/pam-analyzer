@@ -11,6 +11,7 @@ from pam_analyzer.domain.detection_schema import campaign_csv_for_model
 from pam_analyzer.domain.detection_store import (
     annotated_row_count,
     empty_detections_frame,
+    export_detections,
     read_detections_csv,
     write_detections_csv,
     write_detections_frame,
@@ -371,6 +372,13 @@ def test_write_detections_csv_merges_a_duplicated_header_column(tmp_path: Path) 
     write_detections_csv(path, [_detection()], ["Campaign", "Comment", "Comment"])
     assert path.read_bytes().splitlines()[0] == b"Campaign,Comment,Verified,Corrected_Species"
 
+
+
+def test_an_export_keeps_the_given_columns_and_the_project_relative_file(tmp_path: Path) -> None:
+    frame = pl.DataFrame({"Campaign": ["east"], "File": ["east/a.wav"], "Comment": [""], "Species": ["Robin"]})
+    path = tmp_path / "out.csv"
+    export_detections(path, frame, ["Species", "File", "Comment"])
+    assert path.read_bytes() == b"Species,File,Comment\r\nRobin,east/a.wav,\r\n"
 
 def test_load_combined_frame_is_one_chunk_per_column(tmp_path: Path) -> None:
     """Per-file saves filter the frame, which is slow over thousands of read chunks."""
