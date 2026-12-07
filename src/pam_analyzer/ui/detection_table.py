@@ -218,6 +218,7 @@ class DetectionTable(QWidget):
             ("T", lambda: self._set_verified("true")),
             ("F", lambda: self._set_verified("false")),
             ("U", lambda: self._set_verified("uncertain")),
+            ("R", lambda: self._set_verified("recheck")),
             ("C", lambda: self._start_editing_column("Comment")),
             ("S", lambda: self._start_editing_column("Corrected_Species")),
             ("J", self._player_jump_to_detection),
@@ -457,7 +458,13 @@ class DetectionTable(QWidget):
             menu.addSeparator()
             mark = menu.addMenu("Mark as")
             mark.setEnabled(count > 0)
-            for state in (VerifiedState.TRUE, VerifiedState.FALSE, VerifiedState.UNCERTAIN, VerifiedState.UNSET):
+            for state in (
+                VerifiedState.TRUE,
+                VerifiedState.FALSE,
+                VerifiedState.UNCERTAIN,
+                VerifiedState.RECHECK,
+                VerifiedState.UNSET,
+            ):
                 action = mark.addAction(state.value.capitalize() or "Unset")
                 action.triggered.connect(lambda _checked=False, value=state.value: self._set_verified(value))
 

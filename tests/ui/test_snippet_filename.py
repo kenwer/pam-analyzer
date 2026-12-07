@@ -52,6 +52,7 @@ def test_range_uses_the_padded_start_and_end() -> None:
         (VerifiedState.TRUE, "confirmed"),
         (VerifiedState.FALSE, "incorrect"),
         (VerifiedState.UNCERTAIN, "uncertain"),
+        (VerifiedState.RECHECK, "recheck"),
     ],
 )
 def test_verified_adds_a_status(verified: VerifiedState, status: str) -> None:
@@ -64,9 +65,10 @@ def test_correction_replaces_species_and_status(verified: VerifiedState) -> None
     assert name == _BASE.replace("Long-eared_Owl", "Tawny_Owl") + "__corrected.flac"
 
 
-def test_uncertain_correction_keeps_the_doubt() -> None:
-    name = _name(verified=VerifiedState.UNCERTAIN, corrected_species="Tawny Owl")
-    assert name.endswith("__Tawny_Owl__20260501_053000__12.0-15.0__BirdNET-2.4__conf0.87__corrected_uncertain.flac")
+@pytest.mark.parametrize("verified", [VerifiedState.UNCERTAIN, VerifiedState.RECHECK])
+def test_doubtful_correction_keeps_the_doubt(verified: VerifiedState) -> None:
+    name = _name(verified=verified, corrected_species="Tawny Owl")
+    assert name.endswith(f"__Tawny_Owl__20260501_053000__12.0-15.0__BirdNET-2.4__conf0.87__corrected_{verified}.flac")
 
 
 def test_comment_is_added_after_the_status() -> None:

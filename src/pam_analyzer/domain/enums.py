@@ -15,3 +15,4 @@ class VerifiedState(StrEnum):
     TRUE = "true"
     FALSE = "false"
     UNCERTAIN = "uncertain"
+    RECHECK = "recheck"

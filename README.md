@@ -159,8 +159,8 @@ Campaign__ARU__Species__YYYYMMDD_HHMMSS__start-end__Model__confN.NN[__status][__
 | Comment | Only present when a comment is set: the first 20 characters of it | `comment_two_birds` |
 
 The annotations are reflected in the file name as follows:
-- **Verified**: adds the status `confirmed`, `incorrect`, or `uncertain`.
-- **Corrected_Species**: replaces the detected species name with the corrected one and sets the status to `corrected`. This status takes the place of `confirmed` and `incorrect`, because the status always describes the species shown in the file name. If Verified is `uncertain`, the status is `corrected_uncertain`. The confidence remains the model's score for the species it originally detected.
+- **Verified**: adds the status `confirmed`, `incorrect`, `uncertain`, or `recheck`.
+- **Corrected_Species**: replaces the detected species name with the corrected one and sets the status to `corrected`. This status takes the place of `confirmed` and `incorrect`, because the status always describes the species shown in the file name. If Verified is `uncertain` or `recheck`, the status is `corrected_uncertain` or `corrected_recheck`. The confidence remains the model's score for the species it originally detected.
 - **Comment**: adds `comment_` followed by the first 20 characters of the comment.
 
 For example, a confirmed `Long-eared Owl` detection with the comment `two birds` is exported as:
@@ -207,6 +207,7 @@ These shortcuts work whenever a row is selected in the Examine panel and no cell
 | T | T | T | **Verified: true** | Set **Verified** to `true` on the selected rows |
 | F | F | F | **Verified: false** | Set **Verified** to `false` on the selected rows |
 | U | U | U | **Verified: uncertain** | Set **Verified** to `uncertain` on the selected rows |
+| R | R | R | **Verified: recheck** | Set **Verified** to `recheck` on the selected rows, so that you or a colleague check them again |
 | C | C | C | **Edit Comment** | Open the **Comment** field for text editing |
 | S | S | S | **Edit Corrected Species** | Open the **Corrected Species** dropdown |
 | Ctrl+C | Ctrl+C | ⌘C | **Copy Rows** | Copy the selected rows to the clipboard as tab-separated text |

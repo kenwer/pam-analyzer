@@ -11,6 +11,7 @@ _SNIPPET_STATUS = {
     VerifiedState.TRUE: "confirmed",
     VerifiedState.FALSE: "incorrect",
     VerifiedState.UNCERTAIN: "uncertain",
+    VerifiedState.RECHECK: "recheck",
 }
 _SNIPPET_COMMENT_CHARS = 20
 
@@ -39,8 +40,8 @@ def snippet_filename(d: Detection, start: float, end: float) -> str:
     corrected = _safe_field(d.corrected_species)
     if not corrected:
         status = _SNIPPET_STATUS.get(d.verified, "")
-    elif d.verified is VerifiedState.UNCERTAIN:
-        status = "corrected_uncertain"
+    elif d.verified in (VerifiedState.UNCERTAIN, VerifiedState.RECHECK):
+        status = f"corrected_{_SNIPPET_STATUS[d.verified]}"
     else:
         # The status describes the species in the name, so not "incorrect".
         status = "corrected"

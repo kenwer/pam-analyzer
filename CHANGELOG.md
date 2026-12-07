@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- Detections can be marked for a recheck with the new Verified value `recheck` (shortcut R).
 - The Examine panel remembers how you left each project and restores it when you reopen the project:
   - the selected campaign
   - the Best detections settings

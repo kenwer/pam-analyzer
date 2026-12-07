@@ -902,6 +902,7 @@ def test_combo_delegate_choices_for_verified(panel: ExaminePanel) -> None:
         "true",
         "false",
         "uncertain",
+        "recheck",
     ]
 
 
@@ -1822,6 +1823,11 @@ def test_context_menu_marks_all_selected_rows(panel: ExaminePanel, monkeypatch) 
     _menu_action(_row_menu(panel, 0, "ARU"), "True").trigger()
     assert [d.verified for d in _visible(panel)[:3]] == [VerifiedState.TRUE, VerifiedState.UNSET, VerifiedState.TRUE]
 
+    _menu_action(_row_menu(panel, 0, "ARU"), "Recheck").trigger()
+    assert [d.verified for d in _visible(panel)[:3]] == [
+        VerifiedState.RECHECK, VerifiedState.UNSET, VerifiedState.RECHECK
+    ]
+
     _menu_action(_row_menu(panel, 0, "ARU"), "Unset").trigger()
     assert {d.verified for d in _visible(panel)} == {VerifiedState.UNSET}
 
@@ -1831,6 +1837,21 @@ def test_verified_shortcut_marks_all_selected_rows(panel: ExaminePanel, monkeypa
     _select_rows(panel, [1, 2])
     panel.ui.detections_table._set_verified("false")
     assert [d.verified for d in _visible(panel)[:3]] == [VerifiedState.UNSET, VerifiedState.FALSE, VerifiedState.FALSE]
+
+
+def test_r_key_marks_the_selected_rows_for_recheck(qtbot, panel: ExaminePanel, monkeypatch) -> None:
+    _quiet(panel, monkeypatch)
+    with qtbot.waitExposed(panel):
+        panel.show()
+    table = panel.ui.detections_table.table()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() in (table, table.viewport()))
+    _select_rows(panel, [1, 2])
+
+    qtbot.keySequence(table, QKeySequence("R"))
+
+    assert [d.verified for d in _visible(panel)[:3]] == [
+        VerifiedState.UNSET, VerifiedState.RECHECK, VerifiedState.RECHECK
+    ]
 
 
 def test_context_menu_exports_only_the_selected_rows_as_snippets(
