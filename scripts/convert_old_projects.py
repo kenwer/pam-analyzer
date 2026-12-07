@@ -198,6 +198,12 @@ def update_csv(path: Path, project: Path, pending: frozenset[Path] | None) -> in
     A dry run passes the WAVs it would convert as *pending* and writes nothing.
     Goes through the app's own reader and writer, so the rewritten file is
     byte-identical to what a save from the app would produce.
+
+    That writer keeps the parsed numbers, not the cell text. A CSV edited by
+    another tool can lose data here: text in a numeric column, such as "n/a"
+    in Rank or "48.5 N" in Lat, is written back blank, or as 0.0 in
+    Start_Time, End_Time and Confidence. A blank cell in those three columns
+    also becomes 0.0. CSVs the app wrote itself hold only numbers there.
     """
     frame, fieldnames = read_detections_csv(path)
     if "File" not in fieldnames or frame.is_empty():
