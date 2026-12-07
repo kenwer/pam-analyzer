@@ -26,8 +26,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..domain import AnalysisRunner, logging_setup, paths, shared_locales
-from ..infrastructure import models_folder
+from ..domain import AnalysisRunner, paths, shared_locales
+from ..infrastructure import logging_setup, models_folder
 from ..orchestrators import (
     AnalysisOrchestrator,
     AppUpdateOrchestrator,

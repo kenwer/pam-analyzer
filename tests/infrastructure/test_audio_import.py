@@ -21,7 +21,6 @@ from pam_analyzer.domain.audio_import import (
     DetectedCard,
     ImportSource,
     birdnet_week,
-    discover_folder_cards,
 )
 from pam_analyzer.infrastructure import audio_import
 from pam_analyzer.infrastructure.audio_import import (
@@ -29,6 +28,7 @@ from pam_analyzer.infrastructure.audio_import import (
     EmptyRecordingError,
     NotLosslessError,
     VerifyError,
+    discover_folder_cards,
     read_guano,
     recording_time_of,
     transcode_to_flac,
@@ -826,3 +826,38 @@ def test_import_clear_after_also_removes_header_only_wavs(tmp_path: Path):
 
     assert not good.exists()
     assert not empty.exists()
+
+
+def test_discover_folder_cards_single_card(tmp_path):
+    root = tmp_path / "MSD-12345"
+    root.mkdir()
+
+    cards = discover_folder_cards(root, lambda folder: folder == root)
+    assert len(cards) == 1
+    assert cards[0].name == "MSD-12345"
+    assert cards[0].mountpoint == root
+    assert cards[0].source is ImportSource.FOLDER
+
+
+def test_discover_folder_cards_batch_subfolders(tmp_path):
+    root = tmp_path / "OldRecordings"
+    root.mkdir()
+    card_a = root / "CardA"
+    card_a.mkdir()
+    card_b = root / "CardB"
+    card_b.mkdir()
+
+    cards = discover_folder_cards(root, lambda folder: folder in (card_a, card_b))
+    assert {c.name for c in cards} == {"CardA", "CardB"}
+    assert all(c.source is ImportSource.FOLDER for c in cards)
+
+
+def test_discover_folder_cards_skips_empty_subfolders(tmp_path):
+    root = tmp_path / "Mixed"
+    root.mkdir()
+    has_audio = root / "HasAudio"
+    has_audio.mkdir()
+    (root / "Empty").mkdir()
+
+    cards = discover_folder_cards(root, lambda folder: folder == has_audio)
+    assert [c.name for c in cards] == ["HasAudio"]

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pam_analyzer.domain import logging_setup
+from pam_analyzer.infrastructure import logging_setup
 
 
 @pytest.fixture(autouse=True)

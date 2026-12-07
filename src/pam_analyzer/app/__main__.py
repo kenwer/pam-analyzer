@@ -45,7 +45,7 @@ def _configure_frozen_model_dir() -> None:
 _configure_frozen_model_dir()
 
 from .. import __version__  # noqa: E402
-from ..domain import logging_setup  # noqa: E402
+from ..infrastructure import logging_setup  # noqa: E402
 
 _STARTUP.mark("domain imports")
 

@@ -2,7 +2,7 @@
 
 import math
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -185,27 +185,6 @@ def merge_date_ranges(
     if not valid:
         return None
     return min(r[0] for r in valid), max(r[1] for r in valid)
-
-
-def discover_folder_cards(
-    root: Path, has_direct_audio: Callable[[Path], bool]
-) -> list[DetectedCard]:
-    """Propose one or more cards for a manually picked import folder.
-
-    If root itself qualifies per has_direct_audio, it is treated as a single
-    card named after root (its recordings may still sit in per-day subfolders
-    one level down; building that file list is list_card_files' job, not this
-    function's). Otherwise each immediate subdirectory that qualifies becomes
-    its own card, named after that subdirectory, mirroring a folder of several
-    already-offloaded SD cards.
-    """
-    if has_direct_audio(root):
-        return [DetectedCard(name=root.name, mountpoint=root, device="", source=ImportSource.FOLDER)]
-    cards: list[DetectedCard] = []
-    for entry in sorted(root.iterdir()):
-        if entry.is_dir() and has_direct_audio(entry):
-            cards.append(DetectedCard(name=entry.name, mountpoint=entry, device="", source=ImportSource.FOLDER))
-    return cards
 
 
 class CardQueue:

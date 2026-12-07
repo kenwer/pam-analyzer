@@ -41,9 +41,8 @@ from ..domain.audio_import import (
     ImportProgress,
     ImportSource,
     SdCardScanner,
-    discover_folder_cards,
 )
-from ..infrastructure import AudioImporter
+from ..infrastructure import AudioImporter, discover_folder_cards
 from ..runtime import Activity, Notifier, Task, TaskContext, TaskRunner, TaskScope
 from ..session import Project
 
