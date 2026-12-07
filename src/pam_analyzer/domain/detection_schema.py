@@ -1,7 +1,8 @@
 """Single definition of the Detection record's shape.
 
-Owns the column names and their canonical order, per-column access, CSV
-row serialization, and the detections CSV filename pattern. Every reader
+Owns the column names and their canonical order, per-column access and
+CSV conversion, and the detections CSV filename pattern. The CSV writer
+itself lives in detection_store and builds its rows from this table. Every reader
 and writer (the DetectionStore, analysis runners, Qt table model)
 derives from this module, so a schema change lands in one place.
 

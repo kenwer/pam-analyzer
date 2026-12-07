@@ -606,8 +606,8 @@ class MainWindow(QMainWindow):
         The same drain and wait as leaving a project. A pool task needs no
         event loop to return, so the wait blocks and no slot runs meanwhile.
         Read-only tasks are not waited for, main() exits past them. The
-        spectrogram's unparented render thread stops later, when main()
-        deletes the window.
+        spectrogram's render thread stops later, when main() deletes the
+        window.
         """
         busy = list(self._tasks.activity_labels())
         if busy and not self._confirm_stop(busy, "Quit", "Quitting"):
