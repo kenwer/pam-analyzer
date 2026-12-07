@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import paths
+from .atomic_write import atomic_write
 from .audio_import import WEEK_YEAR_ROUND, week_from_path
 from .enums import FilterMode
 from .values import LatLon
@@ -107,9 +108,9 @@ class SpeciesFilter:
     def save(self, folder: Path) -> None:
         """Persist the filter to the sidecar file its mode uses."""
         if self.mode == FilterMode.LIST:
-            paths.species_list_file(folder).write_text(self.list_text, encoding="utf-8")
+            _write(paths.species_list_file(folder), self.list_text)
         elif self.mode == FilterMode.LOCATION:
-            paths.must_have_species_file(folder).write_text(self.must_have_text, encoding="utf-8")
+            _write(paths.must_have_species_file(folder), self.must_have_text)
 
     def resolve(
         self,
@@ -152,3 +153,8 @@ class SpeciesFilter:
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def _write(path: Path, text: str) -> None:
+    with atomic_write(path) as tmp:
+        tmp.write_text(text, encoding="utf-8")

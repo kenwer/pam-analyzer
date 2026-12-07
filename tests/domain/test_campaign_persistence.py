@@ -1,8 +1,11 @@
 """Round-trip tests for Campaign's self-persistence methods."""
 
+import errno
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import tomli_w
 
 from pam_analyzer.domain import Campaign, FilterMode, LatLon
 from tests.conftest import DEFAULT_MODEL_KEY
@@ -72,3 +75,37 @@ def test_load_after_save(audio_root):
     assert loaded.location is not None
     assert abs(loaded.location.latitude - 51.5) < 1e-6
     assert abs(loaded.location.longitude - (-0.1)) < 1e-6
+
+
+def test_a_save_that_fails_partway_keeps_the_previous_settings(audio_root, monkeypatch):
+    c = _new_campaign(audio_root, "site", LatLon(48.5, 9.05))
+    c.create()
+
+    def disk_full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(tomli_w, "dump", disk_full)
+    monkeypatch.setattr(tomli_w, "dumps", disk_full)
+    with pytest.raises(OSError):
+        replace(c, location=LatLon(48.6, 9.1)).save()
+
+    assert Campaign.load("site", c.folder).location == LatLon(48.5, 9.05)
+
+
+def test_a_species_list_write_that_fails_partway_keeps_the_previous_list(audio_root, monkeypatch):
+    # An emptied list would make the next run keep every species
+    c = replace(_new_campaign(audio_root, "listed"), species_filter_mode=FilterMode.LIST, location=None)
+    c.create()
+    c.write_species_filter("Parus major\n", "")
+
+    def disk_full(self, *_args, **_kwargs):
+        # Opening for writing truncates, the write itself then fails
+        self.open("w").close()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", disk_full)
+    with pytest.raises(OSError):
+        c.write_species_filter("Turdus merula\n", "")
+    monkeypatch.undo()
+
+    assert c.load_species_filter().list_text == "Parus major\n"

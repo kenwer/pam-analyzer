@@ -16,6 +16,7 @@ import polars as pl
 
 from . import detection_schema as schema
 from . import paths
+from .atomic_write import atomic_write
 from .detection import Detection
 from .enums import VerifiedState
 
@@ -122,12 +123,8 @@ def write_detections_frame(path: Path, frame: pl.DataFrame, fieldnames: list[str
     if "File" in out.columns:
         out = out.with_columns(pl.col("File").str.strip_prefix(path.parent.name + "/"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".part")
-    try:
+    with atomic_write(path) as tmp:
         _write_csv(tmp, out)
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 def export_detections(path: Path, frame: pl.DataFrame, columns: list[str]) -> None:

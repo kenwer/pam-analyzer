@@ -10,6 +10,7 @@ from pathlib import Path
 import tomli_w
 
 from . import paths
+from .atomic_write import atomic_write
 from .enums import FilterMode
 from .species_filter import SpeciesFilter
 from .values import LatLon
@@ -70,8 +71,8 @@ class Campaign:
             data["latitude"] = self.location.latitude
             data["longitude"] = self.location.longitude
         self.folder.mkdir(parents=True, exist_ok=True)
-        with open(paths.campaign_toml(self.folder), "wb") as f:
-            tomli_w.dump(data, f)
+        with atomic_write(paths.campaign_toml(self.folder)) as tmp:
+            tmp.write_bytes(tomli_w.dumps(data).encode())
 
     def create(self) -> None:
         if self.folder.exists():

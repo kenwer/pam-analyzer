@@ -1,4 +1,3 @@
-import os
 import tomllib
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -7,6 +6,7 @@ from typing import Any
 import tomli_w
 
 from . import paths
+from .atomic_write import atomic_write
 from .examine_view import ExamineView
 from .values import (
     DEFAULT_ANALYSIS_MODEL,
@@ -86,13 +86,8 @@ class ProjectSettings:
 
     def save(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
-        path = paths.project_toml(self.folder)
-        tmp = path.with_name(path.name + ".part")
-        try:
+        with atomic_write(paths.project_toml(self.folder)) as tmp:
             tmp.write_bytes(self.to_toml())
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)
 
     @classmethod
     def create(cls, folder: Path) -> ProjectSettings:
