@@ -11,9 +11,9 @@ from pam_analyzer.infrastructure.update.feed import DEFAULT_FEED_URL, Update, Up
 from pam_analyzer.infrastructure.update.install import LinuxAppInstall, UnixAppInstall, WindowsAppInstall
 from pam_analyzer.orchestrators import NO_INSTALL_REASON, UpdateSource, UpdateState
 from pam_analyzer.runtime import TaskScope
-from pam_analyzer.ui import main_window
-from pam_analyzer.ui.main_window import CHECK_FOR_UPDATES_TEXT, STARTUP_CHECK_TEXT
+from pam_analyzer.ui import update_controls
 from pam_analyzer.ui.settings import AppSettings
+from pam_analyzer.ui.update_controls import CHECK_FOR_UPDATES_TEXT, STARTUP_CHECK_TEXT
 from tests.conftest import SOURCE_RUN_UPDATES, UPDATE, linux_install
 from tests.ui.conftest import RecordingWindow, make_main_window
 
@@ -60,7 +60,7 @@ def _record_dialogs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         def exec(self) -> bool:
             return False
 
-    monkeypatch.setattr(main_window, "UpdateDialog", FakeDialog)
+    monkeypatch.setattr(update_controls, "UpdateDialog", FakeDialog)
     return opened
 
 
@@ -80,7 +80,7 @@ def _settled(services) -> bool:
 
 
 def _update_button(window: RecordingWindow):
-    return window._update_button
+    return window._update_controls.button
 
 
 def test_a_failed_startup_check_shows_nothing(qtbot, window, services, monkeypatch, toasts) -> None:
@@ -97,7 +97,7 @@ def test_a_startup_check_with_an_update_shows_the_link_menu_text_and_toast(qtbot
     qtbot.waitUntil(lambda: services.app_update.state is UpdateState.AVAILABLE and bool(toasts))
     assert not _update_button(window).isHidden()
     assert _update_button(window).text() == "Update to 0.9.0"
-    assert window._update_action.text() == "Update to 0.9.0..."
+    assert window._update_controls.action.text() == "Update to 0.9.0..."
     assert [(kind, title, text) for kind, title, text, _kw in toasts] == [
         ("information", "Update available", "PAM Analyzer 0.9.0 is available.")
     ]
@@ -123,21 +123,21 @@ def test_clicking_the_status_button_opens_the_update_dialog(window, services, mo
 def test_a_manual_check_with_an_update_opens_the_dialog(qtbot, window, services, monkeypatch, toasts) -> None:
     opened = _record_dialogs(monkeypatch)
     _feed(monkeypatch)
-    window._update_action.trigger()
+    window._update_controls.action.trigger()
     qtbot.waitUntil(lambda: bool(opened))
     assert toasts == []
 
 
 def test_a_manual_check_up_to_date_shows_a_toast(qtbot, window, services, monkeypatch, toasts) -> None:
     _feed(monkeypatch, update=None)
-    window._update_action.trigger()
+    window._update_controls.action.trigger()
     qtbot.waitUntil(lambda: bool(toasts))
     assert _titles(toasts) == ["You're up to date"]
 
 
 def test_a_failed_manual_check_shows_an_error(qtbot, window, services, monkeypatch, toasts) -> None:
     _feed(monkeypatch, error="offline")
-    window._update_action.trigger()
+    window._update_controls.action.trigger()
     qtbot.waitUntil(lambda: bool(toasts))
     assert [(kind, title) for kind, title, *_ in toasts] == [("error", "Update check failed")]
 
@@ -148,9 +148,9 @@ def test_a_staged_payload_offers_the_restart_and_applies_after_exit(
     staged = tmp_path / "stage" / "0.9.0" / "a.AppImage"
     _feed(monkeypatch)
     monkeypatch.setattr(LinuxAppInstall, "staged_payload", lambda target, update: staged)
-    monkeypatch.setattr(main_window, "UpdateDialog", lambda *_a: pytest.fail("offered a staged download"))
+    monkeypatch.setattr(update_controls, "UpdateDialog", lambda *_a: pytest.fail("offered a staged download"))
     window.show()
-    window._update_action.trigger()
+    window._update_controls.action.trigger()
     qtbot.waitUntil(lambda: services.app_update.state is UpdateState.READY and bool(toasts))
     assert _update_button(window).text() == "Install and relaunch"
     # Announced as ready only, never first as merely available
@@ -182,8 +182,8 @@ def test_a_download_shows_its_progress_then_offers_the_restart(qtbot, window, se
         def exec(self) -> bool:
             return True
 
-    monkeypatch.setattr(main_window, "UpdateDialog", AcceptingDialog)
-    window._update_action.trigger()
+    monkeypatch.setattr(update_controls, "UpdateDialog", AcceptingDialog)
+    window._update_controls.action.trigger()
     qtbot.waitUntil(lambda: services.app_update.state is UpdateState.READY, timeout=5000)
     assert texts == ["Downloading 0.9.0: 50%"]
     assert _titles(toasts) == ["Update ready"]
@@ -195,7 +195,7 @@ def test_restart_declined_keeps_the_app_open_and_applies_nothing(window, service
     window.show()
     services.tasks.begin_activity("analysis", scope=TaskScope.PROJECT, exclusive=True)
     monkeypatch.setattr(window, "_confirm_stop", lambda busy, action, doing: False)
-    window._install_update_and_relaunch()
+    window._update_controls.install_and_relaunch()
     assert window.isVisible()
     services.app_update.apply_pending_update()
     assert applied == []
@@ -222,7 +222,7 @@ def test_restart_waits_for_other_instances_on_windows(window, services, monkeypa
     monkeypatch.setattr(running_mutex, "other_instance_running", lambda: True)
     applied = _ready(services, tmp_path / "setup.exe", monkeypatch)
     window.show()
-    window._install_update_and_relaunch()
+    window._update_controls.install_and_relaunch()
     assert window.isVisible()
     services.app_update.apply_pending_update()
     assert applied == []
