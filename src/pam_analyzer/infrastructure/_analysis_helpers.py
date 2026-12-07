@@ -24,16 +24,13 @@ from ..domain.audio_import import WEEK_YEAR_ROUND
 
 
 def count_audio_files(campaign_dir: Path) -> int:
-    return sum(
-        1 for f in campaign_dir.rglob("*")
-        if f.is_file() and f.suffix.lower() in paths.AUDIO_EXTENSIONS
-    )
+    return len(list_audio_files(campaign_dir))
 
 
 def list_audio_files(campaign_dir: Path) -> list[Path]:
     return sorted(
         f for f in campaign_dir.rglob("*")
-        if f.is_file() and f.suffix.lower() in paths.AUDIO_EXTENSIONS
+        if paths.is_audio_file_name(f.name) and f.is_file()
     )
 
 

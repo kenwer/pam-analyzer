@@ -178,3 +178,16 @@ def test_only_empty_campaigns_are_not_pending(tmp_path: Path):
     assert beta.total_bytes == 0
     assert beta.size_pending is False
     assert inv.sizes_pending is False
+
+
+def test_appledouble_files_are_not_counted_as_recordings(tmp_path: Path):
+    """A project on an exFAT drive gets a '._' file next to each recording from macOS."""
+    week = tmp_path / "alpha" / "MSD-X" / "week_25"
+    week.mkdir(parents=True)
+    (tmp_path / "alpha" / "campaign.toml").write_text("", encoding="utf-8")
+    (week / "20260619_073000.flac").write_bytes(b"\x00" * 1024)
+    (week / "._20260619_073000.flac").write_bytes(b"\x00" * 82)
+
+    inv = discover_audio_inventory(tmp_path)
+
+    assert inv.campaigns[0].file_count == 1

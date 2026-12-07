@@ -26,8 +26,6 @@ from ..domain.audio_import import WEEK_YEAR_ROUND, date_range_from_stems, merge_
 
 _log = logging.getLogger(__name__)
 
-_AUDIO_SUFFIXES = paths.AUDIO_EXTENSIONS
-
 # Caps how many filesystem round trips run concurrently. Listing a directory
 # (scandir) is one round trip regardless of how many entries it returns, but
 # on network shares like SMB the server may not report file-type (d_type) in
@@ -262,4 +260,4 @@ def _build_card_inventory(card: _CardStructure) -> CardInventory:
 
 
 def _is_audio_entry(entry: os.DirEntry) -> bool:
-    return os.path.splitext(entry.name)[1].lower() in _AUDIO_SUFFIXES and entry.is_file()
+    return paths.is_audio_file_name(entry.name) and entry.is_file()

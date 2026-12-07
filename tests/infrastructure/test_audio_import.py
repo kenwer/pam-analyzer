@@ -285,6 +285,28 @@ def test_list_card_files_skips_dot_prefixed_subdirectories(tmp_path: Path):
     assert names == ["rec.WAV"]
 
 
+# What macOS writes into the "._" file next to a file with extended attributes on exFAT, FAT32 and SMB
+_APPLEDOUBLE = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        " + b"\x00" * 58
+
+
+def test_card_import_leaves_out_appledouble_files_and_clears_the_card(tmp_path: Path):
+    """A card used on a Mac holds a '._' file for each recording, which must not fail the import."""
+    card, dest = tmp_path / "card", tmp_path / "dest"
+    card.mkdir()
+    src = card / f"{STAMP}.WAV"
+    _write_wav(src, _pcm16(SR // 10))
+    (card / f"._{STAMP}.WAV").write_bytes(_APPLEDOUBLE)
+    (card / "._CONFIG.TXT").write_bytes(_APPLEDOUBLE)
+    importer = AudioImporter()
+
+    files = importer.list_card_files(card)
+    result = _run(importer, _card(card), files, dest, clear_after=True)
+
+    assert files == [src]
+    assert result.error == ""
+    assert not src.exists()
+
+
 def test_list_card_files_skips_subdirectory_that_raises_on_listing(tmp_path: Path, monkeypatch):
     """A subdirectory that raises OSError on iterdir() (e.g. Windows' 'System
     Volume Information') must not abort the rest of the scan."""

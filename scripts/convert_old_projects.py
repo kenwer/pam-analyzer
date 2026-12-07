@@ -119,7 +119,7 @@ def audio_files(campaign: Path, suffixes: frozenset[str] = paths.AUDIO_EXTENSION
     """
     found: list[Path] = []
     for folder, _subfolders, names in os.walk(campaign):
-        found.extend(Path(folder, n) for n in names if os.path.splitext(n)[1].lower() in suffixes)
+        found.extend(Path(folder, n) for n in names if paths.is_audio_file_name(n, suffixes))
     return sorted(found)
 
 

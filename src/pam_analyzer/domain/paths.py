@@ -16,6 +16,16 @@ AUDIO_EXTENSIONS: frozenset[str] = frozenset({
 })
 
 
+def is_audio_file_name(name: str, extensions: frozenset[str] = AUDIO_EXTENSIONS) -> bool:
+    """Whether a file called name is a recording, judged by its extension.
+
+    Hidden files never are. macOS writes a '._' AppleDouble file next to every
+    file on exFAT, FAT32 and SMB volumes, named like the recording but holding
+    no audio.
+    """
+    return not name.startswith(".") and os.path.splitext(name)[1].lower() in extensions
+
+
 def log_dir() -> Path:
     return Path(user_log_dir("PAM Analyzer", appauthor=False))
 

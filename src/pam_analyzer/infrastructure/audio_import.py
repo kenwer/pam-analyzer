@@ -25,6 +25,7 @@ import guano
 import numpy as np
 from mutagen.flac import FLAC
 
+from ..domain import paths
 from ..domain.audio_import import (
     CardImportResult,
     ConflictChoice,
@@ -297,11 +298,15 @@ def _is_sidecar(name: str) -> bool:
     routing in detect_conflicts and _import_one needs no device profile.
     """
     upper = name.upper()
-    return upper == "CONFIG.TXT" or upper.endswith("_SUMMARY.TXT")
+    # Leaves out the "._" AppleDouble file macOS writes next to the real one
+    return not name.startswith(".") and (upper == "CONFIG.TXT" or upper.endswith("_SUMMARY.TXT"))
+
+
+_IMPORTED_EXTENSIONS = frozenset({".wav", ".flac"})
 
 
 def _audio_files_in(folder: Path) -> list[Path]:
-    return [f for f in folder.iterdir() if f.is_file() and f.name.upper().endswith((".WAV", ".FLAC"))]
+    return [f for f in folder.iterdir() if paths.is_audio_file_name(f.name, _IMPORTED_EXTENSIONS) and f.is_file()]
 
 
 def discover_folder_cards(
