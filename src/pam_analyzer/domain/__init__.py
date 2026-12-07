@@ -22,7 +22,7 @@ from .audio_import import (
     parse_recording_time,
     week_from_path,
 )
-from .campaign import Campaign, campaign_name_error
+from .campaign import Campaign, campaign_key, campaign_name_error
 from .detection import Detection
 from .detection_store import DetectionStore, export_detections
 from .detections import SpreadKey
@@ -68,6 +68,7 @@ __all__ = [
     "CardInventory",
     "CardQueue",
     "ColumnFilter",
+    "campaign_key",
     "campaign_name_error",
     "ConflictChoice",
     "ConflictReport",

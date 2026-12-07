@@ -148,9 +148,15 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 _WINDOWS_FORBIDDEN_CHARS = '<>:"|?*'
 
 
+def campaign_key(name: str) -> str:
+    """The form in which two names of one campaign compare equal."""
+    # Some filesystems (HFS+, certain network mounts) hand back names in NFD form
+    return unicodedata.normalize("NFC", name)
+
+
 def _same_folder_key(name: str) -> str:
     """The form two names share when macOS and Windows would map them to one folder."""
-    return unicodedata.normalize("NFC", name).casefold()
+    return campaign_key(name).casefold()
 
 
 def campaign_name_error(name: str, taken_names: Iterable[str] = ()) -> str | None:

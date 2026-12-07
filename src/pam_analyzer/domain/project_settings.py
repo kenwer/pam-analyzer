@@ -7,6 +7,7 @@ import tomli_w
 
 from . import paths
 from .atomic_write import atomic_write
+from .campaign import campaign_key
 from .examine_view import ExamineView
 from .values import (
     DEFAULT_ANALYSIS_MODEL,
@@ -46,9 +47,10 @@ class ProjectSettings:
     def follow_campaign(self, old_name: str, new_name: str | None) -> ProjectSettings:
         """This project after campaign old_name was renamed to new_name, or deleted if None.
 
-        Settings that name the campaign name new_name instead.
+        Settings that name the campaign, compared by campaign_key, name new_name instead.
         """
-        if self.examine_view.campaign != old_name:
+        saved = self.examine_view.campaign
+        if saved is None or campaign_key(saved) != campaign_key(old_name):
             return self
         return replace(self, examine_view=replace(self.examine_view, campaign=new_name))
 

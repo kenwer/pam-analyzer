@@ -1,4 +1,3 @@
-import unicodedata
 import weakref
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -7,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, QPersistentModelIndex, Qt, Signal
 
-from ..domain import Campaign, FilterMode, LatLon, campaign_name_error, paths
+from ..domain import Campaign, FilterMode, LatLon, campaign_key, campaign_name_error, paths
 from . import trash
 
 # The Campaign value of a row
@@ -41,11 +40,6 @@ class CampaignPartlyUpdated(Exception):
         self.row = row
         self.name = name
         self.reason = reason
-
-
-def _key(name: str) -> str:
-    # Some filesystems (HFS+, certain network mounts) hand back names in NFD form
-    return unicodedata.normalize("NFC", name)
 
 
 class CampaignModel(QAbstractListModel):
@@ -89,8 +83,8 @@ class CampaignModel(QAbstractListModel):
 
     def row_of(self, name: str) -> int:
         """The row of the campaign called name, compared NFC-normalized. -1 if there is none."""
-        key = _key(name)
-        return next((row for row, c in enumerate(self._campaigns) if _key(c.name) == key), -1)
+        key = campaign_key(name)
+        return next((row for row, c in enumerate(self._campaigns) if campaign_key(c.name) == key), -1)
 
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # noqa: B008
         return 0 if parent.isValid() else len(self._campaigns)
@@ -107,8 +101,8 @@ class CampaignModel(QAbstractListModel):
 
     def name_error(self, name: str, renaming: Campaign | None = None) -> str | None:
         """Why name, already stripped, cannot name a new campaign or renaming, or None if it can."""
-        excluded = _key(renaming.name) if renaming is not None else None
-        return campaign_name_error(name, (c.name for c in self._campaigns if _key(c.name) != excluded))
+        excluded = campaign_key(renaming.name) if renaming is not None else None
+        return campaign_name_error(name, (c.name for c in self._campaigns if campaign_key(c.name) != excluded))
 
     def reset(self, campaigns: Sequence[Campaign], folder: Path | None) -> None:
         """Replace every row at once, as a project opens or closes. Emits one modelReset."""
@@ -217,11 +211,11 @@ class CampaignModel(QAbstractListModel):
         rename is one row changing rather than a removal and an insertion.
         """
         fresh = Campaign.discover(self._folder) if self._folder is not None else []
-        by_key = {_key(c.name): c for c in fresh}
-        old_key, new_key = (_key(renamed[0]), _key(renamed[1])) if renamed is not None else (None, None)
+        by_key = {campaign_key(c.name): c for c in fresh}
+        old_key, new_key = (campaign_key(renamed[0]), campaign_key(renamed[1])) if renamed is not None else (None, None)
 
         def match(campaign: Campaign) -> str:
-            key = _key(campaign.name)
+            key = campaign_key(campaign.name)
             return new_key if key == old_key and new_key is not None else key
 
         for row in reversed(range(len(self._campaigns))):
@@ -240,7 +234,7 @@ class CampaignModel(QAbstractListModel):
                 index = self.index(row)
                 self.dataChanged.emit(index, index)
 
-        added = tuple(c for c in fresh if _key(c.name) not in kept)
+        added = tuple(c for c in fresh if campaign_key(c.name) not in kept)
         if added:
             self.beginInsertRows(QModelIndex(), 0, len(added) - 1)
             self._campaigns = added + self._campaigns
