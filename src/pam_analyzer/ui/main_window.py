@@ -107,12 +107,6 @@ class MainWindow(QMainWindow):
         self._project_panel = ProjectPanel(project, available_locales, self.ui.project_tab)
         self._mount_tab(self.ui.project_tab, self._project_panel, "Project")
 
-        # The Import Audio tab is gone in step 3: imports now live inside the
-        # campaign view. Remove the placeholder so users don't see an empty tab.
-        import_idx = self.ui.tab_widget.indexOf(self.ui.import_tab)
-        if import_idx != -1:
-            self.ui.tab_widget.removeTab(import_idx)
-
         self._birdnet_panel = BirdNetPanel(
             project, analysis_runners, model_install, analysis, self.ui.birdnet_tab
         )

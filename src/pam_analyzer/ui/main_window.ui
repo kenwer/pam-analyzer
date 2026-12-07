@@ -68,11 +68,6 @@
             <string>Campaigns</string>
            </attribute>
           </widget>
-          <widget class="QWidget" name="import_tab">
-           <attribute name="title">
-            <string>Import Audio</string>
-           </attribute>
-          </widget>
           <widget class="QWidget" name="birdnet_tab">
            <attribute name="title">
             <string>BirdNET</string>
