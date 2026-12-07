@@ -188,6 +188,15 @@ def parse_set_values(text: str) -> list[str]:
     return [part for part in (p.strip() for p in text.split(";")) if part]
 
 
+def _fold(text: str) -> str:
+    """Case-insensitive form of *text*, the same one polars str.to_lowercase gives.
+
+    Not using text.casefold(), which also rewrites letters such as "ß" to "ss" that
+    polars leaves alone, so a typed "Weißstorch" would miss every cell.
+    """
+    return text.lower()
+
+
 def _is_blank(value: object) -> bool:
     return value is None or value == ""
 
@@ -239,7 +248,7 @@ class FilterOperator(ABC):
 
 
 class _TextOperator(FilterOperator):
-    """Text-style op: compares the casefolded stringified cell. Applies to any
+    """Text-style op: compares the lowercased stringified cell. Applies to any
     column kind. Numeric and datetime cells compare as their stringified form.
     A null cell fails every value-taking text op (mirrors polars dropping the
     null-valued comparison)."""
@@ -247,11 +256,11 @@ class _TextOperator(FilterOperator):
     def _matches(self, value: object, text: str, kind: ColumnKind) -> bool:
         if value is None:
             return False
-        return self._compare(str(value).casefold(), text.casefold())
+        return self._compare(_fold(str(value)), _fold(text))
 
     def _to_polars(self, col: str, text: str, kind: ColumnKind) -> pl.Expr:
         lowered = pl.col(col).cast(pl.String).str.to_lowercase()
-        return self._pl(lowered, text.casefold())
+        return self._pl(lowered, _fold(text))
 
     @abstractmethod
     def _compare(self, haystack: str, needle: str) -> bool: ...
@@ -301,7 +310,7 @@ class EndsWith(_TextOperator):
 
 
 class Equals(FilterOperator):
-    """Dual by design: numeric equality on a NUMERIC column, casefolded string
+    """Dual by design: numeric equality on a NUMERIC column, lowercased string
     equality on any other. The kind-dependence is real domain meaning and now
     lives in one place instead of being split across two switch statements."""
 
@@ -317,7 +326,7 @@ class Equals(FilterOperator):
             return v is not None and v == target
         if value is None:
             return False
-        return str(value).casefold() == text.casefold()
+        return _fold(str(value)) == _fold(text)
 
     def _to_polars(self, col, text, kind):
         if kind is ColumnKind.NUMERIC:
@@ -326,7 +335,7 @@ class Equals(FilterOperator):
             except ValueError:
                 return pl.lit(True)
             return pl.col(col).cast(pl.Float64, strict=False) == target
-        return pl.col(col).cast(pl.String).str.to_lowercase() == text.casefold()
+        return pl.col(col).cast(pl.String).str.to_lowercase() == _fold(text)
 
 
 class NotEquals(FilterOperator):
@@ -342,7 +351,7 @@ class NotEquals(FilterOperator):
             return v is not None and v != target
         if value is None:
             return False
-        return str(value).casefold() != text.casefold()
+        return _fold(str(value)) != _fold(text)
 
     def _to_polars(self, col, text, kind):
         if kind is ColumnKind.NUMERIC:
@@ -351,7 +360,7 @@ class NotEquals(FilterOperator):
             except ValueError:
                 return pl.lit(True)
             return pl.col(col).cast(pl.Float64, strict=False) != target
-        return pl.col(col).cast(pl.String).str.to_lowercase() != text.casefold()
+        return pl.col(col).cast(pl.String).str.to_lowercase() != _fold(text)
 
 
 class _NumericOperator(FilterOperator):
@@ -482,14 +491,14 @@ class IsAnyOf(FilterOperator):
         values = parse_set_values(text)
         if not values:
             return True
-        cell = ("" if value is None else str(value)).casefold()
-        return cell in {v.casefold() for v in values}
+        cell = _fold("" if value is None else str(value))
+        return cell in {_fold(v) for v in values}
 
     def _to_polars(self, col, text, kind):
         values = parse_set_values(text)
         if not values:
             return pl.lit(True)
-        return pl.col(col).cast(pl.String).str.to_lowercase().is_in([v.casefold() for v in values])
+        return pl.col(col).cast(pl.String).str.to_lowercase().is_in([_fold(v) for v in values])
 
 
 class _DateTimeOperator[T](FilterOperator):

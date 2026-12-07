@@ -84,3 +84,21 @@ def test_polars_form_matches_scalar_form(kind, values, text, op):
     kept = df.with_row_index("idx").filter(OPERATORS[op].to_polars("col", text, kind))["idx"].to_list()
     expected = [i for i, v in enumerate(values) if matches(v, text, op, kind)]
     assert kept == expected
+
+
+@pytest.mark.parametrize(
+    "op, text, expected",
+    [
+        (FilterOp.CONTAINS, "weißstorch", ["Weißstorch"]),
+        (FilterOp.NOT_CONTAINS, "weißstorch", ["Amsel"]),
+        (FilterOp.EQUALS, "Weißstorch", ["Weißstorch"]),
+        (FilterOp.STARTS_WITH, "Weiß", ["Weißstorch"]),
+        (FilterOp.IS_ANY_OF, "Weißstorch", ["Weißstorch"]),
+    ],
+    ids=lambda v: v.value if isinstance(v, FilterOp) else None,
+)
+def test_the_table_filter_finds_a_name_spelled_with_sharp_s(op, text, expected):
+    # German species names such as Weißstorch reach the table when the species language is "de"
+    frame = pl.DataFrame({"Species": ["Weißstorch", "Amsel"]})
+    kept = frame.filter(OPERATORS[op].to_polars("Species", text, ColumnKind.CATEGORICAL))
+    assert kept["Species"].to_list() == expected
