@@ -15,7 +15,6 @@ undated recordings. The tree model renders that as 'Unsorted'.
 
 import logging
 import os
-import re
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -23,12 +22,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..domain import AudioInventory, CampaignInventory, CardInventory, WeekInventory, paths
-from ..domain.audio_import import WEEK_YEAR_ROUND, date_range_from_stems, merge_date_ranges
+from ..domain.audio_import import WEEK_YEAR_ROUND, date_range_from_stems, merge_date_ranges, week_of_folder
 
 _log = logging.getLogger(__name__)
 
 _AUDIO_SUFFIXES = paths.AUDIO_EXTENSIONS
-_WEEK_DIRNAME = re.compile(r"^week_(\d{2})$")
 
 # Caps how many filesystem round trips run concurrently. Listing a directory
 # (scandir) is one round trip regardless of how many entries it returns, but
@@ -155,17 +153,17 @@ def _walk_campaigns(campaign_dirs: list[Path], pool: ThreadPoolExecutor) -> dict
     all_card_children = [child for children in card_children.values() for child in children]
     child_is_dir = _classify(pool, os.DirEntry.is_dir, all_card_children)
 
-    week_dirs_by_card: dict[os.DirEntry, list[os.DirEntry]] = {}
+    week_dirs_by_card: dict[os.DirEntry, list[tuple[int, os.DirEntry]]] = {}
     loose_by_card: dict[os.DirEntry, list[os.DirEntry]] = {}
     for card_entry in all_cards:
         children = card_children[card_entry]
         week_dirs_by_card[card_entry] = sorted(
-            (c for c in children if child_is_dir[c] and _WEEK_DIRNAME.match(c.name)),
-            key=lambda e: e.name,
+            ((week, c) for c in children if child_is_dir[c] and (week := week_of_folder(c.name)) is not None),
+            key=lambda pair: pair[1].name,
         )
         loose_by_card[card_entry] = [c for c in children if not child_is_dir[c]]
 
-    all_week_dirs = [week for weeks in week_dirs_by_card.values() for week in weeks]
+    all_week_dirs = [entry for weeks in week_dirs_by_card.values() for _, entry in weeks]
     week_children = dict(
         zip(all_week_dirs, pool.map(lambda w: _list_dir(w.path), all_week_dirs), strict=True)
     )
@@ -178,8 +176,7 @@ def _walk_campaigns(campaign_dirs: list[Path], pool: ThreadPoolExecutor) -> dict
     for campaign_dir, card_entries in card_dirs_by_campaign.items():
         for card_entry in card_entries:
             by_week: dict[int, list[Path]] = {}
-            for week_entry in week_dirs_by_card[card_entry]:
-                week_num = int(week_entry.name.removeprefix("week_"))
+            for week_num, week_entry in week_dirs_by_card[card_entry]:
                 files = sorted((f for f in week_children[week_entry] if is_audio[f]), key=lambda e: e.name)
                 by_week[week_num] = [Path(f.path) for f in files]
             loose_files = sorted((f for f in loose_by_card[card_entry] if is_audio[f]), key=lambda e: e.name)

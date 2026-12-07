@@ -146,3 +146,13 @@ def test_resolve_hands_whole_lines_to_the_reader() -> None:
     sf.resolve([Path("a.wav")], _fake_region, record)
 
     assert seen == [frozenset({"Acoustic_guitar"})]
+
+
+def test_a_campaign_named_like_a_week_folder_keeps_each_files_own_week() -> None:
+    # campaign_name_error accepts "week_12", and the runner resolves absolute paths
+    sf = SpeciesFilter(mode=FilterMode.LOCATION, location=LatLon(48.5, 9.05))
+    recording = Path("/data/project/week_12/MSD-1/week_30/20260725_050000.flac")
+
+    resolved = sf.resolve([recording], _fake_region, _fake_resolve)
+
+    assert resolved.allowed_for(recording) == frozenset({"Region sp30"})

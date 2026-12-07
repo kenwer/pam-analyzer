@@ -12,6 +12,7 @@ from typing import ClassVar, Protocol
 # Digit boundaries, so a recorder serial ending in digits can't donate the
 # first half of a false match like "64876836_202605".
 _RECORDING_TIME_RE = re.compile(r"(?<!\d)(\d{8}_\d{6})(?!\d)")
+_WEEK_FOLDER_RE = re.compile(r"^week_(\d{2})$")
 
 
 class ImportSource(Enum):
@@ -91,15 +92,20 @@ def birdnet_week(dt: datetime) -> int:
     return min(48, (dt.month - 1) * 4 + math.ceil(dt.day / 7))
 
 
+def week_of_folder(name: str) -> int | None:
+    """The BirdNET week a 'week_NN' folder name stands for, or None for any other name."""
+    match = _WEEK_FOLDER_RE.match(name)
+    return int(match.group(1)) if match else None
+
+
 def week_from_path(path: Path) -> int | None:
-    """Extract the BirdNET week number from a 'week_NN' path segment, or None."""
-    for part in path.parts:
-        if part.startswith("week_"):
-            try:
-                return int(part.split("_", 1)[1])
-            except (IndexError, ValueError):
-                pass
-    return None
+    """The BirdNET week of the 'week_NN' folder a recording sits in, or None.
+
+    Only the folder holding the file counts, as in the layout the importer
+    writes, so a campaign or other ancestor named like a week folder cannot
+    override the recording's own week.
+    """
+    return week_of_folder(path.parent.name)
 
 
 def parse_recording_time(stem: str) -> datetime | None:
