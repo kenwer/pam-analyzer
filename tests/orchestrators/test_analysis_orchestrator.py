@@ -223,8 +223,7 @@ def test_invariant_4_pending_detection_edits_are_written_before_the_run_rewrites
     alpha = services.project.campaigns.campaigns[services.project.campaigns.row_of("alpha")]
     csv = _write_reviewed_csv(alpha.folder, ["", ""])
     project.review.load_campaign(alpha.folder)
-    project.review.store.set_annotation(0, "Verified", "true")
-    project.review.mark_edited()
+    project.review.set_annotations([0], "Verified", "true")
     seen: list[str] = []
     runner.during_run = lambda _progress: seen.append(csv.read_text(encoding="utf-8"))
 
@@ -238,8 +237,7 @@ def test_invariant_4_prepare_counts_the_reviews_after_writing_the_pending_edits(
     alpha = services.project.campaigns.campaigns[services.project.campaigns.row_of("alpha")]
     _write_reviewed_csv(alpha.folder, ["", "false", ""])
     project.review.load_campaign(alpha.folder)
-    project.review.store.set_annotation(0, "Verified", "true")
-    project.review.mark_edited()
+    project.review.set_annotations([0], "Verified", "true")
 
     preparation = services.analysis.prepare(DEFAULT_MODEL_KEY, ("alpha", "beta"))
 

@@ -4,15 +4,16 @@ Implements ``sort_by_priority(priority)`` so the MultiColumnSortTable's
 fast-path bypasses the Qt proxy comparator on large datasets, plus
 ``set_column_filters`` so the FilterTableView can drive its filter row.
 
-Cells are read straight from the store's polars frame and edits go back
-through DetectionStore.set_annotations, so the table, its filters and the
-saved CSVs all see one copy of the data.
+Cells are read straight from the store's polars frame, so the table, its
+filters and the saved CSVs all see one copy of the data. The model writes
+no edit itself: it hands each one to the annotate callable its owner gives,
+which is ReviewSession.set_annotations in the app.
 
 Column 0 is a virtual play-button column (no payload, never sortable).
 The real detection fields start at column 1.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 import polars as pl
@@ -51,12 +52,19 @@ DEFAULT_HIDDEN_COLUMNS: frozenset[str] = frozenset(
 
 __all__ = ["COLUMNS_BY_NAME", "DEFAULT_HIDDEN_COLUMNS", "NUMERIC_COLUMNS", "PLAY_COLUMN_INDEX"]
 
+Annotate = Callable[[Sequence[int], str, str], None]
+"""Sets an annotation column on store row ids, raising ValueError for a column or value the store rejects."""
+
 
 class DetectionsTableModel(QAbstractTableModel):
-    """Table model over a DetectionStore, with column filters, a max-per cap and sort."""
+    """Table model over a DetectionStore, with column filters, a max-per cap and sort.
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    Read-only without annotate, the writer each annotation edit goes to.
+    """
+
+    def __init__(self, annotate: Annotate | None = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
+        self._annotate = annotate
         self._store = DetectionStore.empty()
         # Parsed date/time helper columns, row-aligned with the store frame, so
         # filtering never re-parses the ISO strings. Recording_Time is read-only.
@@ -260,7 +268,7 @@ class DetectionsTableModel(QAbstractTableModel):
         flags = super().flags(index)
         if not index.isValid():
             return flags
-        if _COLUMNS[index.column()].editable:
+        if self._annotate is not None and _COLUMNS[index.column()].editable:
             flags |= Qt.ItemFlag.ItemIsEditable
         return flags
 
@@ -276,16 +284,16 @@ class DetectionsTableModel(QAbstractTableModel):
         """Set annotation column *name* to *value* on the given visible rows.
 
         Emits a single dataChanged spanning the first to the last of those
-        rows. Returns False, with nothing changed, for no rows, a row out of
-        range, or a column or value the store rejects.
+        rows. Returns False, with nothing changed, for a read-only model, no
+        rows, a row out of range, or a column or value the store rejects.
         """
-        if not visible_rows:
+        if self._annotate is None or not visible_rows:
             return False
         first, last = min(visible_rows), max(visible_rows)
         if first < 0 or last >= len(self._visible):
             return False
         try:
-            self._store.set_annotations([self._visible[r] for r in visible_rows], name, value)
+            self._annotate([self._visible[r] for r in visible_rows], name, value)
         except ValueError:
             return False
         col = self.index_of(name)

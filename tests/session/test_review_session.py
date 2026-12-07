@@ -45,8 +45,7 @@ def errors(notifier: Notifier) -> list[str]:
 
 
 def _edit(review: ReviewSession) -> None:
-    review.store.set_annotation(0, "Verified", "true")
-    review.mark_edited()
+    review.set_annotations([0], "Verified", "true")
 
 
 def _saved(campaign: Path) -> bool:
@@ -60,6 +59,16 @@ def test_an_edit_is_saved_once_edits_pause(qtbot, review: ReviewSession, notifie
     assert not _saved(alpha)
     qtbot.waitUntil(lambda: _saved(alpha))
     assert messages == ["Saved 1 edited detection(s)."]
+
+
+def test_a_rejected_annotation_changes_nothing_and_schedules_no_save(qtbot, review: ReviewSession, alpha: Path) -> None:
+    before = (alpha / "detections-test.csv").read_bytes()
+    with pytest.raises(ValueError):
+        review.set_annotations([0], "Verified", "maybe")
+    with pytest.raises(ValueError):
+        review.set_annotations([0], "Species", "Crow")
+    assert review.flush(wait=True)
+    assert (alpha / "detections-test.csv").read_bytes() == before
 
 
 def test_loading_another_campaign_saves_the_edits_first(tmp_path: Path, review: ReviewSession, alpha: Path) -> None:

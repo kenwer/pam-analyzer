@@ -425,8 +425,7 @@ def test_run_saves_pending_detection_edits_before_asking_about_reviews(
     _, campaigns = project_and_campaigns
     _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, ["", ""])
     state.review.load_campaign(campaigns[0].folder)
-    state.review.store.set_annotation(0, "Verified", "true")
-    state.review.mark_edited()
+    state.review.set_annotations([0], "Verified", "true")
     asked, _ = questions
     _select_campaign(panel, "alpha")
 
@@ -447,8 +446,7 @@ def test_run_is_refused_while_detection_edits_cannot_be_saved(
     _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, [""])
     state.review.load_campaign(campaigns[0].folder)
     monkeypatch.setattr(DetectionStore, "save_dirty", fail)
-    state.review.store.set_annotation(0, "Verified", "true")
-    state.review.mark_edited()
+    state.review.set_annotations([0], "Verified", "true")
     errors: list[tuple[str, str]] = []
     services.notifier.error.connect(lambda title, text: errors.append((title, text)))
     asked, _ = questions

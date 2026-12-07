@@ -1,9 +1,10 @@
-"""DetectionsTableModel: the spread-key cap."""
+"""DetectionsTableModel: the spread-key cap and annotation edits."""
 
 import csv
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 
 from pam_analyzer.domain import ColumnFilter, DetectionStore, SpreadKey
 from pam_analyzer.domain.filter_ops import FilterOp
@@ -68,3 +69,21 @@ def test_filtered_row_count_is_taken_before_the_cap(model: DetectionsTableModel)
     model.set_max_per(1)
     assert model.filtered_row_count() == 4
     assert model.rowCount() == 3
+
+
+def test_a_model_without_a_writer_is_read_only(model: DetectionsTableModel) -> None:
+    index = model.index(0, model.index_of("Verified"))
+    assert not model.flags(index) & Qt.ItemFlag.ItemIsEditable
+    assert not model.setData(index, "true")
+
+
+def test_an_edit_goes_to_the_writer_by_store_row_id(model: DetectionsTableModel) -> None:
+    calls: list[tuple[list[int], str, str]] = []
+    writer = DetectionsTableModel(lambda ids, name, value: calls.append((list(ids), name, value)))
+    writer.set_store(model.store)
+    writer.set_max_per(1)  # visible rows no longer match store rows
+    index = writer.index(1, writer.index_of("Verified"))
+
+    assert writer.flags(index) & Qt.ItemFlag.ItemIsEditable
+    assert writer.setData(index, "true")
+    assert calls == [([writer.row_id_at(1)], "Verified", "true")]

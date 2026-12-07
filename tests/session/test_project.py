@@ -279,8 +279,7 @@ def test_invariant_4_pending_detection_edits_are_written_before_a_load_reads_the
     _open(qtbot, services.project, first.folder)
     review = services.project.review
     review.load_campaign(alpha)
-    review.store.set_annotation(0, "Verified", "true")
-    review.mark_edited()
+    review.set_annotations([0], "Verified", "true")
 
     _open(qtbot, services.project, first.folder)
 

@@ -1,6 +1,6 @@
 """The detections under review and the saving of their edits."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
@@ -15,9 +15,9 @@ from .auto_saver import AutoSaver
 class ReviewSession(QObject):
     """The loaded DetectionStore and the single writer of its edits.
 
-    Owned by Project. The Examine panel chooses what is loaded, shows the
-    store and calls mark_edited() after each edit. Nothing else writes the
-    store's CSVs. Every replacement of the store first saves the edits of the
+    Owned by Project. The Examine panel chooses what is loaded and shows the
+    store, and every annotation edit goes through set_annotations(). Nothing
+    else changes the store or writes its CSVs. Every replacement of the store first saves the edits of the
     one it replaces, and edits that still fail are lost, after being reported
     through the Notifier.
     """
@@ -44,8 +44,12 @@ class ReviewSession(QObject):
     def clear(self) -> None:
         self._replace(DetectionStore.empty)
 
-    def mark_edited(self) -> None:
-        """Save the store's edits once edits pause."""
+    def set_annotations(self, row_ids: Sequence[int], column: str, value: str) -> None:
+        """Set an annotation column on the store's rows and save once edits pause.
+
+        Raises ValueError, with nothing changed, for a column or value the store rejects.
+        """
+        self._store.set_annotations(row_ids, column, value)
         self._saver.schedule()
 
     def flush(self, *, wait: bool = False, quiet: bool = False) -> bool:

@@ -56,8 +56,8 @@ class ExaminePanel(QWidget):
         self._inventory = project.inventory
         self.ui.campaign_combo.setModel(self._campaigns)
         self._settings = settings
-        self._model = DetectionsTableModel(self)
         self._review = project.review
+        self._model = DetectionsTableModel(self._review.set_annotations, self)
         # Full detection count per model for the loaded campaign, cached at
         # load time so the count line can show a per-model breakdown without
         # recounting the raw list on every filter keystroke. See
@@ -120,7 +120,6 @@ class ExaminePanel(QWidget):
         self._table.viewStateChanged.connect(lambda: self._save_view(table=self._table.viewState()))
         self.ui.detections_table.statusChanged.connect(self._on_detection_count_changed)
         self.ui.detections_table.bindPlaybackSettings(self._settings)
-        self._model.dataChanged.connect(self._review.mark_edited)
         self._review.storeChanged.connect(self._reload_detections)
 
     # popups
