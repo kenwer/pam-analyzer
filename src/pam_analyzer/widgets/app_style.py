@@ -49,7 +49,8 @@ def grid_color(palette: QPalette) -> QColor:
     return QColor.fromRgbF(*(c(base) + (c(text) - c(base)) * _GRID_TEXT_SHARE for c in channels))
 
 
-def _is_dark(palette: QPalette) -> bool:
+def is_dark(palette: QPalette) -> bool:
+    """Whether *palette* is a dark-mode palette, judged by its base color."""
     return palette.color(QPalette.ColorRole.Base).lightnessF() < 0.5
 
 
@@ -86,7 +87,7 @@ class AppStyle(QProxyStyle):
             element == QStyle.ControlElement.CE_HeaderSection
             and self._macos
             and isinstance(option, QStyleOptionHeader)
-            and _is_dark(option.palette)
+            and is_dark(option.palette)
         ):
             # The copy is a version 1 option, so the QStyleOptionHeaderV2 fields
             # (elide mode, drag target) are lost. Check drag feedback here if reordering looks off.

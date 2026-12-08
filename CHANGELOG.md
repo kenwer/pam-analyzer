@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- The Examine table shows each confidence score as a bar, so strong detections stand out at a glance.
 ### Changed
 - Confidence score values in the Examine table use equal-width digits, so they line up down the column and are easier to compare.
 ### Fixed

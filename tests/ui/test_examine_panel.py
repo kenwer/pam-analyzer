@@ -6,8 +6,17 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QItemSelectionModel, QModelIndex, QPoint, Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtCore import QCoreApplication, QItemSelectionModel, QModelIndex, QPoint, QRect, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QImage,
+    QKeySequence,
+    QPainter,
+    QPalette,
+    QStandardItem,
+    QStandardItemModel,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -16,6 +25,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QProgressDialog,
     QPushButton,
+    QStyle,
     QStyleOptionViewItem,
     QTabWidget,
     QWidget,
@@ -904,6 +914,37 @@ def test_combo_delegate_choices_for_verified(panel: ExaminePanel) -> None:
         "uncertain",
         "recheck",
     ]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(0.5, 0.5), (1.0, 1.0), (1.7, 1.0), (0.0, 0.0), (-0.2, 0.0), (float("nan"), 0.0), ("", 0.0)],
+)
+def test_confidence_bar_fills_the_cell_in_proportion_to_the_value(panel: ExaminePanel, value, expected) -> None:
+    delegate = panel.ui.detections_table.table().itemDelegateForColumn(COLUMNS_BY_NAME["Confidence"])
+    model = QStandardItemModel(1, 1)
+    item = QStandardItem()
+    item.setData(value, Qt.ItemDataRole.DisplayRole)
+    model.setItem(0, 0, item)
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Base, QColor("white"))
+    palette.setColor(QPalette.ColorRole.Accent, QColor("blue"))
+    # Transparent text leaves only the bar on the scanline.
+    palette.setColor(QPalette.ColorRole.Text, QColor(0, 0, 0, 0))
+    option = QStyleOptionViewItem()
+    option.rect = QRect(0, 0, 204, 24)
+    option.palette = palette
+    option.state = QStyle.StateFlag.State_Enabled | QStyle.StateFlag.State_Active
+    image = QImage(option.rect.size(), QImage.Format.Format_ARGB32)
+    image.fill(QColor("white"))
+    painter = QPainter(image)
+    delegate.paint(painter, option, model.index(0, 0))
+    painter.end()
+
+    filled = sum(image.pixelColor(x, 12).blue() > image.pixelColor(x, 12).red() for x in range(image.width()))
+
+    # The tolerance absorbs the bar's small inset from the cell edges.
+    assert filled / image.width() == pytest.approx(expected, abs=0.03)
 
 
 def test_single_click_opens_the_dropdown_of_an_unselected_row(qtbot, panel: ExaminePanel, monkeypatch) -> None:

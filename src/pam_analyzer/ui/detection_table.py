@@ -7,6 +7,7 @@ rows with File/Start_Time/End_Time/Species/ARU/Confidence headers.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,7 @@ from PySide6.QtCore import (
     QAbstractProxyModel,
     QItemSelectionModel,
     QLocale,
+    QMarginsF,
     QModelIndex,
     QPersistentModelIndex,
     QPoint,
@@ -22,11 +24,22 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QFont, QGuiApplication, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QGuiApplication,
+    QKeySequence,
+    QPainter,
+    QPalette,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QMenu,
     QSplitter,
+    QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QVBoxLayout,
@@ -35,7 +48,7 @@ from PySide6.QtWidgets import (
 
 from ..domain import VerifiedState
 from ..domain.filter_ops import FilterOp
-from ..widgets.app_style import disable_item_hover
+from ..widgets.app_style import disable_item_hover, is_dark
 from ..widgets.audio_player import AudioPlayerPanel
 from ..widgets.combo_delegate import ComboDelegate, fixed
 from ..widgets.filter_table_view import FilterTableView
@@ -86,7 +99,17 @@ class _PlayDelegate(QStyledItemDelegate):
 
 
 class _ConfidenceDelegate(QStyledItemDelegate):
-    """Draws the confidence with tabular digits so values line up down the column."""
+    """Draws the confidence as a bar filling the cell in proportion to the value, with the number on top.
+
+    The number uses tabular digits so values line up down the column. The bar takes its color from the
+    palette's accent, so it follows the user's accent color, light and dark mode and the selected-row colors.
+    """
+
+    _BAR_ALPHA = 0.35
+    # A translucent accent loses most of its contrast against a near-black base, so dark mode gets a denser bar.
+    _BAR_ALPHA_DARK = 0.6
+    _BAR_RADIUS = 2.0
+    _BAR_MARGINS = QMarginsF(2, 3, 2, 3)
 
     def initStyleOption(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> None:
         super().initStyleOption(option, index)
@@ -94,6 +117,41 @@ class _ConfidenceDelegate(QStyledItemDelegate):
         font = QFont(option.font)
         font.setFeature(QFont.Tag("tnum"), 1)
         option.font = font
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> None:
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        style = opt.widget.style() if opt.widget is not None else QApplication.style()
+        text, opt.text = opt.text, ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        self._paint_bar(painter, opt, _bar_fraction(index.data()))
+        # A transparent highlight lets the second pass draw only the number over the bar.
+        opt.text = text
+        opt.palette.setBrush(QPalette.ColorRole.Highlight, Qt.GlobalColor.transparent)
+        opt.state &= ~QStyle.StateFlag.State_HasFocus
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+
+    def _paint_bar(self, painter: QPainter, opt: QStyleOptionViewItem, fraction: float) -> None:
+        if fraction <= 0:
+            return
+        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        fill = QColor(opt.palette.color(QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Accent))
+        fill.setAlphaF(self._BAR_ALPHA_DARK if is_dark(opt.palette) and not selected else self._BAR_ALPHA)
+        bar = opt.rect.toRectF().marginsRemoved(self._BAR_MARGINS)
+        bar.setWidth(bar.width() * fraction)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fill)
+        painter.drawRoundedRect(bar, self._BAR_RADIUS, self._BAR_RADIUS)
+        painter.restore()
+
+
+def _bar_fraction(value: object) -> float:
+    """Share of the cell the confidence bar fills, 0 for an empty or NaN cell."""
+    if not isinstance(value, float) or math.isnan(value):
+        return 0.0
+    return min(max(value, 0.0), 1.0)
 
 
 class DetectionTable(QWidget):
