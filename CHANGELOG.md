@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- Confidence score values in the Examine table use equal-width digits, so they line up down the column and are easier to compare.
+
 ## [0.12.0] - 2026-12-07
 ### Added
 - Detections can be marked for a recheck with the new Verified value `recheck` (shortcut R).

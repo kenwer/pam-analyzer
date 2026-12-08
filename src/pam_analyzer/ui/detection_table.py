@@ -22,7 +22,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QAction, QFont, QGuiApplication, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QMenu,
@@ -85,6 +85,17 @@ class _PlayDelegate(QStyledItemDelegate):
         return hint
 
 
+class _ConfidenceDelegate(QStyledItemDelegate):
+    """Draws the confidence with tabular digits so values line up down the column."""
+
+    def initStyleOption(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> None:
+        super().initStyleOption(option, index)
+        # option.font hands out a copy, so the feature has to be assigned back.
+        font = QFont(option.font)
+        font.setFeature(QFont.Tag("tnum"), 1)
+        option.font = font
+
+
 class DetectionTable(QWidget):
     """Compound widget: filterable detections table + play-button column
     + persistent audio player panel.
@@ -135,6 +146,8 @@ class DetectionTable(QWidget):
             PLAY_COLUMN_INDEX,
             self._table.horizontalHeader().ResizeMode.Fixed,
         )
+
+        self._table.setItemDelegateForColumn(COLUMNS_BY_NAME["Confidence"], _ConfidenceDelegate(self._table))
 
         self._species_choices: tuple[str, ...] = ("",)
         self._table.setItemDelegateForColumn(
