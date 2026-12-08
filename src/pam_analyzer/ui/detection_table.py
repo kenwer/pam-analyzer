@@ -35,10 +35,10 @@ from PySide6.QtWidgets import (
 
 from ..domain import VerifiedState
 from ..domain.filter_ops import FilterOp
+from ..widgets.app_style import disable_item_hover
 from ..widgets.audio_player import AudioPlayerPanel
 from ..widgets.combo_delegate import ComboDelegate, fixed
 from ..widgets.filter_table_view import FilterTableView
-from ..widgets.no_hover_style import disable_item_hover
 from .models.detections_table_model import COLUMNS_BY_NAME, PLAY_COLUMN_INDEX
 from .toasts import open_in_file_manager
 

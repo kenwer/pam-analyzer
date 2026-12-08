@@ -23,7 +23,7 @@ _INDENT = "&nbsp;" * 4
 
 
 def _muted() -> str:
-    """CSS colour for the secondary lines, resolved as the block is built.
+    """CSS color for the secondary lines, resolved as the block is built.
 
     Inline HTML cannot name a palette role, so the role is read here instead.
     It carries an alpha that QColor.name() would drop, hence rgba(). Falls back
@@ -32,8 +32,8 @@ def _muted() -> str:
     """
     if QApplication.instance() is None:
         return "rgba(136, 136, 136, 255)"
-    colour = QApplication.palette().color(QPalette.ColorRole.PlaceholderText)
-    return f"rgba({colour.red()}, {colour.green()}, {colour.blue()}, {colour.alpha()})"
+    color = QApplication.palette().color(QPalette.ColorRole.PlaceholderText)
+    return f"rgba({color.red()}, {color.green()}, {color.blue()}, {color.alpha()})"
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,8 @@
 ## [Unreleased]
 ### Changed
 - Confidence score values in the Examine table use equal-width digits, so they line up down the column and are easier to compare.
+### Fixed
+- On macOS, table grid lines and header dividers follow a switch between light and dark mode.
 
 ## [0.12.0] - 2026-12-07
 ### Added

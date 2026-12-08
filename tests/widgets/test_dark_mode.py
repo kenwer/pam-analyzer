@@ -1,9 +1,9 @@
-"""Custom widgets must take their colours from the palette, not hardcode them.
+"""Custom widgets must take their colors from the palette, not hardcode them.
 
-A stylesheet that names a colour wins over the palette, so a widget styled that
+A stylesheet that names a color wins over the palette, so a widget styled that
 way keeps the same background when the system switches to a dark theme. Each
 test builds the widget once under a light palette and once under a dark one and
-compares the pixels: a widget that paints the same colour both times is
+compares the pixels: a widget that paints the same color both times is
 ignoring the theme.
 
 Comparing two renders rather than asserting one is dark is deliberate. How dark
@@ -13,36 +13,17 @@ responds to the palette at all does not depend on the style.
 """
 
 import pytest
-from PySide6.QtGui import QColor, QPalette, QStandardItem, QStandardItemModel
+from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QLineEdit, QToolButton, QWidget
 
 from pam_analyzer.widgets.audio_player import AudioPlayerPanel
 from pam_analyzer.widgets.header_filter_row import HeaderFilterRow
 from pam_analyzer.widgets.multi_column_sort_table import MultiColumnSortTable
+from tests.widgets.conftest import DARK, LIGHT
 
 
-def _palette(background: QColor, text: QColor) -> QPalette:
-    """Every role set, so no role falls back to a light default."""
-    palette = QPalette()
-    for role in QPalette.ColorRole:
-        if role != QPalette.ColorRole.NColorRoles:
-            palette.setColor(role, background)
-    for role in (
-        QPalette.ColorRole.WindowText,
-        QPalette.ColorRole.Text,
-        QPalette.ColorRole.ButtonText,
-        QPalette.ColorRole.BrightText,
-    ):
-        palette.setColor(role, text)
-    return palette
-
-
-LIGHT = _palette(QColor(245, 245, 245), QColor(20, 20, 20))
-DARK = _palette(QColor(30, 30, 30), QColor(230, 230, 230))
-
-
-def _centre_colour(widget) -> QColor:
-    """Colour at the centre of what the widget actually renders.
+def _center_color(widget) -> QColor:
+    """Color at the center of what the widget actually renders.
 
     The size check is load-bearing. A widget that never got a width grabs to an
     empty image, and reading a pixel out of range returns an arbitrary value
@@ -58,14 +39,14 @@ def _centre_colour(widget) -> QColor:
 
 @pytest.fixture
 def theme(qapp, qtbot):
-    """Build a widget under each palette and report the colour it painted.
+    """Build a widget under each palette and report the color it painted.
 
     The widget has to be built after the palette is set. Changing the
     application palette does not repaint a widget that already exists, so
     reusing one would compare a render against itself.
 
     Takes a callable returning (root, {label: widget_to_sample}) and returns
-    {label: (light_colour, dark_colour)}.
+    {label: (light_color, dark_color)}.
     """
     original = qapp.palette()
 
@@ -76,7 +57,7 @@ def theme(qapp, qtbot):
             root, targets = build()
             qtbot.addWidget(root)
             for label, widget in targets.items():
-                painted.setdefault(label, [None, None])[index] = _centre_colour(widget)
+                painted.setdefault(label, [None, None])[index] = _center_color(widget)
         return {label: tuple(pair) for label, pair in painted.items()}
 
     yield _both
@@ -132,7 +113,7 @@ def test_a_hardcoded_background_is_detected(theme):
     """Control the other way: the defect this suite exists to catch is visible."""
     painted = theme(lambda: _build_line_edit("QLineEdit { background: white; }"))
     light, dark = painted["edit"]
-    assert light == dark, "the comparison cannot see a hardcoded colour"
+    assert light == dark, "the comparison cannot see a hardcoded color"
 
 
 def test_the_player_panel_and_its_buttons_respond_to_the_palette(theme):

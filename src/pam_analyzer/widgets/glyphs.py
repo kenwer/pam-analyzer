@@ -1,9 +1,9 @@
 """Media glyphs drawn as paths, and a button that shows one.
 
-Font glyphs such as the pause sign or the hooked arrow turn into colour emoji
+Font glyphs such as the pause sign or the hooked arrow turn into color emoji
 on some platforms, and the platform's theme icons scale each symbol to its own
 outline, so a speaker shrinks as waves are added. These paths share one unit
-square and fill in the palette's colour everywhere.
+square and fill in the palette's color everywhere.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ SPEAKER_LEVELS = (_speaker(0), _speaker(1), _speaker(2))  # muted, low, high
 
 
 class GlyphButton(QToolButton):
-    """Square button showing a glyph in the palette's button text colour.
+    """Square button showing a glyph in the palette's button text color.
 
     The tooltip doubles as the accessible name, since the button has no text.
     """

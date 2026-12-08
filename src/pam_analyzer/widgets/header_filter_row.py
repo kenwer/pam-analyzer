@@ -163,7 +163,7 @@ class _FilterCell(QWidget):
         self.edit.setPlaceholderText("…")
         # Room for the funnel only. The clear button overlays the text.
         self.edit.setTextMargins(0, 0, button_size + _BUTTON_PAD * 2, 0)
-        # Geometry only. Naming a colour here would override the palette and
+        # Geometry only. Naming a color here would override the palette and
         # keep the cell white under a dark theme.
         self.edit.setStyleSheet("QLineEdit { padding: 1px 3px; }")
         self.edit.focusChanged.connect(self._refresh_clear)

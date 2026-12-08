@@ -29,7 +29,7 @@ from ...domain import (
 )
 from ...orchestrators import AnalysisOrchestrator, ModelInstallOrchestrator, RunPhase
 from ...session import Project
-from ...widgets.no_hover_style import disable_item_hover
+from ...widgets.app_style import disable_item_hover
 from ..links import link
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.birdnet_results_model import PATH_ROLE, BirdnetResultsModel

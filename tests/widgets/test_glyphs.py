@@ -37,7 +37,7 @@ def test_the_button_names_itself_for_screen_readers(qtbot) -> None:
     assert button.accessibleName() == button.toolTip() == "Play / Pause"
 
 
-def test_the_button_paints_its_glyph_in_the_text_colour(qtbot) -> None:
+def test_the_button_paints_its_glyph_in_the_text_color(qtbot) -> None:
     button = GlyphButton(PLAY, "Play")
     qtbot.addWidget(button)
     palette = button.palette()

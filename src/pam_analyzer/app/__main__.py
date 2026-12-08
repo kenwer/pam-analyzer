@@ -67,6 +67,7 @@ from ..orchestrators import UpdateSource  # noqa: E402
 from ..ui import resources_rc  # noqa: F401, E402  registers :/icons/* resources
 from ..ui.main_window import MainWindow  # noqa: E402
 from ..ui.settings import AppSettings  # noqa: E402
+from ..widgets.app_style import AppStyle  # noqa: E402
 from .services import Services  # noqa: E402
 
 _STARTUP.mark("ui imports")
@@ -121,6 +122,7 @@ def main() -> int:
     app.setApplicationName("PAM Analyzer")
     app.setOrganizationName("PAM Analyzer")
     app.setWindowIcon(QIcon(":/icons/icon.svg"))
+    app.setStyle(AppStyle())
     _STARTUP.mark("qt app")
     window, services = build_main_window(settings, compiled="__compiled__" in globals())
     _STARTUP.mark("main window")
