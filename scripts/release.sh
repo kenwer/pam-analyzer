@@ -27,11 +27,15 @@ set -euo pipefail
 #   8. Commit the changes with a message like "Bump version to 0.2.0"
 #      git add pyproject.toml uv.lock CITATION.cff README.md CHANGELOG.md && git commit -m "Bump version to X.Y.Z"
 #
-#   9. Push to remote and wait for GitHub Actions to complete
+#   9. Push to remote and wait for every GitHub Actions run on the commit
 #      git push --no-verify
 #
 #  10. Tag the release and push the tag to trigger the release workflow
-#      V="0.2.0"; git tag -a "v${V}" -m "Release version ${V}" && git push --no-verify -u origin "v${V}"
+#      V="0.2.0"; git tag -a "v${V}" -m "Release version ${V}" && git push --no-verify origin "v${V}"
+#
+# Pushes are retried, and a push that reports an error but did reach the remote
+# counts as done. The CI wait survives network errors and rate limits. When a
+# run fails, it lets you rerun the failed jobs on GitHub and keeps waiting.
 #
 # Usage:
 #   ./scripts/release.sh                         # Run the release process
@@ -60,8 +64,14 @@ error() { echo -e "${RED}✗${NC} $1"; exit 1; }
 
 confirm() {
     local prompt="${1:-Continue?}"
+    local yn
     while true; do
-        read -rp "$(echo -e "${YELLOW}?${NC} ${prompt} [Y/n]: ")" yn
+        # At end of input read fails and leaves yn empty, which would count as
+        # "yes" for every remaining prompt, tagging included.
+        if ! read -rp "$(echo -e "${YELLOW}?${NC} ${prompt} [Y/n]: ")" yn; then
+            echo ""
+            error "No answer (end of input), aborting."
+        fi
         case $yn in
             [Yy]* | "" ) return 0;;
             [Nn]* ) return 1;;
@@ -73,6 +83,129 @@ confirm() {
 wait_for_enter() {
     local prompt="${1:-Press Enter to continue...}"
     read -rp "$(echo -e "${BLUE}→${NC} ${prompt}")"
+}
+
+# Abort a transfer that stalls below 1 KB/s for 30s instead of hanging for
+# minutes, so the retry loops below get a chance to run.
+export GIT_HTTP_LOW_SPEED_LIMIT=1000
+export GIT_HTTP_LOW_SPEED_TIME=30
+
+# Usage: push_with_retry <remote ref> <expected object id> <git push args...>
+# A push can land on the remote and still fail locally when the connection
+# drops before the server's acknowledgement, so check the remote ref before
+# retrying.
+push_with_retry() {
+    local ref="$1" expected="$2"
+    shift 2
+    local attempt remote_id
+    for attempt in 1 2 3 4 5; do
+        if git push --no-verify "$@"; then
+            return 0
+        fi
+        remote_id=$(git ls-remote origin "$ref" 2>/dev/null | awk '{print $1}') || true
+        if [[ "$remote_id" == "$expected" ]]; then
+            success "Push reported an error, but ${ref} is on the remote"
+            return 0
+        fi
+        warn "Push failed (attempt ${attempt}/5), retrying in $((attempt * 15))s..."
+        sleep $((attempt * 15))
+    done
+    return 1
+}
+
+# Usage: github_api <url> <headers file>
+# Prints the response body and returns curl's exit status, never aborting the
+# script, so callers decide how to handle a failed request.
+github_api() {
+    local url="$1" headers_file="$2"
+    curl --silent --show-error --location \
+        --connect-timeout 10 --max-time 60 \
+        --retry 3 --retry-delay 5 --retry-all-errors \
+        -H "Accept: application/vnd.github+json" \
+        -D "$headers_file" \
+        "$url"
+}
+
+# Usage: http_status <headers file>
+# The last status line wins because --location may record a redirect first.
+http_status() {
+    tr -d '\r' <"$1" | awk 'toupper($1) ~ /^HTTP\// {code = $2} END {print code}'
+}
+
+# Usage: wait_for_ci <repo path> <commit sha>
+# Waits until every workflow run on the commit has finished. Returns 0 when all
+# succeeded, 1 when the user gives up on a failure.
+wait_for_ci() {
+    local repo="$1" sha="$2"
+    local url="https://api.github.com/repos/${repo}/actions/runs?head_sha=${sha}&per_page=100"
+    # Unauthenticated requests are limited to 60 per hour.
+    local interval=90
+    local headers body code reset now delay total pending failed
+    local waited_for_start=0
+    headers=$(mktemp)
+
+    while true; do
+        if ! body=$(github_api "$url" "$headers"); then
+            warn "GitHub API request failed, retrying in ${interval}s..."
+            sleep "$interval"
+            continue
+        fi
+        code=$(http_status "$headers")
+
+        if [[ "$code" == "403" || "$code" == "429" ]]; then
+            reset=$(awk -F': *' 'tolower($1) == "x-ratelimit-reset" {print $2}' "$headers" | tr -d '\r')
+            now=$(date +%s)
+            delay=$(( ${reset:-0} - now + 5 ))
+            if (( delay < 60 )); then
+                delay=60
+            fi
+            warn "GitHub API rate limit hit (HTTP ${code}), waiting $((delay / 60)) min."
+            sleep "$delay"
+            continue
+        fi
+        if [[ "$code" != "200" ]]; then
+            warn "GitHub API returned HTTP ${code:-none}, retrying in ${interval}s..."
+            sleep "$interval"
+            continue
+        fi
+
+        total=$(jq '.workflow_runs | length' <<<"$body")
+        if [[ "$total" == "0" ]]; then
+            echo "  Waiting for workflows to start..."
+            sleep 15
+            waited_for_start=$((waited_for_start + 15))
+            if (( waited_for_start == 600 )); then
+                warn "No workflow run after 10 min. Check https://github.com/${repo}/actions"
+            fi
+            continue
+        fi
+
+        pending=$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<<"$body")
+        if [[ "$pending" != "0" ]]; then
+            jq -r '.workflow_runs[] | "  \(.name): \(.status)\(if .conclusion then " (\(.conclusion))" else "" end)"' <<<"$body"
+            sleep "$interval"
+            continue
+        fi
+
+        failed=$(jq -r '.workflow_runs[]
+            | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")
+            | "  \(.name) (\(.conclusion), attempt \(.run_attempt)): \(.html_url)"' <<<"$body")
+        if [[ -z "$failed" ]]; then
+            rm -f "$headers"
+            return 0
+        fi
+
+        warn "CI failed:"
+        echo "$failed"
+        echo ""
+        info "Runner timeouts and capacity problems often pass on a rerun."
+        if ! confirm "Rerun the failed jobs on GitHub (\"Re-run failed jobs\"), then keep waiting?"; then
+            rm -f "$headers"
+            return 1
+        fi
+        # Give a rerun time to move its run out of the completed state.
+        sleep 30
+    done
 }
 
 # Handle --delete-tag option
@@ -320,51 +453,20 @@ if ! confirm "Push these commits to ${CURRENT_BRANCH}?"; then
 fi
 
 # Skip the pre-push hook (test-fast). The CI wait below gates the release.
-git push --no-verify
+COMMIT_SHA=$(git rev-parse HEAD)
+if ! push_with_retry "refs/heads/${CURRENT_BRANCH}" "$COMMIT_SHA" origin "$CURRENT_BRANCH"; then
+    error "Could not push ${CURRENT_BRANCH}. The bump commit exists locally, push it with: git push --no-verify"
+fi
 success "Pushed to remote"
 
 echo ""
-info "Waiting for CI to complete..."
 REPO_PATH=$(echo "$REMOTE_URL" | sed 's|.*github\.com[:/]||; s/\.git$//')
-COMMIT_SHA=$(git rev-parse HEAD)
-API_URL="https://api.github.com/repos/${REPO_PATH}/actions/runs?head_sha=${COMMIT_SHA}"
-info "Checking: curl -s '${API_URL}' | jq -r '.workflow_runs[0].status'"
-
-while true; do
-    RESPONSE=$(curl -s "$API_URL")
-
-    # Check for rate limit error
-    if echo "$RESPONSE" | jq -e '.message | test("rate limit")' >/dev/null 2>&1; then
-        warn "GitHub API rate limit exceeded"
-        info "Check CI status manually: https://github.com/${REPO_PATH}/actions"
-        if ! confirm "Continue with tagging step?"; then
-            info "Release cancelled."
-            exit 1
-        fi
-        break
-    fi
-
-    STATUS=$(echo "$RESPONSE" | jq -r '.workflow_runs[0].status // empty')
-    CONCLUSION=$(echo "$RESPONSE" | jq -r '.workflow_runs[0].conclusion // empty')
-
-    if [[ -z "$STATUS" ]]; then
-        echo "  Waiting for workflow to start..."
-        sleep 10
-        continue
-    fi
-
-    if [[ "$STATUS" == "completed" ]]; then
-        if [[ "$CONCLUSION" == "success" ]]; then
-            success "CI passed!"
-            break
-        else
-            error "CI failed! Check: https://github.com/${REPO_PATH}/actions"
-        fi
-    fi
-
-    echo "  Status: ${STATUS}..."
-    sleep 30
-done
+info "Waiting for CI on $(git rev-parse --short HEAD): https://github.com/${REPO_PATH}/actions"
+if ! wait_for_ci "$REPO_PATH" "$COMMIT_SHA"; then
+    info "Release cancelled. Once CI passes, tag with: git tag -a \"v${NEW_VERSION}\" -m \"Release version ${NEW_VERSION}\" && git push --no-verify origin \"v${NEW_VERSION}\""
+    exit 1
+fi
+success "CI passed!"
 
 # Step 10: Create and push tag
 echo ""
@@ -397,7 +499,9 @@ if ! confirm "Push tag to remote?"; then
     exit 1
 fi
 
-git push --no-verify -u origin "v${NEW_VERSION}"
+if ! push_with_retry "refs/tags/v${NEW_VERSION}" "$(git rev-parse "v${NEW_VERSION}")" origin "v${NEW_VERSION}"; then
+    error "Could not push tag v${NEW_VERSION}. It exists locally, push it with: git push --no-verify origin \"v${NEW_VERSION}\""
+fi
 success "Tag pushed"
 
 echo ""
