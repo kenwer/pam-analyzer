@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.12.1] - 2026-12-08
 ### Added
 - The Examine table shows each confidence score as a bar, so strong detections stand out at a glance.
 ### Changed
