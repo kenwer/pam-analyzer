@@ -200,3 +200,15 @@ def test_configure_twice_does_not_stack_handlers(log_file: Path, tmp_path: Path)
     count = len(logging.getLogger().handlers)
     logging_setup.configure(tmp_path / "logs" / "second.log", logging.WARNING)
     assert len(logging.getLogger().handlers) == count
+
+
+def test_birdnet_records_reach_the_app_log_after_a_session_resets_its_logger(log_file: Path):
+    """birdnet's logger does not propagate, and each session sets that again."""
+    from birdnet.utils.logging_utils import init_package_logger
+
+    logging_setup.configure(log_file, logging.INFO)
+    logging_setup.configure(log_file, logging.INFO)
+    init_package_logger(logging.INFO)  # what entering a session does
+    logging.getLogger("birdnet.acoustic").info("Got 3 inputs for analysis.")
+
+    assert _read(log_file).count("Got 3 inputs for analysis.") == 1

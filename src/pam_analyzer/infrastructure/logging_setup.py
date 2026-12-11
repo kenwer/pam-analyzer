@@ -22,6 +22,7 @@ _FILE_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 _CONSOLE_FORMAT = "%(levelname)s %(name)s: %(message)s"
 
 _installed: list[logging.Handler] = []
+_birdnet_forwarder: logging.Handler | None = None
 _file_handler: logging.Handler | None = None
 _console_handler: logging.Handler | None = None
 _buffer: RingBufferHandler | None = None
@@ -71,13 +72,25 @@ class RingBufferHandler(logging.Handler):
                 entry.written = True
 
 
+class _ForwardToRoot(logging.Handler):
+    """Hands each record to the root logger's handlers.
+
+    The birdnet logger does not propagate. A handler rather than
+    propagate=True, because birdnet sets propagate back to False each time a
+    session starts.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        logging.getLogger().handle(record)
+
+
 def configure(log_file: Path, level: int, *, locked: bool = False) -> None:
     """Install the file, console and buffer handlers on the root logger.
 
     Calling this again replaces the handlers from the previous call rather
     than stacking a second set on top.
     """
-    global _file_handler, _console_handler, _buffer, _level, _locked
+    global _file_handler, _console_handler, _buffer, _level, _locked, _birdnet_forwarder
 
     root = logging.getLogger()
     for handler in _installed:
@@ -110,6 +123,11 @@ def configure(log_file: Path, level: int, *, locked: bool = False) -> None:
     for handler in (_file_handler, _console_handler, _buffer):
         root.addHandler(handler)
         _installed.append(handler)
+
+    # By name, so the forwarder is in place without importing birdnet
+    if _birdnet_forwarder is None:
+        _birdnet_forwarder = _ForwardToRoot()
+        logging.getLogger("birdnet").addHandler(_birdnet_forwarder)
 
     logging.getLogger(__name__).debug(
         "Logging to %s at %s", log_file, logging.getLevelName(level)
