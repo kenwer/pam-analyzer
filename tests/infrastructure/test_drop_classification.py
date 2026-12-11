@@ -22,8 +22,8 @@ import pytest
 
 from pam_analyzer.domain import AnalysisSettings, Campaign, FilterMode
 from pam_analyzer.infrastructure.base_analysis_runner import BaseAnalysisRunner, ParsedRow
-from pam_analyzer.infrastructure.birdnet_taxonomy import TaxonomyServices
 from pam_analyzer.infrastructure.model_store import ModelPackage
+from pam_analyzer.infrastructure.taxonomy_services import TaxonomyServices
 from tests.conftest import FAKE_MODEL_INFO
 
 # The model's own axis is wider than the one it borrows for geo and locales,
@@ -147,12 +147,12 @@ def test_the_two_drop_reasons_are_counted_apart(
 def test_a_superseded_class_survives_an_allow_list_holding_only_the_canonical_name(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The v3.0 geo model carries Thinornis dubius and not Charadrius dubius,
-    so before canonicalisation a detection of the superseded class was
-    dropped as out-of-region against an allow-list holding only the
-    canonical spelling. Both sides are canonical now, so it survives, and
-    this drives the real row loop rather than just checking canonical_set
-    membership in isolation.
+    """The geo model 3.0, the v3.0 filter at the time, carried Thinornis
+    dubius and not Charadrius dubius, so before canonicalisation a detection
+    of the superseded class was dropped as out-of-region against an
+    allow-list holding only the canonical spelling. Both sides are canonical
+    now, so it survives, and this drives the real row loop rather than just
+    checking canonical_set membership in isolation.
     """
     (tmp_path / "a.wav").write_bytes(b"")
     (tmp_path / "species_list.txt").write_text("Thinornis dubius\n", encoding="utf-8")

@@ -22,12 +22,12 @@ from typing import Literal
 
 import pytest
 
-from pam_analyzer.infrastructure import birdnet_2_4_onnx, birdnet_3_0_taxonomy
+from pam_analyzer.infrastructure import birdnet_2_4_onnx, birdnet_3_0_taxonomy, birdnet_geo_4_0
 from pam_analyzer.infrastructure.birdnet_2_4_taxonomy import TAXONOMY as TAXONOMY_V2_4
 from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import TAXONOMY as TAXONOMY_V3_0
-from pam_analyzer.infrastructure.birdnet_taxonomy import split_sci_common
 from pam_analyzer.infrastructure.perch_onnx import label_set
 from pam_analyzer.infrastructure.species_names import canonical
+from pam_analyzer.infrastructure.taxonomy_services import split_sci_common
 
 
 def _classes_shadowed_by_a_sibling(labels: set[str]) -> set[str]:
@@ -59,9 +59,9 @@ def _v2_4_raw_scientific_names() -> set[str]:
         (_v2_4_raw_scientific_names, 29),
         (lambda: _raw_scientific_names(birdnet_3_0_taxonomy.labels("en_us")), 0),
         (lambda: set(label_set()), 72),
-        (lambda: _raw_scientific_names(birdnet_3_0_taxonomy.geo_labels()), 0),
+        (lambda: _raw_scientific_names(birdnet_geo_4_0.labels()), 0),
     ],
-    ids=["v2.4", "v3.0", "perch", "v4.0-geo"],
+    ids=["v2.4", "v3.0", "perch", "geo-4.0"],
 )
 def test_species_carried_under_two_class_names(labels, expected) -> None:
     assert len(_classes_shadowed_by_a_sibling(labels())) == expected
@@ -123,7 +123,7 @@ def test_v3_label_lookup_does_not_need_the_model(monkeypatch) -> None:
 
 
 @pytest.mark.slow
-def test_v3_location_filter_keeps_rare_local_species() -> None:
+def test_geo_4_0_filter_keeps_rare_local_species() -> None:
     """Geo 4.0 at the lib's default of 0.03 drops these around Tuebingen in May."""
     rare = {"Aegolius funereus", "Bufotes viridis", "Botaurus stellaris", "Burhinus oedicnemus"}
     at_lib_default = TAXONOMY_V3_0._geo_model.predict(48.52, 9.06, week=20, min_confidence=0.03).to_set()

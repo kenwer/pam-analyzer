@@ -55,7 +55,6 @@ from birdnet.core.backends import (
 from birdnet.utils.local_data import get_lang_dir, get_model_path
 from birdnet.utils.species_lists import read_official_labels
 
-from .birdnet_taxonomy import MODEL_PRECISION
 from .onnx_telemetry import disable_in_workers
 
 # v2.4 analyses 3 s at 48 kHz. Only consulted when a model's declared output
@@ -141,7 +140,7 @@ def model_path(kind: Literal["acoustic", "geo"]) -> Path:
     the same BIRDNET_APP_DATA tree as everything else, and so a frozen build
     pointing that variable at its bundle finds them without special cases.
     """
-    return get_model_path(kind, "2.4", "onnx", MODEL_PRECISION)
+    return get_model_path(kind, "2.4", "onnx", MODEL_PRECISION_FP32)
 
 
 def labels(kind: Literal["acoustic", "geo"], lang: str):

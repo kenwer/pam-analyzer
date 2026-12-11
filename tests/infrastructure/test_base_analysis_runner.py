@@ -26,9 +26,9 @@ from pam_analyzer.domain import (
 from pam_analyzer.domain.analysis_run_result import CampaignRunResult
 from pam_analyzer.infrastructure import base_analysis_runner
 from pam_analyzer.infrastructure.base_analysis_runner import BaseAnalysisRunner, _common_name, _SegmentRanker
-from pam_analyzer.infrastructure.birdnet_taxonomy import TaxonomyServices
 from pam_analyzer.infrastructure.http_download import DownloadError
 from pam_analyzer.infrastructure.model_store import Artifact, ModelPackage
+from pam_analyzer.infrastructure.taxonomy_services import TaxonomyServices
 from tests.infrastructure.conftest import Route
 
 _STUB_INFO = ModelInfo("Stub 1.0", "https://example.org", "CC0")

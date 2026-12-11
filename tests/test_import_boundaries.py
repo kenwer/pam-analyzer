@@ -86,7 +86,7 @@ _VIEW_INFRASTRUCTURE = {
     "ui": {
         "pam_analyzer.infrastructure.models_folder",  # the Open Models Folder menu entry
         "pam_analyzer.infrastructure.logging_setup",  # the Debug menu's log level switch
-        "pam_analyzer.infrastructure.birdnet_taxonomy.normalize_lang_code",  # shows legacy language codes
+        "pam_analyzer.infrastructure.taxonomy_services.normalize_lang_code",  # shows legacy language codes
     },
 }
 

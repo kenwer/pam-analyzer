@@ -16,9 +16,9 @@ from contextlib import AbstractContextManager
 from typing import Any, ClassVar
 
 from ..domain import AnalysisSettings, ModelInfo
-from . import birdnet_3_0_taxonomy
+from . import birdnet_3_0_taxonomy, birdnet_geo_4_0
 from .base_analysis_runner import BaseAnalysisRunner
-from .birdnet_taxonomy import MODEL_PRECISION
+from .birdnet_lib_files import MODEL_PRECISION, model_artifact
 from .model_store import Artifact, ModelPackage
 
 # Hardcoded rather than derived from the library because this string is part of
@@ -28,10 +28,12 @@ MODEL_KEY = "BirdNET-3.0"
 
 
 def _artifacts() -> tuple[Artifact, ...]:
-    """The acoustic and the geo model and their label files."""
+    """The acoustic v3.0 and the geo 4.0 model, each with its label file."""
+    from birdnet.acoustic.models.v3_0.onnx import models
+
     return (
-        birdnet_3_0_taxonomy.model_artifact("acoustic"),
-        *birdnet_3_0_taxonomy.geo_artifacts(),
+        model_artifact("acoustic", birdnet_3_0_taxonomy.VERSION, models),
+        *birdnet_geo_4_0.artifacts(),
         *birdnet_3_0_taxonomy.label_artifacts(),
     )
 

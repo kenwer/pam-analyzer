@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from . import birdnet_3_0_taxonomy
-from .birdnet_taxonomy import TaxonomyServices
+from .taxonomy_services import TaxonomyServices
 
 
 class _Taxonomy(TaxonomyServices):

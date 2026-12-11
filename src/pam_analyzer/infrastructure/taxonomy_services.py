@@ -1,4 +1,4 @@
-"""Version-neutral taxonomy services over the birdnet>=1.5 library.
+"""Engine-neutral taxonomy services over the birdnet>=1.5 library.
 
 An AnalysisRunner needs three pieces of taxonomy data from this library:
 
@@ -9,16 +9,17 @@ An AnalysisRunner needs three pieces of taxonomy data from this library:
 - The list of locales the model has labels for, to populate the language
   picker in the UI.
 
-All three are model-version specific: v2.4 and v3.0 label different class
-sets, under different taxonomies, in different language sets. TaxonomyServices
-binds one version's answers together so a runner can hold the services for
-its own model rather than reaching for a hardcoded version. Each version is
-one subclass, in birdnet_2_4_taxonomy and birdnet_3_0_taxonomy, and each of
-those modules exposes its instance as TAXONOMY.
+All three are model-version specific: BirdNET v2.4 and v3.0 label different
+class sets, under different taxonomies, in different language sets.
+TaxonomyServices binds one version's answers together so a runner can hold
+the services for its own model rather than reaching for a hardcoded version.
+Each version is one subclass, in birdnet_2_4_taxonomy and
+birdnet_3_0_taxonomy, and each of those modules exposes its instance as
+TAXONOMY. Perch 2.0 has no subclass of its own and holds the v3.0 one.
 
-Each version pairs its acoustic model with the geo model of the same
-generation, because the geo model supplies the allow-list that model output
-is matched against and the two axes have to agree.
+Each version pairs its acoustic model with a geo model whose labels speak the
+same taxonomy, because the geo model supplies the allow-list that model
+output is matched against.
 
 We deliberately do not import `birdnet` at module load, here or in the
 version modules. Importing the lib triggers logging setup, and the runtime
@@ -37,12 +38,6 @@ from functools import cached_property
 from typing import Any, ClassVar
 
 from .species_names import canonical, canonical_set
-
-# FP32 over FP16: onnxruntime's CPU provider upcasts FP16 per-op, so the
-# smaller download would cost throughput on the hardware this app targets.
-# Imported by the runners: the acoustic model each loads and the label maps
-# read below have to resolve the same model files.
-MODEL_PRECISION = "fp32"
 
 
 def split_sci_common(line: str) -> tuple[str, str]:
@@ -108,7 +103,7 @@ class TaxonomyServices(ABC):
 
     @abstractmethod
     def _load_geo_model(self) -> Any:
-        """The geo model of the same generation, loaded with en_us.
+        """The geo model that speaks this version's taxonomy, loaded with en_us.
 
         Language is fixed because only the geo model's scientific-name axis
         is consumed, never its common names.
@@ -148,7 +143,7 @@ class TaxonomyServices(ABC):
         match.
 
         Sound classes are allowed everywhere. They do not depend on location,
-        and the v3.0 geo model has no entry for them.
+        and the geo model 4.0 has no entry for them.
         """
         result = self._geo_model.predict(
             float(lat),

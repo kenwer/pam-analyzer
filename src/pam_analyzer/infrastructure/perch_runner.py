@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from ..domain import AnalysisSettings, ModelInfo
-from . import birdnet_3_0_taxonomy
+from . import birdnet_3_0_taxonomy, birdnet_geo_4_0
 from ._analysis_helpers import workers_for
 from .base_analysis_runner import BaseAnalysisRunner, ParsedRow
 from .model_store import Artifact, ModelPackage
@@ -96,10 +96,10 @@ def _perch_logit_to_prob(logit: float) -> float:
 
 
 def _artifacts() -> tuple[Artifact, ...]:
-    """Perch's weights plus the BirdNET v3.0 files its taxonomy and location filter read."""
+    """Perch's weights, the geo model 4.0 of its location filter, and the BirdNET v3.0 labels."""
     from .perch_onnx import perch_artifact  # lazy, perch_onnx imports the birdnet lib
 
-    return (perch_artifact(), *birdnet_3_0_taxonomy.geo_artifacts(), *birdnet_3_0_taxonomy.label_artifacts())
+    return (perch_artifact(), *birdnet_geo_4_0.artifacts(), *birdnet_3_0_taxonomy.label_artifacts())
 
 
 class PerchRunner(BaseAnalysisRunner):

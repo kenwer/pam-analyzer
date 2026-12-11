@@ -7,7 +7,7 @@ from PySide6.QtCore import QSignalBlocker, Slot
 from PySide6.QtWidgets import QWidget
 
 from ...domain import DEFAULT_MIN_CONF, DEFAULT_SPECIES_LANG, MAX_OVERLAP_S, MIN_CONF_FLOOR, ProjectSettings, paths
-from ...infrastructure.birdnet_taxonomy import normalize_lang_code
+from ...infrastructure.taxonomy_services import normalize_lang_code
 from ...session import Project
 from ..links import link
 from ..toasts import open_in_file_manager

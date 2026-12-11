@@ -32,10 +32,10 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from pam_analyzer.infrastructure import birdnet_geo_4_0
 from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import SOUND_CLASS_GROUPS
-from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import geo_labels as v4_0_geo_labels
 from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import labels as v3_0_labels
-from pam_analyzer.infrastructure.birdnet_taxonomy import split_sci_common
+from pam_analyzer.infrastructure.taxonomy_services import split_sci_common
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = REPO_ROOT / "src" / "pam_analyzer" / "infrastructure" / "data" / "species_aliases.tsv"
@@ -170,9 +170,9 @@ def model_axes() -> dict[str, Callable[[], list[str]]]:
 
     return {
         "BirdNET v3.0": lambda: _split(v3_0_labels("en_us")),
-        "BirdNET v4.0 geo": lambda: _split(v4_0_geo_labels()),
+        "BirdNET geo 4.0": lambda: _split(birdnet_geo_4_0.labels()),
         "BirdNET v2.4": lambda: _split(birdnet_2_4_onnx.labels("acoustic", "en_us")),
-        "BirdNET v2.4 geo": lambda: _split(birdnet_2_4_onnx.labels("geo", "en_us")),
+        "BirdNET geo 2.4": lambda: _split(birdnet_2_4_onnx.labels("geo", "en_us")),
         "Perch 2.0": lambda: list(perch_onnx.labels()),
         "BirdNET v3.0 preview (retired)": _preview_labels,
     }

@@ -289,7 +289,7 @@ PAM Analyzer runs the following models on the CPU through the [`birdnet`](https:
 | Sample rate | 48 kHz (the library resamples other rates) | 32 kHz (the library resamples other rates) | 32 kHz (the library resamples other rates) |
 | Classes | [6,522](https://birdnet.cornell.edu/models/birdnet/labels/en_us.txt) (birds, plus a few amphibians and insects) | [11,725](https://zenodo.org/records/24362980/preview/BirdNET%2B_V3.0_Global_12K_Labels.csv) (birds, plus amphibians, insects, mammals and 16 sound classes) | [14,795](https://www.kaggle.com/api/v1/models/google/bird-vocalization-classifier/tensorFlow2/perch_v2_cpu/1/download/assets/labels.csv) (birds, other animals, and general sound events) |
 | Taxonomy | older eBird-based axis, mapped onto BirdNET+ Taxonomy | BirdNET+ Taxonomy v0.5 | iNaturalist and eBird, mapped onto BirdNET+ Taxonomy (shares 11,190 names with v3.0 after mapping) |
-| Region filtering | v2.4 geographic model | v4.0 geographic model | v4.0 geographic model |
+| Region filtering | geo model 2.4 | geo model 4.0 | geo model 4.0 |
 | Size | ~49 MB acoustic + ~28 MB geographic | ~345 MB acoustic + ~38 MB geographic | ~413 MB acoustic, no geographic model of its own |
 | Speed | fastest but least accurate | several times slower than BirdNET-2.4 (the preview measured 4.5x) | about 2x slower than BirdNET-2.4 |
 
