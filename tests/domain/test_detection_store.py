@@ -58,8 +58,8 @@ def test_read_short_row_and_bom_header(tmp_path: Path) -> None:
 
 
 def test_read_rejects_unknown_verified_value(tmp_path: Path) -> None:
-    path = _write_raw(tmp_path / "east", ["east,MSD-1,0,3,S,s,,0.5,1,f.wav,,24,M,TRUE,"])
-    with pytest.raises(ValueError, match="TRUE"):
+    path = _write_raw(tmp_path / "east", ["east,MSD-1,0,3,S,s,,0.5,1,f.wav,,24,M,maybe,"])
+    with pytest.raises(ValueError, match="maybe"):
         read_detections_csv(path)
 
 
@@ -419,3 +419,13 @@ def test_a_csv_resaved_in_windows_1252_is_left_out_named_and_never_saved(tmp_pat
     (error,) = store.unreadable
     assert error.startswith(f"{broken}: ")
     assert broken.read_bytes() == before
+
+
+def test_verified_values_a_spreadsheet_rewrote_still_load(tmp_path: Path) -> None:
+    # Excel and LibreOffice read "true" and "false" as booleans and save them back as TRUE and FALSE
+    folder = _seed_csv(tmp_path, "east", [_sample("east", Verified="TRUE"), _sample("east", Verified="FALSE")], DEFAULT_MODEL_KEY)
+
+    store = _load(folder)
+
+    assert store.unreadable == ()
+    assert [d.verified for d in _rows(store)] == [VerifiedState.TRUE, VerifiedState.FALSE]

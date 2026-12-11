@@ -16,6 +16,7 @@
 - A campaign with .m4a or .wma files no longer fails its analysis.
 - A failed analysis says what went wrong instead of calling itself cancelled.
 - An analysis that skips unreadable recordings says so when it finishes.
+- Detections saved again from Excel or LibreOffice load again.
 
 ## [0.12.1] - 2026-12-08
 ### Added

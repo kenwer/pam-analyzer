@@ -51,6 +51,8 @@ def read_detections_csv(path: Path) -> tuple[pl.DataFrame, list[str]]:
     raw = raw.with_columns(
         [pl.lit("").alias(c.name) for c in schema.COLUMNS if c.name not in raw.columns]
     )
+    # Spreadsheets read "true" and "false" as booleans and save them back as TRUE and FALSE
+    raw = raw.with_columns(pl.col("Verified").str.strip_chars().str.to_lowercase())
     numeric = []
     for c in schema.COLUMNS:
         if c.numeric:
