@@ -713,7 +713,7 @@
                 <item>
                  <widget class="QLabel" name="must_have_hint_label">
                   <property name="text">
-                   <string>These species are always added to the list BirdNET derives from the location.</string>
+                   <string>These species are always added to the list derived from the location.</string>
                   </property>
                   <property name="styleSheet">
                    <string>color: palette(placeholder-text);</string>

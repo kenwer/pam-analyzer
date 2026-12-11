@@ -1,4 +1,4 @@
-"""BirdNET panel: configure analysis settings, run, and review results."""
+"""Analysis panel: pick an engine, run it on campaigns, and review the results."""
 
 import html
 from collections.abc import Mapping
@@ -32,11 +32,11 @@ from ...session import Project
 from ...widgets.app_style import disable_item_hover
 from ..links import link
 from ..models.all_campaigns_proxy import AllCampaignsProxy
-from ..models.birdnet_results_model import PATH_ROLE, BirdnetResultsModel
+from ..models.analysis_inventory_model import PATH_ROLE, AnalysisInventoryModel
 from ..text import plural, to_mb
 from ..toasts import show_error_toast, show_success_toast
 from .model_status_widget import ModelStatusWidget
-from .ui_birdnet_panel import Ui_BirdNetPanel
+from .ui_analysis_panel import Ui_AnalysisPanel
 
 
 class _StatusPage(IntEnum):
@@ -45,7 +45,7 @@ class _StatusPage(IntEnum):
     RESULTS = 2
 
 
-class BirdNetPanel(QWidget):
+class AnalysisPanel(QWidget):
     showResultsRequested = Signal()  # the finished-run toast's link
     campaignActivated = Signal(str)  # a double-clicked results row, by campaign name
 
@@ -58,11 +58,11 @@ class BirdNetPanel(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.ui = Ui_BirdNetPanel()
+        self.ui = Ui_AnalysisPanel()
         self.ui.setupUi(self)
 
         if not runners:
-            raise ValueError("BirdNetPanel requires at least one analysis runner")
+            raise ValueError("AnalysisPanel requires at least one analysis runner")
         self._project = project
         self._inventory = project.inventory
         self._campaigns = AllCampaignsProxy(project.campaigns, self)
@@ -71,8 +71,8 @@ class BirdNetPanel(QWidget):
         self._runner_key: str = next(iter(runners))
         self._runner: AnalysisRunner = runners[self._runner_key]
         self._analysis = analysis
-        self._results_model = BirdnetResultsModel(runners, self)
-        self.ui.results_table.setModel(self._results_model)
+        self._inventory_model = AnalysisInventoryModel(runners, self)
+        self.ui.results_table.setModel(self._inventory_model)
         self.ui.results_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         disable_item_hover(self.ui.results_table)
 
@@ -334,7 +334,7 @@ class BirdNetPanel(QWidget):
         if self._analysis.phase is not RunPhase.IDLE:
             return
         if not results.campaigns:
-            self._results_model.set_result((), results)
+            self._inventory_model.set_result((), results)
             self.ui.summary_label.clear()
             self._set_status_page(_StatusPage.IDLE)
         else:
@@ -342,12 +342,12 @@ class BirdNetPanel(QWidget):
             self._set_status_page(_StatusPage.RESULTS)
 
     def _render_results(self, result: AnalysisInventory) -> None:
-        self._results_model.set_result(self._project.campaigns.campaigns, result)
+        self._inventory_model.set_result(self._project.campaigns.campaigns, result)
         table = self.ui.results_table
         header = table.horizontalHeader()
         # A refilled model is unsorted, while the header still shows the user's last sort
         column = header.sortIndicatorSection()
-        column = column if 0 <= column < self._results_model.columnCount() else 0
+        column = column if 0 <= column < self._inventory_model.columnCount() else 0
         table.sortByColumn(column, header.sortIndicatorOrder())
         table.resizeColumnsToContents()
         self.ui.summary_label.setText(_build_summary(result))
@@ -364,7 +364,7 @@ class BirdNetPanel(QWidget):
         menu.addAction("Open CSV", lambda: self._open_path(path))
         menu.addSeparator()
         campaign = index.siblingAtColumn(0).data()
-        model_key = self._results_model.headerData(index.column(), Qt.Orientation.Horizontal)
+        model_key = self._inventory_model.headerData(index.column(), Qt.Orientation.Horizontal)
         menu.addAction("Move CSV to Trash…", lambda: self._trash_csv(path, campaign, model_key))
         return menu
 

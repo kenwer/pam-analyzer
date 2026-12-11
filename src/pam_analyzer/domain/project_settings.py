@@ -33,7 +33,7 @@ class ProjectSettings:
 
     folder: Path
     sdcard_name_pattern: str = "^(MSD-|2MM)"  # AudioMoth (MSD-) and Song Meter (2MM serials)
-    analysis_model: str = DEFAULT_ANALYSIS_MODEL  # which engine the BirdNET panel runs
+    analysis_model: str = DEFAULT_ANALYSIS_MODEL  # which engine the Analysis panel runs
     min_conf: float = DEFAULT_MIN_CONF
     overlap: float = 0.0
     preferred_species_lang: str = DEFAULT_SPECIES_LANG

@@ -22,7 +22,7 @@ _CAMPAIGN_HEADER = "Campaign"
 _NUMBER_ALIGNMENT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
 
-class BirdnetResultsModel(QStandardItemModel):
+class AnalysisInventoryModel(QStandardItemModel):
     def __init__(self, shipped_keys: Iterable[str], parent=None) -> None:
         super().__init__(parent)
         self._shipped_keys = frozenset(shipped_keys)

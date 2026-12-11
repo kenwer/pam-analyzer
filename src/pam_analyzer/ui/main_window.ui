@@ -68,9 +68,9 @@
             <string>Campaigns</string>
            </attribute>
           </widget>
-          <widget class="QWidget" name="birdnet_tab">
+          <widget class="QWidget" name="analysis_tab">
            <attribute name="title">
-            <string>BirdNET</string>
+            <string>Analysis</string>
            </attribute>
           </widget>
           <widget class="QWidget" name="examine_tab">

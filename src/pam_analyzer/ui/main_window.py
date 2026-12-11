@@ -41,7 +41,7 @@ from ..widgets import MapPickerWidget
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
 from .dialogs.stop_confirmation import confirm_stop
-from .panels.birdnet_panel import BirdNetPanel
+from .panels.analysis_panel import AnalysisPanel
 from .panels.campaigns_panel import CampaignsPanel
 from .panels.examine_panel import ExaminePanel
 from .panels.project_panel import ProjectPanel
@@ -103,10 +103,10 @@ class MainWindow(QMainWindow):
         self._project_panel = ProjectPanel(project, available_locales, self.ui.project_tab)
         self._mount_tab(self.ui.project_tab, self._project_panel, "Project")
 
-        self._birdnet_panel = BirdNetPanel(
-            project, analysis_runners, model_install, analysis, self.ui.birdnet_tab
+        self._analysis_panel = AnalysisPanel(
+            project, analysis_runners, model_install, analysis, self.ui.analysis_tab
         )
-        self._mount_tab(self.ui.birdnet_tab, self._birdnet_panel, "BirdNET")
+        self._mount_tab(self.ui.analysis_tab, self._analysis_panel, "Analysis")
 
         self._examine_panel = ExaminePanel(
             project,
@@ -117,10 +117,10 @@ class MainWindow(QMainWindow):
         self._mount_tab(self.ui.examine_tab, self._examine_panel, "Examine")
         self.ui.tab_widget.setCurrentWidget(self._project_panel)
 
-        self._birdnet_panel.showResultsRequested.connect(
+        self._analysis_panel.showResultsRequested.connect(
             lambda: self.ui.tab_widget.setCurrentWidget(self._examine_panel)
         )
-        self._birdnet_panel.campaignActivated.connect(self._examine_campaign)
+        self._analysis_panel.campaignActivated.connect(self._examine_campaign)
 
         self._wire_actions()
         self._wire_state()

@@ -1,4 +1,4 @@
-"""Smoke tests for the BirdNET panel."""
+"""Smoke tests for the Analysis panel."""
 
 import dataclasses
 import threading
@@ -26,9 +26,9 @@ from pam_analyzer.infrastructure.http_download import DownloadCancelled, Downloa
 from pam_analyzer.orchestrators import RunPhase
 from pam_analyzer.orchestrators.analysis_orchestrator import FLUSH_REFUSAL, NO_CAMPAIGNS_REFUSAL, REFUSAL_TITLE
 from pam_analyzer.session import Project
-from pam_analyzer.ui.models.birdnet_results_model import PATH_ROLE
-from pam_analyzer.ui.panels import birdnet_panel
-from pam_analyzer.ui.panels.birdnet_panel import BirdNetPanel, ask_application_modal
+from pam_analyzer.ui.models.analysis_inventory_model import PATH_ROLE
+from pam_analyzer.ui.panels import analysis_panel
+from pam_analyzer.ui.panels.analysis_panel import AnalysisPanel, ask_application_modal
 from tests.conftest import ALT_MODEL_KEY, DEFAULT_MODEL_KEY, FAKE_MODEL_INFO
 
 _MB = 1_000_000
@@ -80,7 +80,7 @@ def _runners() -> dict[str, _FakeRunner]:
     }
 
 
-def _fake_runner(panel: BirdNetPanel) -> _FakeRunner:
+def _fake_runner(panel: AnalysisPanel) -> _FakeRunner:
     runner = panel._runner
     assert isinstance(runner, _FakeRunner)
     return runner
@@ -93,16 +93,16 @@ def analysis_runners() -> dict[str, _FakeRunner]:
 
 
 @pytest.fixture
-def make_panel(services: Services, analysis_runners: dict[str, _FakeRunner]) -> Callable[[], BirdNetPanel]:
+def make_panel(services: Services, analysis_runners: dict[str, _FakeRunner]) -> Callable[[], AnalysisPanel]:
     """Builds a panel on the services' model installs, as the main window does."""
 
-    def make() -> BirdNetPanel:
-        return BirdNetPanel(services.project, analysis_runners, services.model_install, services.analysis)
+    def make() -> AnalysisPanel:
+        return AnalysisPanel(services.project, analysis_runners, services.model_install, services.analysis)
 
     return make
 
 
-def _assert_idle_controls(panel: BirdNetPanel, model_key: str) -> None:
+def _assert_idle_controls(panel: AnalysisPanel, model_key: str) -> None:
     button = panel.ui.run_button
     assert button.text() == f"Run {model_key}"
     assert not button.isChecked()
@@ -141,7 +141,7 @@ def state(services, project_and_campaigns) -> Project:
 
 
 @pytest.fixture
-def panel(qtbot, state: Project, project_and_campaigns, load_project, make_panel) -> BirdNetPanel:
+def panel(qtbot, state: Project, project_and_campaigns, load_project, make_panel) -> AnalysisPanel:
     proj, _ = project_and_campaigns
     p = make_panel()
     qtbot.addWidget(p)
@@ -168,12 +168,12 @@ def test_the_run_button_says_why_it_is_disabled_without_campaigns(qtbot, service
     assert p.ui.run_button.toolTip() == "Create a campaign on the Campaigns tab first"
 
 
-def test_an_enabled_run_button_has_no_tooltip(panel: BirdNetPanel):
+def test_an_enabled_run_button_has_no_tooltip(panel: AnalysisPanel):
     assert panel.ui.run_button.isEnabled()
     assert panel.ui.run_button.toolTip() == ""
 
 
-def test_campaign_combo_populates_on_project_load(panel: BirdNetPanel, project_and_campaigns):
+def test_campaign_combo_populates_on_project_load(panel: AnalysisPanel, project_and_campaigns):
     _proj, campaigns = project_and_campaigns
     combo = panel.ui.campaign_combo
     # "All campaigns" item + one per campaign
@@ -181,7 +181,7 @@ def test_campaign_combo_populates_on_project_load(panel: BirdNetPanel, project_a
     assert combo.itemText(0) == f"All campaigns ({len(campaigns)})"
 
 
-def test_campaign_caption_explains_the_combo_for_every_selection(panel: BirdNetPanel):
+def test_campaign_caption_explains_the_combo_for_every_selection(panel: AnalysisPanel):
     combo = panel.ui.campaign_combo
     for text in ("All campaigns (2)", "alpha", "beta"):
         combo.setCurrentIndex(combo.findText(text))
@@ -218,7 +218,7 @@ def _make_completed_outcome(state: Project, count: int = 42) -> AnalysisRunResul
     )
 
 
-def _run(qtbot, panel: BirdNetPanel, outcome: AnalysisRunResult) -> None:
+def _run(qtbot, panel: AnalysisPanel, outcome: AnalysisRunResult) -> None:
     """Run the selected campaigns to outcome with the Run button and wait for runFinished."""
     runner = _fake_runner(panel)
     runner.result = outcome
@@ -227,17 +227,17 @@ def _run(qtbot, panel: BirdNetPanel, outcome: AnalysisRunResult) -> None:
         panel.ui.run_button.click()
 
 
-def _finish(qtbot, panel: BirdNetPanel, outcome: AnalysisRunResult) -> None:
+def _finish(qtbot, panel: AnalysisPanel, outcome: AnalysisRunResult) -> None:
     """Run to outcome and wait for the analysis inventory refresh the run starts."""
     with qtbot.waitSignal(panel._inventory.analysisChanged, timeout=5000):
         _run(qtbot, panel, outcome)
 
 
-def _busy(panel: BirdNetPanel) -> bool:
+def _busy(panel: AnalysisPanel) -> bool:
     return panel._analysis.phase is not RunPhase.IDLE
 
 
-def test_a_finished_run_switches_to_results_page(qtbot, panel: BirdNetPanel, state: Project):
+def test_a_finished_run_switches_to_results_page(qtbot, panel: AnalysisPanel, state: Project):
     result = _make_completed_outcome(state)
     _finish(qtbot, panel, result)
 
@@ -245,7 +245,7 @@ def test_a_finished_run_switches_to_results_page(qtbot, panel: BirdNetPanel, sta
     assert "42" in panel.ui.summary_label.text()
 
 
-def test_completed_run_toasts_with_a_link_to_the_results(qtbot, panel: BirdNetPanel, state: Project, toasts):
+def test_completed_run_toasts_with_a_link_to_the_results(qtbot, panel: AnalysisPanel, state: Project, toasts):
     _finish(qtbot, panel, _make_completed_outcome(state, count=1234))
 
     [(kind, _title, text, kwargs)] = toasts
@@ -259,10 +259,10 @@ def test_completed_run_toasts_with_a_link_to_the_results(qtbot, panel: BirdNetPa
 
 
 def test_a_failed_run_toasts_an_error_and_stays_on_the_panel_until_the_next_run(
-    qtbot, panel: BirdNetPanel, state: Project, monkeypatch, toasts
+    qtbot, panel: AnalysisPanel, state: Project, monkeypatch, toasts
 ):
     alerted: list[object] = []
-    monkeypatch.setattr("pam_analyzer.ui.panels.birdnet_panel.QApplication.alert", lambda w, *_a: alerted.append(w))
+    monkeypatch.setattr("pam_analyzer.ui.panels.analysis_panel.QApplication.alert", lambda w, *_a: alerted.append(w))
     _run(qtbot, panel, AnalysisRunResult(status=RunStatus.FAILED, error="out of memory"))
 
     assert [t[:3] for t in toasts] == [("error", "Analysis failed", "out of memory")]
@@ -293,11 +293,11 @@ def questions(monkeypatch):
         asked.append(args)
         return answers[0]
 
-    monkeypatch.setattr(birdnet_panel, "ask_application_modal", question)
+    monkeypatch.setattr(analysis_panel, "ask_application_modal", question)
     return asked, answers
 
 
-def test_the_replace_reviews_question_is_application_modal(qtbot, panel: BirdNetPanel) -> None:
+def test_the_replace_reviews_question_is_application_modal(qtbot, panel: AnalysisPanel) -> None:
     """No detection can be edited while it is open, so the count the user agrees to stays exact."""
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
@@ -315,12 +315,12 @@ def test_the_replace_reviews_question_is_application_modal(qtbot, panel: BirdNet
     assert seen == [(Qt.WindowModality.ApplicationModal, "Run anyway?")]
 
 
-def _select_campaign(panel: BirdNetPanel, name: str) -> None:
+def _select_campaign(panel: AnalysisPanel, name: str) -> None:
     panel.ui.campaign_combo.setCurrentIndex(panel.ui.campaign_combo.findText(name))
 
 
 def test_run_over_reviewed_detections_asks_first_and_cancel_keeps_them(
-    panel: BirdNetPanel, project_and_campaigns, questions
+    panel: AnalysisPanel, project_and_campaigns, questions
 ):
     _, campaigns = project_and_campaigns
     _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, ["true", "", "false"])
@@ -337,7 +337,7 @@ def test_run_over_reviewed_detections_asks_first_and_cancel_keeps_them(
     _assert_idle_controls(panel, DEFAULT_MODEL_KEY)
 
 
-def test_no_campaigns_run_leaves_the_controls_idle(panel: BirdNetPanel, services: Services):
+def test_no_campaigns_run_leaves_the_controls_idle(panel: AnalysisPanel, services: Services):
     infos: list[str] = []
     services.notifier.info.connect(lambda _title, text: infos.append(text))
     # The combo has campaigns to offer, but none is selected
@@ -349,7 +349,7 @@ def test_no_campaigns_run_leaves_the_controls_idle(panel: BirdNetPanel, services
     _assert_idle_controls(panel, DEFAULT_MODEL_KEY)
 
 
-def test_stop_disables_the_button_until_the_run_ends(qtbot, missing_panel: BirdNetPanel):
+def test_stop_disables_the_button_until_the_run_ends(qtbot, missing_panel: AnalysisPanel):
     button = missing_panel.ui.run_button
 
     button.click()
@@ -368,7 +368,7 @@ def test_stop_disables_the_button_until_the_run_ends(qtbot, missing_panel: BirdN
     _assert_idle_controls(missing_panel, DEFAULT_MODEL_KEY)
 
 
-def test_campaign_change_during_a_run_keeps_stop_enabled(qtbot, services, missing_panel: BirdNetPanel):
+def test_campaign_change_during_a_run_keeps_stop_enabled(qtbot, services, missing_panel: AnalysisPanel):
     button = missing_panel.ui.run_button
     button.click()
 
@@ -383,7 +383,7 @@ def test_campaign_change_during_a_run_keeps_stop_enabled(qtbot, services, missin
 
 
 def test_run_over_reviewed_detections_runs_when_confirmed(
-    qtbot, panel: BirdNetPanel, project_and_campaigns, questions
+    qtbot, panel: AnalysisPanel, project_and_campaigns, questions
 ):
     _, campaigns = project_and_campaigns
     _write_reviewed_csv(campaigns[1].folder, DEFAULT_MODEL_KEY, ["uncertain"])
@@ -402,7 +402,7 @@ def test_run_over_reviewed_detections_runs_when_confirmed(
 
 
 def test_run_does_not_ask_without_reviews_of_the_selected_model(
-    qtbot, panel: BirdNetPanel, project_and_campaigns, questions
+    qtbot, panel: AnalysisPanel, project_and_campaigns, questions
 ):
     _, campaigns = project_and_campaigns
     _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, ["", ""])
@@ -420,7 +420,7 @@ def test_run_does_not_ask_without_reviews_of_the_selected_model(
 
 
 def test_run_saves_pending_detection_edits_before_asking_about_reviews(
-    qtbot, panel: BirdNetPanel, state: Project, project_and_campaigns, questions
+    qtbot, panel: AnalysisPanel, state: Project, project_and_campaigns, questions
 ):
     _, campaigns = project_and_campaigns
     _write_reviewed_csv(campaigns[0].folder, DEFAULT_MODEL_KEY, ["", ""])
@@ -438,7 +438,7 @@ def test_run_saves_pending_detection_edits_before_asking_about_reviews(
 
 @pytest.mark.usefixtures("short_save_delays")
 def test_run_is_refused_while_detection_edits_cannot_be_saved(
-    qtbot, panel: BirdNetPanel, services: Services, state: Project, project_and_campaigns, questions, monkeypatch
+    qtbot, panel: AnalysisPanel, services: Services, state: Project, project_and_campaigns, questions, monkeypatch
 ):
     def fail(_store: DetectionStore) -> int:
         raise PermissionError("read-only")
@@ -461,7 +461,7 @@ def test_run_is_refused_while_detection_edits_cannot_be_saved(
     assert errors == [("Could not save detection edits", "read-only"), (REFUSAL_TITLE, FLUSH_REFUSAL)]
 
 
-def test_cancelled_run_still_shows_completed_campaigns(qtbot, panel: BirdNetPanel, state: Project):
+def test_cancelled_run_still_shows_completed_campaigns(qtbot, panel: AnalysisPanel, state: Project):
     """A cancelled run must surface the campaigns that finished before the
     cancel. Their CSVs are already on disk, so the panel shows the results
     page, not a blank idle page. Regression test for the original bug: a
@@ -476,7 +476,7 @@ def test_cancelled_run_still_shows_completed_campaigns(qtbot, panel: BirdNetPane
     assert "7" in panel.ui.summary_label.text()
 
 
-def test_cancelled_before_any_csv_returns_to_idle(qtbot, panel: BirdNetPanel, state: Project):
+def test_cancelled_before_any_csv_returns_to_idle(qtbot, panel: AnalysisPanel, state: Project):
     """A cancel before any campaign wrote a CSV (and nothing on disk from a
     prior run) drops back to the idle page rather than lingering on progress.
     """
@@ -490,7 +490,7 @@ def test_cancelled_before_any_csv_returns_to_idle(qtbot, panel: BirdNetPanel, st
 
 
 def test_finished_run_leaves_the_progress_page_before_the_refresh_lands(
-    qtbot, panel: BirdNetPanel, state: Project
+    qtbot, panel: AnalysisPanel, state: Project
 ):
     """The previous results show at once, and the refresh then adds the new run's CSV."""
     _finish(qtbot, panel, _make_completed_outcome(state, count=7))
@@ -510,7 +510,7 @@ def test_finished_run_leaves_the_progress_page_before_the_refresh_lands(
 
 def test_loads_previous_results_from_disk(qtbot, services, tmp_path: Path, load_project, make_panel):
     """Opening a project that already has detection CSVs should surface them
-    in the BirdNET panel without the user re-running analysis."""
+    in the Analysis panel without the user re-running analysis."""
     proj = ProjectSettings(folder=tmp_path / "loaded")
     proj.save()
 
@@ -619,9 +619,9 @@ def _row(campaign: str, default: str, alt: str) -> list[str]:
     return [campaign, *(counts[key] for key in _SHIPPED_KEYS)]
 
 
-def _table(panel: BirdNetPanel) -> list[list[str]]:
+def _table(panel: AnalysisPanel) -> list[list[str]]:
     """The results header and rows as shown, in the view's sort order."""
-    model = panel._results_model
+    model = panel._inventory_model
     header = [model.headerData(c, Qt.Orientation.Horizontal) for c in range(model.columnCount())]
     rows = [[model.index(r, c).data() for c in range(model.columnCount())] for r in range(model.rowCount())]
     return [header, *rows]
@@ -636,7 +636,7 @@ def _write_csv(folder: Path, model_key: str, rows: int) -> Path:
 
 
 @pytest.fixture
-def two_model_panel(qtbot, tmp_path: Path, load_project, make_panel) -> BirdNetPanel:
+def two_model_panel(qtbot, tmp_path: Path, load_project, make_panel) -> AnalysisPanel:
     """beta analyzed with both models, alpha only with the default one."""
     folder = tmp_path / "pivot"
     ProjectSettings(folder=folder).save()
@@ -649,7 +649,7 @@ def two_model_panel(qtbot, tmp_path: Path, load_project, make_panel) -> BirdNetP
     return panel
 
 
-def test_results_show_one_row_per_campaign_and_a_column_per_model(two_model_panel: BirdNetPanel):
+def test_results_show_one_row_per_campaign_and_a_column_per_model(two_model_panel: AnalysisPanel):
     keys = sorted([DEFAULT_MODEL_KEY, ALT_MODEL_KEY])
     counts = {"alpha": {DEFAULT_MODEL_KEY: "10", ALT_MODEL_KEY: "-"}, "beta": {DEFAULT_MODEL_KEY: "9", ALT_MODEL_KEY: "2"}}
     assert _table(two_model_panel) == [
@@ -659,7 +659,7 @@ def test_results_show_one_row_per_campaign_and_a_column_per_model(two_model_pane
     assert two_model_panel.ui.summary_label.text() == "21 detections, 3 CSV files"
 
 
-def test_a_campaign_not_analyzed_with_a_model_has_no_path(two_model_panel: BirdNetPanel):
+def test_a_campaign_not_analyzed_with_a_model_has_no_path(two_model_panel: AnalysisPanel):
     dash = _cell(two_model_panel, 0, ALT_MODEL_KEY)
     assert dash.data() == "-"
     assert dash.data(PATH_ROLE) is None
@@ -667,20 +667,20 @@ def test_a_campaign_not_analyzed_with_a_model_has_no_path(two_model_panel: BirdN
     assert two_model_panel._results_menu(dash) is None
 
 
-def test_results_sort_counts_as_numbers(two_model_panel: BirdNetPanel):
+def test_results_sort_counts_as_numbers(two_model_panel: AnalysisPanel):
     column = _cell(two_model_panel, 0, DEFAULT_MODEL_KEY).column()
     two_model_panel.ui.results_table.sortByColumn(column, Qt.SortOrder.DescendingOrder)
     # As text, "9" would sort above "10"
     assert [_cell(two_model_panel, r, DEFAULT_MODEL_KEY).data() for r in range(2)] == ["10", "9"]
 
 
-def test_a_refresh_keeps_the_users_sort(qtbot, two_model_panel: BirdNetPanel):
+def test_a_refresh_keeps_the_users_sort(qtbot, two_model_panel: AnalysisPanel):
     two_model_panel.ui.results_table.sortByColumn(0, Qt.SortOrder.DescendingOrder)
     two_model_panel._render_analysis_inventory()
     assert [row[0] for row in _table(two_model_panel)[1:]] == ["beta", "alpha"]
 
 
-def test_results_menu_opens_the_campaign_folder_or_the_models_csv(two_model_panel: BirdNetPanel, monkeypatch):
+def test_results_menu_opens_the_campaign_folder_or_the_models_csv(two_model_panel: AnalysisPanel, monkeypatch):
     opened: list[Path] = []
     monkeypatch.setattr(two_model_panel, "_open_path", opened.append)
     beta_cells = (_cell(two_model_panel, 1, "Campaign"), _cell(two_model_panel, 1, ALT_MODEL_KEY))
@@ -694,33 +694,33 @@ def test_results_menu_opens_the_campaign_folder_or_the_models_csv(two_model_pane
     assert opened == [beta, beta / f"detections-{ALT_MODEL_KEY}.csv"]
 
 
-def _menu_action(panel: BirdNetPanel, index: QModelIndex, label: str) -> QAction:
+def _menu_action(panel: AnalysisPanel, index: QModelIndex, label: str) -> QAction:
     menu = panel._results_menu(index)
     assert menu is not None
     [action] = [a for a in menu.actions() if a.text() == label]
     return action
 
 
-def _cell(panel: BirdNetPanel, row: int, header: str) -> QModelIndex:
+def _cell(panel: AnalysisPanel, row: int, header: str) -> QModelIndex:
     """The results cell of row, in view order, under the column header."""
-    return panel._results_model.index(row, _table(panel)[0].index(header))
+    return panel._inventory_model.index(row, _table(panel)[0].index(header))
 
 
-def test_the_campaign_menu_offers_no_trash(two_model_panel: BirdNetPanel):
-    menu = two_model_panel._results_menu(two_model_panel._results_model.index(1, 0))
+def test_the_campaign_menu_offers_no_trash(two_model_panel: AnalysisPanel):
+    menu = two_model_panel._results_menu(two_model_panel._inventory_model.index(1, 0))
     assert menu is not None
     assert [a.text() for a in menu.actions()] == ["Open Folder"]
 
 
 def test_trashing_a_csv_asks_with_its_reviews_and_clears_its_cell(
-    qtbot, two_model_panel: BirdNetPanel, trashed: list[Path], monkeypatch
+    qtbot, two_model_panel: AnalysisPanel, trashed: list[Path], monkeypatch
 ):
     folder = two_model_panel._project.folder
     assert folder is not None
     csv_path = folder / "beta" / f"detections-{ALT_MODEL_KEY}.csv"
     csv_path.write_text("Species,Confidence,Verified\nRobin,0.9,yes\nWren,0.8,\n", encoding="utf-8")
     asked: list[str] = []
-    monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda _p, _title, text: asked.append(text) or True)
+    monkeypatch.setattr(analysis_panel, "ask_application_modal", lambda _p, _title, text: asked.append(text) or True)
 
     with qtbot.waitSignal(two_model_panel._inventory.analysisChanged, timeout=5000):
         _menu_action(two_model_panel, _cell(two_model_panel, 1, ALT_MODEL_KEY), "Move CSV to Trash…").trigger()
@@ -730,9 +730,9 @@ def test_trashing_a_csv_asks_with_its_reviews_and_clears_its_cell(
     assert _cell(two_model_panel, 1, ALT_MODEL_KEY).data() == "-"
 
 
-def test_cancelling_the_trash_question_keeps_the_csv(two_model_panel: BirdNetPanel, trashed: list[Path], monkeypatch):
+def test_cancelling_the_trash_question_keeps_the_csv(two_model_panel: AnalysisPanel, trashed: list[Path], monkeypatch):
     asked: list[str] = []
-    monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda _p, _title, text: asked.append(text) is not None)
+    monkeypatch.setattr(analysis_panel, "ask_application_modal", lambda _p, _title, text: asked.append(text) is not None)
 
     _menu_action(two_model_panel, _cell(two_model_panel, 1, ALT_MODEL_KEY), "Move CSV to Trash…").trigger()
 
@@ -741,8 +741,8 @@ def test_cancelling_the_trash_question_keeps_the_csv(two_model_panel: BirdNetPan
     assert trashed == []
 
 
-def test_a_csv_that_cannot_be_trashed_toasts(two_model_panel: BirdNetPanel, no_trash: None, monkeypatch, toasts):
-    monkeypatch.setattr(birdnet_panel, "ask_application_modal", lambda *_args: True)
+def test_a_csv_that_cannot_be_trashed_toasts(two_model_panel: AnalysisPanel, no_trash: None, monkeypatch, toasts):
+    monkeypatch.setattr(analysis_panel, "ask_application_modal", lambda *_args: True)
 
     _menu_action(two_model_panel, _cell(two_model_panel, 1, ALT_MODEL_KEY), "Move CSV to Trash…").trigger()
 
@@ -751,18 +751,18 @@ def test_a_csv_that_cannot_be_trashed_toasts(two_model_panel: BirdNetPanel, no_t
     ]
 
 
-def test_a_campaign_without_csvs_has_a_row_of_dashes(qtbot, panel: BirdNetPanel, state: Project):
+def test_a_campaign_without_csvs_has_a_row_of_dashes(qtbot, panel: AnalysisPanel, state: Project):
     _finish(qtbot, panel, _make_completed_outcome(state, count=5))
     assert _table(panel) == [["Campaign", *_SHIPPED_KEYS], _row("alpha", "5", "-"), _row("beta", "-", "-")]
     assert panel.ui.summary_label.text() == "5 detections, 1 CSV file"
 
 
-def test_a_created_campaign_gets_a_row_at_once(two_model_panel: BirdNetPanel):
+def test_a_created_campaign_gets_a_row_at_once(two_model_panel: AnalysisPanel):
     two_model_panel._project.campaigns.create("gamma", FilterMode.LIST, None, "", "")
     assert _table(two_model_panel)[1:] == [_row("alpha", "10", "-"), _row("beta", "9", "2"), _row("gamma", "-", "-")]
 
 
-def test_a_deleted_campaign_leaves_the_table_and_the_totals(qtbot, two_model_panel: BirdNetPanel):
+def test_a_deleted_campaign_leaves_the_table_and_the_totals(qtbot, two_model_panel: AnalysisPanel):
     campaigns = two_model_panel._project.campaigns
     with qtbot.waitSignal(two_model_panel._inventory.analysisChanged, timeout=5000):
         campaigns.delete(campaigns.campaign(campaigns.row_of("beta")))
@@ -771,15 +771,15 @@ def test_a_deleted_campaign_leaves_the_table_and_the_totals(qtbot, two_model_pan
     assert two_model_panel.ui.summary_label.text() == "10 detections, 1 CSV file"
 
 
-def test_a_renamed_campaign_keeps_its_counts(qtbot, two_model_panel: BirdNetPanel):
+def test_a_renamed_campaign_keeps_its_counts(qtbot, two_model_panel: AnalysisPanel):
     campaigns = two_model_panel._project.campaigns
     with qtbot.waitSignal(two_model_panel._inventory.analysisChanged, timeout=5000):
         campaigns.rename(campaigns.campaign(campaigns.row_of("beta")), "delta")
     assert _table(two_model_panel)[1:] == [_row("alpha", "10", "-"), _row("delta", "9", "2")]
 
 
-def test_double_clicking_a_result_activates_its_campaign(qtbot, two_model_panel: BirdNetPanel):
-    index = two_model_panel._results_model.index(1, 1)
+def test_double_clicking_a_result_activates_its_campaign(qtbot, two_model_panel: AnalysisPanel):
+    index = two_model_panel._inventory_model.index(1, 1)
     # An editable item would open an editor on double-click instead
     assert not index.flags() & Qt.ItemFlag.ItemIsEditable
     with qtbot.waitSignal(two_model_panel.campaignActivated) as signal:
@@ -788,7 +788,7 @@ def test_double_clicking_a_result_activates_its_campaign(qtbot, two_model_panel:
 
 
 def test_project_switch_clears_stale_results(
-    qtbot, panel: BirdNetPanel, state: Project, tmp_path: Path, load_project
+    qtbot, panel: AnalysisPanel, state: Project, tmp_path: Path, load_project
 ):
     """Opening a different project must drop the previous project's results.
 
@@ -806,11 +806,11 @@ def test_project_switch_clears_stale_results(
 
     assert panel._inventory.analysis.campaigns == ()
     assert panel.ui.status_stack.currentIndex() == 0  # page_idle
-    assert panel._results_model.rowCount() == 0
+    assert panel._inventory_model.rowCount() == 0
     assert panel.ui.summary_label.text() == ""
 
 
-def test_model_combo_lists_both_engines(panel: BirdNetPanel):
+def test_model_combo_lists_both_engines(panel: AnalysisPanel):
     combo = panel.ui.model_combo
     assert [combo.itemData(i) for i in range(combo.count())] == [
         DEFAULT_MODEL_KEY,
@@ -820,7 +820,7 @@ def test_model_combo_lists_both_engines(panel: BirdNetPanel):
     assert panel.ui.run_button.text() == f"Run {DEFAULT_MODEL_KEY}"
 
 
-def test_selecting_a_model_switches_runner_and_persists(panel: BirdNetPanel, project_and_campaigns):
+def test_selecting_a_model_switches_runner_and_persists(panel: AnalysisPanel, project_and_campaigns):
     """Picking an engine has to survive reopening the project.
 
     The panel writes the choice straight to the project TOML rather than to
@@ -835,7 +835,7 @@ def test_selecting_a_model_switches_runner_and_persists(panel: BirdNetPanel, pro
     assert ProjectSettings.load(proj.folder).analysis_model == ALT_MODEL_KEY
 
 
-def _choose_model(panel: BirdNetPanel, key: str) -> None:
+def _choose_model(panel: AnalysisPanel, key: str) -> None:
     """Pick a model as the user does, which emits activated as well."""
     index = panel.ui.model_combo.findData(key)
     panel.ui.model_combo.setCurrentIndex(index)
@@ -843,7 +843,7 @@ def _choose_model(panel: BirdNetPanel, key: str) -> None:
 
 
 def test_invariant_3_a_model_selected_by_code_writes_no_settings(
-    qtbot, panel: BirdNetPanel, project_and_campaigns, tmp_path: Path, services, load_project
+    qtbot, panel: AnalysisPanel, project_and_campaigns, tmp_path: Path, services, load_project
 ):
     """Restoring a project's model, or any other programmatic selection, renders it but saves nothing."""
     proj, _ = project_and_campaigns
@@ -891,7 +891,7 @@ def _snap(phase: str, done: int, total: int, detail: str | None = None) -> Analy
     )
 
 
-def test_model_caption_shows_selected_runner(panel: BirdNetPanel):
+def test_model_caption_shows_selected_runner(panel: AnalysisPanel):
     assert f'href="https://example.org/{DEFAULT_MODEL_KEY}"' in panel.ui.model_caption_label.text()
     combo = panel.ui.model_combo
     combo.setCurrentIndex(combo.findData(ALT_MODEL_KEY))
@@ -905,13 +905,13 @@ def test_info_panel_not_downloaded_status(qtbot, state: Project, analysis_runner
     assert p._model_status.status_label.text() == "Model not downloaded (5 MB)"
 
 
-def test_run_download_updates_the_progress_page(panel: BirdNetPanel):
+def test_run_download_updates_the_progress_page(panel: AnalysisPanel):
     panel._on_install_progress(InstallProgress(3 * _MB, 10 * _MB))
     assert panel.ui.progress_label.text() == f"Downloading {DEFAULT_MODEL_KEY} model  ·  3 / 10 MB"
     assert (panel.ui.progress_bar.value(), panel.ui.progress_bar.maximum()) == (3, 10)
 
 
-def test_info_refreshes_after_run(qtbot, panel: BirdNetPanel):
+def test_info_refreshes_after_run(qtbot, panel: AnalysisPanel):
     runner = _fake_runner(panel)
     runner.download_bytes = 5 * _MB
     panel._refresh_model_status()
@@ -920,7 +920,7 @@ def test_info_refreshes_after_run(qtbot, panel: BirdNetPanel):
     assert panel._model_status.status_label.text() == ""
 
 
-def test_progress_page_prepares_once_the_run_download_completes(panel: BirdNetPanel):
+def test_progress_page_prepares_once_the_run_download_completes(panel: AnalysisPanel):
     panel._on_install_progress(InstallProgress(3 * _MB, 10 * _MB))
     panel._on_install_progress(InstallProgress(10 * _MB, 10 * _MB))
     assert panel.ui.progress_label.text() == "Preparing…"
@@ -946,15 +946,15 @@ def missing_panel(qtbot, state: Project, project_and_campaigns, load_project, se
     p.deleteLater()
 
 
-def _status(panel: BirdNetPanel) -> str:
+def _status(panel: AnalysisPanel) -> str:
     return panel._model_status.status_label.text()
 
 
-def _select(panel: BirdNetPanel, key: str) -> None:
+def _select(panel: AnalysisPanel, key: str) -> None:
     panel.ui.model_combo.setCurrentIndex(panel.ui.model_combo.findData(key))
 
 
-def test_download_link_downloads_in_the_background(qtbot, missing_panel: BirdNetPanel):
+def test_download_link_downloads_in_the_background(qtbot, missing_panel: AnalysisPanel):
     missing_panel._model_status.downloadRequested.emit()
     qtbot.waitUntil(lambda: _status(missing_panel) == "Downloading model 3 / 10 MB", timeout=5000)
     assert missing_panel.ui.model_combo.isEnabled()
@@ -964,7 +964,7 @@ def test_download_link_downloads_in_the_background(qtbot, missing_panel: BirdNet
     assert missing_panel._model_status.action_button.isHidden()
 
 
-def test_switching_engines_keeps_each_download_running(qtbot, missing_panel: BirdNetPanel):
+def test_switching_engines_keeps_each_download_running(qtbot, missing_panel: AnalysisPanel):
     missing_panel._model_status.downloadRequested.emit()
     qtbot.waitUntil(lambda: _status(missing_panel) == "Downloading model 3 / 10 MB", timeout=5000)
     _select(missing_panel, ALT_MODEL_KEY)
@@ -976,7 +976,7 @@ def test_switching_engines_keeps_each_download_running(qtbot, missing_panel: Bir
     assert missing_panel._model_install.install_progress(ALT_MODEL_KEY) == (3 * _MB, 10 * _MB)
 
 
-def test_cancel_link_stops_the_download(qtbot, missing_panel: BirdNetPanel):
+def test_cancel_link_stops_the_download(qtbot, missing_panel: AnalysisPanel):
     missing_panel._model_status.downloadRequested.emit()
     qtbot.waitUntil(lambda: _status(missing_panel) == "Downloading model 3 / 10 MB", timeout=5000)
     missing_panel._model_status.cancelRequested.emit()
@@ -984,7 +984,7 @@ def test_cancel_link_stops_the_download(qtbot, missing_panel: BirdNetPanel):
     assert missing_panel._model_install.install_progress(DEFAULT_MODEL_KEY) is None
 
 
-def test_failed_download_toasts_and_offers_the_link_again(qtbot, missing_panel: BirdNetPanel, toasts):
+def test_failed_download_toasts_and_offers_the_link_again(qtbot, missing_panel: AnalysisPanel, toasts):
     _fake_runner(missing_panel).download_error = "huggingface.co answered 503 Service Unavailable."
     missing_panel._model_status.downloadRequested.emit()
     _fake_runner(missing_panel).release.set()
@@ -997,7 +997,7 @@ def test_failed_download_toasts_and_offers_the_link_again(qtbot, missing_panel: 
     assert missing_panel._model_status.action_button.text() == "Download now"
 
 
-def test_run_takes_over_a_background_download(qtbot, missing_panel: BirdNetPanel):
+def test_run_takes_over_a_background_download(qtbot, missing_panel: AnalysisPanel):
     """Run cancels the background download and installs as its own first step, so Stop cancels it."""
     missing_panel._model_status.downloadRequested.emit()
     qtbot.waitUntil(lambda: _status(missing_panel) == "Downloading model 3 / 10 MB", timeout=5000)
@@ -1009,7 +1009,7 @@ def test_run_takes_over_a_background_download(qtbot, missing_panel: BirdNetPanel
     qtbot.waitUntil(lambda: not _busy(missing_panel), timeout=5000)
 
 
-def test_caption_has_licence_and_link(panel: BirdNetPanel):
+def test_caption_has_licence_and_link(panel: AnalysisPanel):
     info = panel._runner.model_info
     caption = panel.ui.model_caption_label.text()
     assert caption.startswith(f"{info.licence} · ")
@@ -1019,7 +1019,7 @@ def test_caption_has_licence_and_link(panel: BirdNetPanel):
     assert "/\u2060" in caption
 
 
-def test_running_downloads_are_named_for_the_quit_prompt(qtbot, missing_panel: BirdNetPanel, services):
+def test_running_downloads_are_named_for_the_quit_prompt(qtbot, missing_panel: AnalysisPanel, services):
     assert services.tasks.activity_labels() == ()
     missing_panel._model_status.downloadRequested.emit()
     assert services.tasks.activity_labels() == (f"{DEFAULT_MODEL_KEY} model model download",)

@@ -696,11 +696,11 @@ def test_an_activated_results_campaign_opens_examine_unless_the_tabs_are_locked(
     activity = services.tasks.begin_activity("analysis", scope=TaskScope.PROJECT, exclusive=True)
     assert activity is not None
     current = tabs.currentWidget()
-    window._birdnet_panel.campaignActivated.emit("alpha")
+    window._analysis_panel.campaignActivated.emit("alpha")
     assert tabs.currentWidget() is current
 
     activity.end()
-    window._birdnet_panel.campaignActivated.emit("alpha")
+    window._analysis_panel.campaignActivated.emit("alpha")
     assert tabs.currentWidget() is window._examine_panel
 
 
