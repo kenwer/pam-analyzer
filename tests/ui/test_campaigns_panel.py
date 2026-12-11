@@ -955,3 +955,14 @@ def test_dropped_species_lists_in_the_windows_ansi_code_page_are_read(panel: Cam
 
     assert panel._detail.ui.species_text.toPlainText() == "Buteo buteo_Mäusebussard\n"
     assert panel._detail.ui.must_have_text.toPlainText() == "Buteo buteo_Mäusebussard\n"
+
+
+def test_a_species_list_of_only_comments_cannot_be_saved(panel: CampaignsPanel):
+    panel._detail.open_new()
+    panel._detail.ui.name_edit.setText("beta")
+    panel._detail.ui.mode_list_radio.setChecked(True)
+    panel._detail.ui.species_text.setPlainText("# one scientific name per line\n")
+    assert not panel._detail.ui.save_button.isEnabled()
+
+    panel._detail.ui.species_text.setPlainText("# one scientific name per line\nParus major\n")
+    assert panel._detail.ui.save_button.isEnabled()

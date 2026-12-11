@@ -17,6 +17,7 @@
 - A failed analysis says what went wrong instead of calling itself cancelled.
 - An analysis that skips unreadable recordings says so when it finishes.
 - Detections saved again from Excel or LibreOffice load again.
+- A species list holding only comments no longer removes every detection.
 
 ## [0.12.1] - 2026-12-08
 ### Added

@@ -123,7 +123,7 @@ class SpeciesFilter:
         LIST mode yields one fixed set for every file. LOCATION mode computes a
         per-week set (the region's species for each week present, merged with
         the must-have list) so a run against week_NN folders filters each week
-        against its own seasonal list. Any other case (LIST with no text,
+        against its own seasonal list. Any other case (LIST with no species,
         LOCATION with no location) yields an empty filter that keeps every row.
 
         The per-week sets are computed eagerly here so a geo download happens
@@ -136,9 +136,8 @@ class SpeciesFilter:
         match, the user's lines and the region's species, speak the same one
         namespace.
         """
-        if self.mode == FilterMode.LIST and self.list_text:
-            fixed = resolve_names(species_list_lines(self.list_text))
-            return ResolvedSpeciesFilter(None, fixed, {}, frozenset())
+        if self.mode == FilterMode.LIST and (lines := species_list_lines(self.list_text)):
+            return ResolvedSpeciesFilter(None, resolve_names(lines), {}, frozenset())
         if self.mode == FilterMode.LOCATION and self.location is not None:
             lat, lon = self.location.latitude, self.location.longitude
             must_haves = resolve_names(species_list_lines(self.must_have_text))

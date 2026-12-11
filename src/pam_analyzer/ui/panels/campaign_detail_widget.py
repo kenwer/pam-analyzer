@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...domain import AudioInventory, Campaign, FilterMode, LatLon
+from ...domain.species_filter import species_list_lines
 from ...orchestrators import AudioImportOrchestrator
 from ...session import Project
 from ...widgets import MapPickerWidget
@@ -282,11 +283,11 @@ class CampaignDetailWidget(QWidget):
         if campaign.species_filter_mode == FilterMode.LOCATION and campaign.location is not None:
             loc = campaign.location
             summary = f"● Location  {format_location(loc)}"
-            must_have_count = sum(1 for line in self._must_have_text.splitlines() if line.strip())
+            must_have_count = len(species_list_lines(self._must_have_text))
             if must_have_count:
                 summary += f"  ·  +{must_have_count} must-have species"
             return summary
-        species_count = sum(1 for line in self._species_text.splitlines() if line.strip())
+        species_count = len(species_list_lines(self._species_text))
         if species_count:
             return f"● Species list  ·  {species_count} species"
         return "● Species list"
@@ -466,7 +467,7 @@ class CampaignDetailWidget(QWidget):
             return False
         if self.ui.mode_location_radio.isChecked():
             return self._location_set
-        return bool(self.ui.species_text.toPlainText().strip())
+        return bool(species_list_lines(self.ui.species_text.toPlainText()))
 
 
 def _dropped_folder_paths(mime_data: QMimeData) -> list[Path]:

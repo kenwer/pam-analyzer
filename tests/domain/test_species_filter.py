@@ -168,3 +168,11 @@ def test_list_file_saved_with_a_bom_keeps_its_first_species(tmp_path: Path) -> N
 
     assert listed.resolve([], _fake_region, _fake_resolve).fixed_allowed == {"Parus major", "Turdus merula"}
     assert located.resolve([], _fake_region, _fake_resolve).must_haves == {"Parus major"}
+
+
+def test_list_mode_with_only_comments_keeps_every_row() -> None:
+    """The campaign form accepts such a list, and counts its lines as species."""
+    resolved = SpeciesFilter(mode=FilterMode.LIST, list_text="# one scientific name per line\n").resolve(
+        [Path("a.wav")], _fake_region, _fake_resolve
+    )
+    assert resolved.allowed_for(Path("a.wav")) is None
