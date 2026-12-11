@@ -13,8 +13,7 @@ MIN_CONF_FLOOR = 0.10
 # the runner, because the domain layer must not depend on infrastructure.
 # The panel falls back to its first runner if a project names a key that no
 # longer ships, so this string going stale degrades gracefully.
-# TODO: Switch to BirdNET-3.0 once a birdnet release on PyPI includes it.
-DEFAULT_ANALYSIS_MODEL = "BirdNET-2.4"
+DEFAULT_ANALYSIS_MODEL = "BirdNET-3.0"
 
 # Model keys a later release of the same engine replaced, mapped to the key
 # that runs in their place. A project saved on the old key opens on its

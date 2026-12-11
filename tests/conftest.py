@@ -54,11 +54,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("BIRDNET_OFFLINE", "1")
 
 # The model key a run writes by default
-DEFAULT_MODEL_KEY = MODEL_KEY_V2_4
+DEFAULT_MODEL_KEY = MODEL_KEY_V3_0
 
 # The other engine the app ships. Tests whose subject is the model selector
 # or cross-engine CSV coexistence should name this one.
-ALT_MODEL_KEY = MODEL_KEY_V3_0
+ALT_MODEL_KEY = MODEL_KEY_V2_4
 FAKE_MODEL_INFO = ModelInfo("Fake 1.0", "https://example.org/fake", "CC0 1.0")
 
 # Keys the app can still read but no longer writes. Only tests whose subject

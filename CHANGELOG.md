@@ -3,6 +3,7 @@
 
 ## Unreleased
 ### Changed
+- New projects use BirdNET v3.0 by default.
 - Analysis no longer limits a window to its 50 highest-scoring species.
 - [Dev] Upgrade dependencies.
 

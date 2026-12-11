@@ -557,7 +557,7 @@ def test_panel_shows_csvs_from_models_no_longer_shipped(qtbot, services, tmp_pat
 
     assert panel.ui.summary_label.text() == "3 detections, 2 CSV files"
     # The shipped models keep their columns, the retired Perch 2.0 gets one for its CSV
-    assert _table(panel) == [["Campaign", DEFAULT_MODEL_KEY, ALT_MODEL_KEY, "Perch-2.0"], ["alpha", "1", "-", "2"]]
+    assert _table(panel) == [["Campaign", "BirdNET-2.4", "BirdNET-3.0", "Perch-2.0"], ["alpha", "1", "-", "2"]]
 
 
 def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Path, load_project, make_panel):
@@ -605,8 +605,18 @@ def test_fresh_run_keeps_legacy_model_csvs_visible(qtbot, services, tmp_path: Pa
 
     # Both CSVs are present: 2 BirdNET detections + 1 Perch = 3.
     assert panel.ui.status_stack.currentIndex() == 2  # page_results
-    assert _table(panel) == [["Campaign", DEFAULT_MODEL_KEY, ALT_MODEL_KEY, "Perch-2.0"], ["alpha", "2", "-", "1"]]
+    assert _table(panel) == [["Campaign", "BirdNET-2.4", "BirdNET-3.0", "Perch-2.0"], ["alpha", "2", "-", "1"]]
     assert panel.ui.summary_label.text() == "3 detections, 2 CSV files"
+
+
+# The panel sorts its model columns by key, whichever model is the default
+_SHIPPED_KEYS = sorted([DEFAULT_MODEL_KEY, ALT_MODEL_KEY])
+
+
+def _row(campaign: str, default: str, alt: str) -> list[str]:
+    """A results row given its default and alternate model counts, in column order."""
+    counts = {DEFAULT_MODEL_KEY: default, ALT_MODEL_KEY: alt}
+    return [campaign, *(counts[key] for key in _SHIPPED_KEYS)]
 
 
 def _table(panel: BirdNetPanel) -> list[list[str]]:
@@ -743,13 +753,13 @@ def test_a_csv_that_cannot_be_trashed_toasts(two_model_panel: BirdNetPanel, no_t
 
 def test_a_campaign_without_csvs_has_a_row_of_dashes(qtbot, panel: BirdNetPanel, state: Project):
     _finish(qtbot, panel, _make_completed_outcome(state, count=5))
-    assert _table(panel) == [["Campaign", DEFAULT_MODEL_KEY, ALT_MODEL_KEY], ["alpha", "5", "-"], ["beta", "-", "-"]]
+    assert _table(panel) == [["Campaign", *_SHIPPED_KEYS], _row("alpha", "5", "-"), _row("beta", "-", "-")]
     assert panel.ui.summary_label.text() == "5 detections, 1 CSV file"
 
 
 def test_a_created_campaign_gets_a_row_at_once(two_model_panel: BirdNetPanel):
     two_model_panel._project.campaigns.create("gamma", FilterMode.LIST, None, "", "")
-    assert _table(two_model_panel)[1:] == [["alpha", "10", "-"], ["beta", "9", "2"], ["gamma", "-", "-"]]
+    assert _table(two_model_panel)[1:] == [_row("alpha", "10", "-"), _row("beta", "9", "2"), _row("gamma", "-", "-")]
 
 
 def test_a_deleted_campaign_leaves_the_table_and_the_totals(qtbot, two_model_panel: BirdNetPanel):
@@ -765,7 +775,7 @@ def test_a_renamed_campaign_keeps_its_counts(qtbot, two_model_panel: BirdNetPane
     campaigns = two_model_panel._project.campaigns
     with qtbot.waitSignal(two_model_panel._inventory.analysisChanged, timeout=5000):
         campaigns.rename(campaigns.campaign(campaigns.row_of("beta")), "delta")
-    assert _table(two_model_panel)[1:] == [["alpha", "10", "-"], ["delta", "9", "2"]]
+    assert _table(two_model_panel)[1:] == [_row("alpha", "10", "-"), _row("delta", "9", "2")]
 
 
 def test_double_clicking_a_result_activates_its_campaign(qtbot, two_model_panel: BirdNetPanel):
