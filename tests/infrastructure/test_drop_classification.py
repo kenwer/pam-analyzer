@@ -7,24 +7,25 @@ emit at all). Telling them apart needs the axis of the model that actually
 ran, which for PerchRunner is not the BirdNET v3.0 axis it borrows for geo
 lookups and locale labels.
 
-The stub here drives the real _run_campaign row loop with a fake session, so
-no model is loaded and nothing is downloaded.
+The stub here runs a real campaign on a fake model, so no model is loaded
+and nothing is downloaded.
 """
 
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from pam_analyzer.domain import AnalysisSettings, Campaign, FilterMode
-from pam_analyzer.infrastructure.base_analysis_runner import BaseAnalysisRunner, ParsedRow
+from pam_analyzer.infrastructure.base_analysis_runner import BaseAnalysisRunner
+from pam_analyzer.infrastructure.campaign_detections import ParsedRow
 from pam_analyzer.infrastructure.model_store import ModelPackage
 from pam_analyzer.infrastructure.taxonomy_services import TaxonomyServices
 from tests.conftest import FAKE_MODEL_INFO
+from tests.infrastructure.fake_birdnet import FakeModel
 
 # The model's own axis is wider than the one it borrows for geo and locales,
 # which is exactly PerchRunner's situation.
@@ -52,22 +53,6 @@ class _FakeTaxonomy(TaxonomyServices):
         raise AssertionError("the geo lookup is stubbed")
 
 
-class _FakeResult:
-    def __init__(self, rows: list[str]) -> None:
-        self._rows = rows
-
-    def to_structured_array(self) -> list[dict[str, Any]]:
-        return [{"species_name": name} for name in self._rows]
-
-
-class _FakeSession:
-    def __init__(self, rows: list[str]) -> None:
-        self._rows = rows
-
-    def run(self, wav_files: list[Path]) -> _FakeResult:
-        return _FakeResult(self._rows)
-
-
 class _SilentProgress:
     def report(self, snapshot: Any) -> None:
         pass
@@ -77,45 +62,29 @@ class _SilentProgress:
 
 
 class _AxisStubRunner(BaseAnalysisRunner):
-    """Runs the real row loop over a fixed list of species names."""
+    """Runs a campaign whose one file a.wav scores a fixed list of species names."""
 
     model_key = "Stub-1.0"
     log_prefix = "stub"
     taxonomy = _FakeTaxonomy()
     package = ModelPackage(FAKE_MODEL_INFO, lambda: ())
 
-    def __init__(self, rows: list[str]) -> None:
-        self._rows = rows
+    def __init__(self, folder: Path, names: list[str]) -> None:
+        self._rows = [{"input": str(folder / "a.wav"), "species_name": name} for name in names]
 
     def _known_output_species(self) -> frozenset[str]:
         return _OWN_AXIS
 
     def _load_model(self) -> Any:
-        return object()
-
-    @contextmanager  # type: ignore[arg-type]
-    def _open_predict_session(self, model: Any, **kwargs: Any) -> Any:
-        yield _FakeSession(self._rows)
+        return FakeModel(self._rows)
 
     def _parse_row(self, raw_row: Any) -> ParsedRow:
         return ParsedRow(
-            file_path=Path("a.wav"),
             start_time=0.0,
             end_time=3.0,
             label=str(raw_row["species_name"]),
             confidence=0.9,
         )
-
-
-def _drop_counts(caplog: pytest.LogCaptureFixture) -> tuple[int, int]:
-    """(out-of-region, not-on-axis) as the run's drop summary reported them."""
-    for record in caplog.records:
-        if "species filter dropped" in str(record.msg):
-            assert isinstance(record.args, tuple)
-            _, _total, out_of_region, not_on_axis, _kept = record.args
-            assert isinstance(out_of_region, int) and isinstance(not_on_axis, int)
-            return out_of_region, not_on_axis
-    raise AssertionError("no drop-summary log record was emitted")
 
 
 def test_the_two_drop_reasons_are_counted_apart(
@@ -130,7 +99,7 @@ def test_the_two_drop_reasons_are_counted_apart(
     (tmp_path / "a.wav").write_bytes(b"")
     (tmp_path / "species_list.txt").write_text("Allowed bird\n", encoding="utf-8")
 
-    runner = _AxisStubRunner(["Allowed bird", "Known bird", "Sound event", "Typo bird"])
+    runner = _AxisStubRunner(tmp_path, ["Allowed bird", "Known bird", "Sound event", "Typo bird"])
     campaign = Campaign(name="c1", folder=tmp_path, species_filter_mode=FilterMode.LIST)
 
     with caplog.at_level(logging.INFO):
@@ -141,7 +110,7 @@ def test_the_two_drop_reasons_are_counted_apart(
             progress=_SilentProgress(),
         )
 
-    assert _drop_counts(caplog) == (2, 1)
+    assert "dropped 1 not on the model's axis, 2 out of region. 1 kept" in caplog.text
 
 
 def test_a_superseded_class_survives_an_allow_list_holding_only_the_canonical_name(
@@ -157,7 +126,7 @@ def test_a_superseded_class_survives_an_allow_list_holding_only_the_canonical_na
     (tmp_path / "a.wav").write_bytes(b"")
     (tmp_path / "species_list.txt").write_text("Thinornis dubius\n", encoding="utf-8")
 
-    runner = _AxisStubRunner(["Charadrius dubius"])
+    runner = _AxisStubRunner(tmp_path, ["Charadrius dubius"])
     campaign = Campaign(name="c1", folder=tmp_path, species_filter_mode=FilterMode.LIST)
 
     with caplog.at_level(logging.INFO):
@@ -169,4 +138,4 @@ def test_a_superseded_class_survives_an_allow_list_holding_only_the_canonical_na
         )
 
     assert result.campaigns[0].detection_count == 1
-    assert not any("species filter dropped" in str(r.msg) for r in caplog.records)
+    assert "dropped" not in caplog.text

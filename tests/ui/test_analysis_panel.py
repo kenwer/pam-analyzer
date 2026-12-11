@@ -11,6 +11,7 @@ from PySide6.QtGui import QAction
 
 from pam_analyzer.app.services import Services
 from pam_analyzer.domain import (
+    AnalysisPhase,
     AnalysisProgressSnapshot,
     AnalysisRunResult,
     Campaign,
@@ -879,7 +880,7 @@ def test_project_saved_with_an_unknown_model_falls_back(qtbot, services, tmp_pat
     assert ProjectSettings.load(folder).analysis_model == "Perch-2.0"
 
 
-def _snap(phase: str, done: int, total: int, detail: str | None = None) -> AnalysisProgressSnapshot:
+def _snap(phase: AnalysisPhase, done: int, total: int, detail: str | None = None) -> AnalysisProgressSnapshot:
     return AnalysisProgressSnapshot(
         campaign="",
         campaign_index=0,

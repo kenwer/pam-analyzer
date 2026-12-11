@@ -24,12 +24,12 @@ from pam_analyzer.domain import (
     RunStatus,
 )
 from pam_analyzer.domain.analysis_run_result import CampaignRunResult
-from pam_analyzer.infrastructure import base_analysis_runner
-from pam_analyzer.infrastructure.base_analysis_runner import BaseAnalysisRunner, _common_name, _SegmentRanker
+from pam_analyzer.infrastructure.base_analysis_runner import BaseAnalysisRunner
 from pam_analyzer.infrastructure.http_download import DownloadError
 from pam_analyzer.infrastructure.model_store import Artifact, ModelPackage
 from pam_analyzer.infrastructure.taxonomy_services import TaxonomyServices
 from tests.infrastructure.conftest import Route
+from tests.infrastructure.fake_birdnet import FakeModel
 
 _STUB_INFO = ModelInfo("Stub 1.0", "https://example.org", "CC0")
 
@@ -75,9 +75,6 @@ class _StubRunner(BaseAnalysisRunner):
         self.loaded = True
         self.events.append("load")
         return object()
-
-    def _open_predict_session(self, *args: Any, **kwargs: Any) -> Any:  # pragma: no cover
-        raise AssertionError("_run_campaign is stubbed, so no session is opened")
 
     def _run_campaign(self, campaign: Campaign, *_a: Any, **_k: Any) -> CampaignRunResult:
         if campaign.name == self._fail_on:
@@ -143,50 +140,6 @@ def test_failure_keeps_earlier_campaigns_and_carries_message(tmp_path: Path) -> 
     assert "boom in b" in result.error
 
 
-def test_ranks_count_up_within_one_segment() -> None:
-    ranker = _SegmentRanker()
-    seg = ("a.flac", 0.0)
-
-    assert ranker.rank_for(seg, "Turdus merula") == 1
-    assert ranker.rank_for(seg, "Parus major") == 2
-
-
-def test_ranks_restart_on_a_new_segment() -> None:
-    ranker = _SegmentRanker()
-
-    assert ranker.rank_for(("a.flac", 0.0), "Turdus merula") == 1
-    assert ranker.rank_for(("a.flac", 3.0), "Parus major") == 1
-
-
-def test_a_species_already_ranked_in_this_segment_is_refused() -> None:
-    """v3.0 carries Charadrius dubius and Thinornis dubius as separate
-    classes for one bird. Both canonicalise to Thinornis dubius, so the
-    second one to arrive must not produce a row.
-    """
-    ranker = _SegmentRanker()
-    seg = ("a.flac", 0.0)
-
-    assert ranker.rank_for(seg, "Thinornis dubius") == 1
-    assert ranker.rank_for(seg, "Thinornis dubius") is None
-
-
-def test_ranks_close_up_after_a_refusal() -> None:
-    """The refused row must not consume a rank, or the CSV shows a gap."""
-    ranker = _SegmentRanker()
-    seg = ("a.flac", 0.0)
-
-    assert ranker.rank_for(seg, "Thinornis dubius") == 1
-    assert ranker.rank_for(seg, "Thinornis dubius") is None
-    assert ranker.rank_for(seg, "Turdus merula") == 2
-
-
-def test_the_same_species_ranks_again_in_the_next_segment() -> None:
-    ranker = _SegmentRanker()
-
-    assert ranker.rank_for(("a.flac", 0.0), "Thinornis dubius") == 1
-    assert ranker.rank_for(("a.flac", 3.0), "Thinornis dubius") == 1
-
-
 _WEIGHTS = bytes(range(256)) * 8_000
 
 
@@ -246,30 +199,8 @@ def test_the_default_parse_splits_birdnets_label_format() -> None:
     assert (parsed.label, parsed.emitted_en) == ("Parus major", "Great Tit")
 
 
-def test_blank_locale_name_falls_back_like_a_missing_one() -> None:
-    """An entry present but empty must not blank out the Species column.
-
-    Label files are vendor data. locale_label_map keeps every entry with a
-    non-empty scientific name, so a line carrying no common name ('Sci_')
-    lands in the map as an empty string rather than being absent.
-    """
-    assert _common_name("Parus major", "Great Tit", {}) == "Great Tit"
-    assert _common_name("Parus major", "Great Tit", {"Parus major": ""}) == "Great Tit"
-
-
-def test_scientific_name_is_the_last_resort() -> None:
-    assert _common_name("Parus major", "", {"Parus major": ""}) == "Parus major"
-
-
-def test_the_label_map_wins_over_the_emitted_name() -> None:
-    """The map carries the reference taxonomy's name. The name a model prints
-    with a lumped class names the species as that model drew it.
-    """
-    assert _common_name("Acanthis flammea", "Hoary Redpoll", {"Acanthis flammea": "Redpoll"}) == "Redpoll"
-
-
 class _FakeTaxonomy(TaxonomyServices):
-    """The three taxonomy lookups _run_campaign makes, without any label download."""
+    """The three taxonomy lookups a campaign makes, without any label download."""
 
     def available_locales(self) -> tuple[str, ...]:
         return ("en_us",)
@@ -290,25 +221,8 @@ class _FakeTaxonomy(TaxonomyServices):
         return {}
 
 
-class _FakeSession:
-    def __init__(self, rows: list[dict[str, Any]]) -> None:
-        self._rows = rows
-
-    def __enter__(self) -> _FakeSession:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        pass
-
-    def run(self, files: list[Path]) -> _FakeSession:
-        return self
-
-    def to_structured_array(self) -> list[dict[str, Any]]:
-        return self._rows
-
-
 class _RowLoopRunner(BaseAnalysisRunner):
-    """Runs the real _run_campaign row loop over canned result rows."""
+    """Runs a real campaign over canned result rows."""
 
     model_key = "Stub-1.0"
     log_prefix = "stub"
@@ -316,14 +230,11 @@ class _RowLoopRunner(BaseAnalysisRunner):
     package = ModelPackage(_STUB_INFO, lambda: (), lambda: None)
 
     def __init__(self, rows: list[dict[str, Any]]) -> None:
-        self._rows = rows
+        self.model = FakeModel(rows)
         self.known_species_builds = 0
 
     def _load_model(self) -> Any:
-        return object()
-
-    def _open_predict_session(self, *args: Any, **kwargs: Any) -> Any:
-        return _FakeSession(self._rows)
+        return self.model
 
     def _known_output_species(self):
         self.known_species_builds += 1
@@ -361,28 +272,55 @@ class _DetailRecordingProgress(_CountingProgress):
         self.details.append((snapshot.phase, snapshot.phase_detail))
 
 
-def test_each_phase_tells_the_user_what_it_is_doing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(base_analysis_runner, "_PARSE_REPORT_EVERY", 2)
+def _campaign_with_audio(tmp_path: Path) -> tuple[Campaign, Path]:
     campaign = _campaigns(tmp_path, ["c1"])[0]
     audio = campaign.folder / "aru1" / "20260301_060000.wav"
     audio.parent.mkdir()
     audio.write_bytes(b"")
     campaign.write_species_filter("Parus major\n", "")
+    return campaign, audio
+
+
+def _rows(audio: Path, n: int) -> list[dict[str, Any]]:
     row = {"input": str(audio), "end_time": 3.0, "confidence": 0.5, "species_name": "Parus major_Great Tit"}
-    runner = _RowLoopRunner([{**row, "start_time": float(i)} for i in range(5)])
+    return [{**row, "start_time": float(i)} for i in range(n)]
+
+
+def test_each_phase_tells_the_user_what_it_is_doing(tmp_path: Path) -> None:
+    campaign, audio = _campaign_with_audio(tmp_path)
     progress = _DetailRecordingProgress()
 
-    _run(runner, [campaign], progress)
+    _run(_RowLoopRunner(_rows(audio, 5)), [campaign], progress)
 
     assert progress.details == [
         ("preparing", "Finding audio files"),
         ("preparing", "Reading the species list"),
         ("analyzing", "Starting workers"),
         ("analyzing", "Stopping workers"),
-        ("parsing", "Collecting results"),
-        ("parsing", "Filtering 0 / 5 results"),
-        ("parsing", "Filtering 2 / 5 results"),
-        ("parsing", "Filtering 4 / 5 results"),
-        ("parsing", "Saving 5 detections"),
+        ("saving", "Saving 5 detections"),
         ("done", None),
     ]
+
+
+def test_the_session_streams_files_instead_of_keeping_a_combined_result(tmp_path: Path) -> None:
+    """A combined result pads every file to the longest one in the campaign."""
+    campaign, audio = _campaign_with_audio(tmp_path)
+    runner = _RowLoopRunner(_rows(audio, 1))
+
+    _run(runner, [campaign], _CountingProgress())
+
+    (session,) = runner.model.sessions
+    assert session.options["keep_result"] is False
+    assert callable(session.options["on_file_complete"])
+
+
+def test_a_failing_file_callback_fails_the_campaign_with_its_own_error(tmp_path: Path) -> None:
+    """Not a cancel: the user did not press Stop, and the error names the bug."""
+    campaign, audio = _campaign_with_audio(tmp_path)
+    rows = [{k: v for k, v in row.items() if k != "confidence"} for row in _rows(audio, 1)]
+
+    result = _run(_RowLoopRunner(rows), [campaign], _CountingProgress())
+
+    assert result.status is RunStatus.FAILED
+    assert result.error is not None
+    assert "KeyError" in result.error

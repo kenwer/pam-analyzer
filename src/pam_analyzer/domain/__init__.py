@@ -1,4 +1,5 @@
 from .analysis import (
+    AnalysisPhase,
     AnalysisProgress,
     AnalysisProgressSnapshot,
     AnalysisRunner,
@@ -53,6 +54,7 @@ from .values import (
 )
 
 __all__ = [
+    "AnalysisPhase",
     "AnalysisProgress",
     "AnalysisProgressSnapshot",
     "AnalysisInventory",

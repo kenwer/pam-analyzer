@@ -7,6 +7,7 @@
 - New projects use BirdNET v3.0 by default.
 - Analysis no longer limits a window to its 50 highest-scoring species.
 - Location mode for BirdNET v3.0 and Perch uses the BirdNET geo model 4.0.
+- [Dev] To save RAM, analysis collects results one file at a time.
 - [Dev] Upgrade dependencies.
 
 ## [0.12.1] - 2026-12-08

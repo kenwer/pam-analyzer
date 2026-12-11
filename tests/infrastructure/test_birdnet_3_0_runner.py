@@ -15,6 +15,7 @@ framing live inside the birdnet library, so nothing here covers them.
 from __future__ import annotations
 
 import csv as _csv
+import logging
 import math
 from dataclasses import replace
 from pathlib import Path
@@ -35,8 +36,8 @@ from pam_analyzer.domain import (
     RunStatus,
     detection_schema,
 )
-from pam_analyzer.infrastructure.base_analysis_runner import ParsedRow
 from pam_analyzer.infrastructure.birdnet_3_0_runner import MODEL_KEY, Birdnet30Runner
+from pam_analyzer.infrastructure.campaign_detections import ParsedRow
 
 
 class _RecordingProgress:
@@ -306,16 +307,17 @@ def test_nonfinite_confidences_do_not_abort_the_campaign(tmp_path: Path, caplog:
     settings = AnalysisSettings(min_conf=0.001, overlap=0.0)
     campaign = Campaign(name="c1", folder=camp_dir, species_filter_mode=FilterMode.LIST)
 
-    result = _NanScoringRunner().run(
-        campaigns=[campaign],
-        settings=settings,
-        preferred_lang="en_us",
-        progress=_RecordingProgress(),
-    )
+    with caplog.at_level(logging.INFO):
+        result = _NanScoringRunner().run(
+            campaigns=[campaign],
+            settings=settings,
+            preferred_lang="en_us",
+            progress=_RecordingProgress(),
+        )
 
     assert result.status is RunStatus.COMPLETED
     # Proves rows reached the guard, not that the noise scored nothing.
-    assert "non-finite confidence" in caplog.text
+    assert " non-finite" in caplog.text
     camp = result.campaigns[0]
     assert camp.detection_count == 0
     # Header written, no data rows.

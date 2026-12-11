@@ -23,11 +23,9 @@ v2.4 prints with each label is only the fallback.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import AbstractContextManager
 from typing import Any, ClassVar
 
-from ..domain import AnalysisSettings, ModelInfo
+from ..domain import ModelInfo
 from . import birdnet_2_4_convert, birdnet_2_4_taxonomy, birdnet_3_0_taxonomy
 from .base_analysis_runner import BaseAnalysisRunner
 from .model_store import Artifact, ModelPackage
@@ -53,6 +51,22 @@ class Birdnet24Runner(BaseAnalysisRunner):
     scoring, and the confidence threshold. Writes
     <campaign>/detections-BirdNET-2.4.csv plus the per-week species-list
     TXT files via the base class.
+
+    It scores with the base class's BirdNET options. Unlike v3.0, v2.4 emits
+    raw logits, so apply_sigmoid=True is a real squashing step rather than a
+    pass-through. sigmoid_sensitivity=1.0 is the neutral setting and keeps
+    confidences comparable with what earlier releases of this app wrote.
+
+    v2.4 is sparser than v3.0 above a low threshold, which bounds the
+    result's width. Over the two campaigns Birdnet30Runner cites, at most 7
+    classes clear the min confidence slider's 0.10 floor in any one segment.
+
+    n_workers stays at the lib's default of one single-threaded worker per
+    physical core, the same split as v3.0. Since birdnet 1.6.0 such a worker
+    runs its batch one row at a time. On 246 files and 14 cores that
+    measured 501-517 seg/s at 5.2 GiB against 390-404 seg/s at 3.0 GiB for
+    half as many workers with two threads each, the split this runner used
+    before.
     """
 
     model_key: str = MODEL_KEY
@@ -82,52 +96,3 @@ class Birdnet24Runner(BaseAnalysisRunner):
         from .birdnet_2_4_onnx import load_acoustic
 
         return load_acoustic("en_us")
-
-    def _open_predict_session(
-        self,
-        model: Any,
-        *,
-        settings: AnalysisSettings,
-        files_total: int,
-        on_stats: Callable[[Any], None],
-    ) -> AbstractContextManager[Any]:
-        """Open the inference session for one campaign.
-
-        custom_species_list is intentionally None: the per-week allow-list is
-        applied as a post-filter on result rows instead. The lib's mask is
-        session-bound and cannot change between weeks, so a single session
-        plus row-level checks yields the same filtered output as one session
-        per week without the per-week model warmup.
-
-        Unlike v3.0, v2.4 emits raw logits, so apply_sigmoid=True is a real
-        squashing step rather than a pass-through. sigmoid_sensitivity=1.0 is
-        the neutral setting and keeps confidences comparable with what
-        earlier releases of this app wrote.
-
-        top_k=None, as on Birdnet30Runner, whose docstring explains how the
-        threshold bounds the lib's result tensor. v2.4 is sparser than v3.0
-        above a low threshold. Over the same two campaigns at most 7 classes
-        clear the min confidence slider's 0.10 floor in any one segment.
-
-        n_workers stays at the lib's default of one single-threaded worker per
-        physical core, the same split as v3.0. Since birdnet 1.6.0 such a worker
-        runs its batch one row at a time. On 246 files and 14 cores that
-        measured 501-517 seg/s at 5.2 GiB against 390-404 seg/s at 3.0 GiB for
-        half as many workers with two threads each, the split this runner used
-        before.
-        """
-        return model.predict_session(
-            default_confidence_threshold=settings.min_conf,
-            custom_species_list=None,
-            overlap_duration_s=settings.overlap,
-            top_k=None,
-            apply_sigmoid=True,
-            sigmoid_sensitivity=1.0,
-            n_producers=1,
-            n_workers=None,
-            batch_size=8,
-            show_stats="progress",
-            progress_callback=on_stats,
-            max_n_files=files_total,
-            device="CPU",
-        )

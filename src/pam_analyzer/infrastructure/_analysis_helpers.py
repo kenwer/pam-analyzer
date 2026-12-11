@@ -1,7 +1,7 @@
 """Supporting pieces for the analysis runner.
 
-File discovery, recording-time parsing, progress translation, worker sizing,
-and the per-week species-list TXT writer.
+File discovery, run-wide progress, worker sizing, and the per-week
+species-list TXT writer.
 
 Module-level functions rather than methods on the runner by design: nothing
 here touches per-run state, and keeping them as plain functions keeps them
@@ -10,10 +10,8 @@ callable from non-runner code (e.g. counting files before a run starts).
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 from ..domain import (
     AnalysisProgress,
@@ -45,30 +43,6 @@ def workers_for(threads_per_worker: int) -> int:
 
     cores = psutil.cpu_count(logical=False) or 1
     return max(1, cores // threads_per_worker)
-
-
-def emit_progress(
-    progress: AnalysisProgress,
-    *,
-    campaign: str,
-    campaign_index: int,
-    total_campaigns: int,
-    files_done: int,
-    files_total: int,
-    phase: str,
-    phase_detail: str | None = None,
-) -> None:
-    progress.report(
-        AnalysisProgressSnapshot(
-            campaign=campaign,
-            campaign_index=campaign_index,
-            total_campaigns=total_campaigns,
-            files_done=files_done,
-            files_total=files_total,
-            phase=phase,
-            phase_detail=phase_detail,
-        )
-    )
 
 
 class RunGlobalProgress:
@@ -152,52 +126,3 @@ def _format_species_lines(species: frozenset[str], must_haves: frozenset[str]) -
         else:
             lines.append(name)
     return "\n".join(lines) + "\n"
-
-
-def build_progress_callback(
-    progress: AnalysisProgress,
-    *,
-    campaign: str,
-    campaign_index: int,
-    total_campaigns: int,
-    files_total: int,
-    session_ref: list[Any],
-) -> Callable[[Any], None]:
-    """Bridge AcousticProgressStats from the lib to our snapshot port.
-
-    Approximates files_done from `stats.progress_pct` because the lib
-    reports progress in segments processed, not files. The lib's own
-    estimated time remaining is forwarded verbatim as `phase_detail` so the
-    UI can render an ETA in place of the per-file path we dropped when
-    moving to single-session inference.
-
-    The callback also serves as our cancellation hook: when the user clicks
-    Stop, is_cancelled() flips True and we tell the lib's session to wind
-    down, which makes session.run raise RuntimeError on exit.
-    """
-
-    def cb(stats: Any) -> None:
-        session = session_ref[0]
-        if progress.is_cancelled() and session is not None:
-            try:
-                session.cancel()
-            except RuntimeError:
-                # Session already torn down; nothing to do.
-                pass
-            return
-        files_done = min(
-            files_total, int(round(stats.progress_pct / 100.0 * files_total))
-        )
-        eta = stats.est_remaining_time_hhmmss
-        emit_progress(
-            progress,
-            campaign=campaign,
-            campaign_index=campaign_index,
-            total_campaigns=total_campaigns,
-            files_done=files_done,
-            files_total=files_total,
-            phase="analyzing",
-            phase_detail=(f"Campaign ETA {eta}" if eta else None),
-        )
-
-    return cb

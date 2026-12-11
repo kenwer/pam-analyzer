@@ -5,17 +5,16 @@ on the ONNX backend via the birdnet>=1.5 library. Audio I/O, 3 s window
 framing, batched inference, sigmoid scoring, and the confidence threshold
 all live inside the lib's predict_session pipeline. Per-campaign
 sequencing, progress reporting, species filtering, and CSV writing come
-from BaseAnalysisRunner, which also decodes the lib's 'Scientific_Common'
-result rows. This module supplies only loading and the predict session.
+from BaseAnalysisRunner and CampaignAnalysis. BaseAnalysisRunner also
+supplies BirdNET's scoring options and decodes the lib's
+'Scientific_Common' result rows, so this module supplies only loading.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import AbstractContextManager
 from typing import Any, ClassVar
 
-from ..domain import AnalysisSettings, ModelInfo
+from ..domain import ModelInfo
 from . import birdnet_3_0_taxonomy, birdnet_geo_4_0
 from .base_analysis_runner import BaseAnalysisRunner
 from .birdnet_lib_files import MODEL_PRECISION, model_artifact
@@ -44,6 +43,26 @@ class Birdnet30Runner(BaseAnalysisRunner):
     Loads the model once per run and reuses it across campaigns. Writes
     <campaign>/detections-<MODEL_KEY>.csv plus the per-week species-list
     TXT files.
+
+    It scores with the base class's BirdNET options. v3.0 bakes the sigmoid
+    into the ONNX graph, so apply_sigmoid=True is the lib's documented way of
+    saying 'return those probabilities unchanged' rather than a request for a
+    second squashing. sigmoid_sensitivity stays at 1.0, which leaves those
+    probabilities as the model emits them. apply_softmax is rejected
+    outright, because the raw logits a softmax would need are not exported.
+
+    The threshold bounds the result's width (see _predict_session). Over a
+    243-file February campaign and a 350-file dawn-chorus sample, at most
+    10 classes clear the min confidence slider's 0.10 floor in any one
+    segment, and at most 5 clear the 0.25 default. ProjectSettings raises
+    a lower min_conf to that floor, because the width keeps growing below
+    it: in the densest dawn segment 134 classes clear 0.01.
+
+    n_workers stays at the lib's default of one worker per physical core
+    (fewer if memory runs short), and the lib gives each session
+    cores // n_workers threads, so one each. v3.0 measured fastest that way,
+    losing about 20% on a cold machine when the same threads were regrouped
+    into fewer, wider workers.
     """
 
     model_key: str = MODEL_KEY
@@ -72,68 +91,4 @@ class Birdnet30Runner(BaseAnalysisRunner):
 
         return disable_in_workers(
             birdnet.load("acoustic", birdnet_3_0_taxonomy.VERSION, "onnx", lang="en_us", precision=MODEL_PRECISION)
-        )
-
-    def _open_predict_session(
-        self,
-        model: Any,
-        *,
-        settings: AnalysisSettings,
-        files_total: int,
-        on_stats: Callable[[Any], None],
-    ) -> AbstractContextManager[Any]:
-        """Open the inference session for one campaign.
-
-        custom_species_list is intentionally None: the per-week allow-list is
-        applied as a post-filter on result rows instead. The lib's mask is
-        session-bound and cannot change between weeks, so a single session plus
-        row-level checks yields the same filtered output as one session per
-        week without the per-week model warmup.
-
-        v3.0 bakes the sigmoid into the ONNX graph, so apply_sigmoid=True is
-        the lib's documented way of saying 'return those probabilities
-        unchanged' rather than a request for a second squashing.
-        sigmoid_sensitivity stays at 1.0, which leaves those probabilities
-        as the model emits them. apply_softmax is rejected outright, because
-        the raw logits a softmax would need are not exported.
-
-        top_k=None keeps every class that clears the threshold, on all three
-        runners. The lib's result tensor is shaped (n_files, n_segments, width)
-        at 7 bytes per slot, and the app hands it a whole campaign at once.
-        Since birdnet 1.7 width is the most classes that clear the threshold in
-        any one segment of the run, so the threshold bounds memory. Before
-        that, None meant one column per class, about 22.6 GB for v3.0 on a
-        6893-file campaign of 2-minute recordings, and the runners capped
-        top_k at 50.
-
-        No cap means nothing is cut before the per-week allow-list, which runs
-        as a post-filter in BaseAnalysisRunner. A cap could fill with
-        out-of-region names and drop an in-region species ranked below them.
-
-        Over a 243-file February campaign and a 350-file dawn-chorus sample, at
-        most 10 classes clear the min confidence slider's 0.10 floor in any one
-        segment, and at most 5 clear the 0.25 default. ProjectSettings raises
-        a lower min_conf to that floor, because the tensor keeps widening below
-        it: in the densest dawn segment 134 classes clear 0.01.
-
-        n_workers stays at the lib's default of one worker per physical core
-        (fewer if memory runs short), and the lib gives each session
-        cores // n_workers threads, so one each. v3.0 measured fastest that way,
-        losing about 20% on a cold machine when the same threads were regrouped
-        into fewer, wider workers. v2.4 keeps the same default.
-        """
-        return model.predict_session(
-            default_confidence_threshold=settings.min_conf,
-            custom_species_list=None,
-            overlap_duration_s=settings.overlap,
-            top_k=None,
-            apply_sigmoid=True,
-            sigmoid_sensitivity=1.0,
-            n_producers=1,
-            n_workers=None,
-            batch_size=8,
-            show_stats="progress",
-            progress_callback=on_stats,
-            max_n_files=files_total,
-            device="CPU",
         )

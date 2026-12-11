@@ -4,9 +4,9 @@ PerchRunner is an AnalysisRunner backed by Google's Perch v2, running on
 onnxruntime through the backend defined in perch_onnx. Audio I/O, resampling to
 32 kHz, 5 s window framing and batched inference all live inside the birdnet
 lib's predict_session pipeline. Per-campaign sequencing, species filtering and
-CSV writing come from BaseAnalysisRunner. This module supplies the three
-model-specific hooks plus the calibration that makes Perch's scores comparable
-with the BirdNET runners' output.
+CSV writing come from BaseAnalysisRunner and CampaignAnalysis. This module
+supplies the three model-specific hooks plus the calibration that makes
+Perch's scores comparable with the BirdNET runners' output.
 
 Two things set this runner apart from the BirdNET ones.
 
@@ -40,16 +40,14 @@ any name absent from the axis.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 from collections.abc import Set as AbstractSet
-from contextlib import AbstractContextManager
-from pathlib import Path
 from typing import Any, ClassVar
 
 from ..domain import AnalysisSettings, ModelInfo
 from . import birdnet_3_0_taxonomy, birdnet_geo_4_0
 from ._analysis_helpers import workers_for
-from .base_analysis_runner import BaseAnalysisRunner, ParsedRow
+from .base_analysis_runner import BaseAnalysisRunner
+from .campaign_detections import ParsedRow
 from .model_store import Artifact, ModelPackage
 
 # Hardcoded rather than derived from the model, because this string is part of
@@ -150,33 +148,18 @@ class PerchRunner(BaseAnalysisRunner):
 
         return load_acoustic()
 
-    def _open_predict_session(
-        self,
-        model: Any,
-        *,
-        settings: AnalysisSettings,
-        files_total: int,
-        on_stats: Callable[[Any], None],
-    ) -> AbstractContextManager[Any]:
-        """Open the inference session for one campaign.
-
-        custom_species_list is intentionally None: the per-week allow-list is
-        applied as a post-filter on result rows instead. The lib's mask is
-        session-bound and cannot change between weeks, so a single session plus
-        row-level checks yields the same filtered output as one session per
-        week without the per-week model warmup.
+    def _scoring_options(self, settings: AnalysisSettings) -> dict[str, Any]:
+        """Perch's scoring options.
 
         apply_sigmoid=False because the calibration this model needs is not a
         plain sigmoid. The threshold is translated into logit space here and
         the score is translated back in _parse_row, so the CSV still carries a
         0-1 Confidence.
 
-        top_k=None, as on Birdnet30Runner, whose docstring explains how the
-        threshold bounds the lib's result tensor. The calibrated logit puts far
-        fewer classes over a low threshold than BirdNET's sigmoid does. Over
-        the same two campaigns at most 4 clear the 0.25 default in any one
-        segment, and 31 clear 0.01 in the densest dawn segment, against 134
-        for v3.0.
+        The calibrated logit puts far fewer classes over a low threshold than
+        BirdNET's sigmoid does, which bounds the result's width. Over the same
+        two campaigns at most 4 clear the 0.25 default in any one segment, and
+        31 clear 0.01 in the densest dawn segment, against 134 for v3.0.
 
         n_workers is set rather than left at the lib's default of one worker
         per core, so that each worker's session gets THREADS_PER_WORKER threads.
@@ -188,20 +171,12 @@ class PerchRunner(BaseAnalysisRunner):
         session with one thread and runs each row of a batch on a thread of its
         own once the batch has a row per thread, which batch 2 now gets.
         """
-        return model.predict_session(
-            default_confidence_threshold=_perch_logit_threshold(settings.min_conf),
-            custom_species_list=None,
-            overlap_duration_s=settings.overlap,
-            top_k=None,
-            apply_sigmoid=False,
-            n_producers=1,
-            n_workers=workers_for(THREADS_PER_WORKER),
-            batch_size=1,
-            show_stats="progress",
-            progress_callback=on_stats,
-            max_n_files=files_total,
-            device="CPU",
-        )
+        return {
+            "default_confidence_threshold": _perch_logit_threshold(settings.min_conf),
+            "apply_sigmoid": False,
+            "n_workers": workers_for(THREADS_PER_WORKER),
+            "batch_size": 1,
+        }
 
     def _parse_row(self, raw_row: Any) -> ParsedRow:
         """Decode one raw lib result row.
@@ -213,7 +188,6 @@ class PerchRunner(BaseAnalysisRunner):
         through to the scientific name.
         """
         return ParsedRow(
-            file_path=Path(str(raw_row["input"])),
             start_time=float(raw_row["start_time"]),
             end_time=float(raw_row["end_time"]),
             label=str(raw_row["species_name"]),

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from .analysis_run_result import AnalysisRunResult
 from .values import AnalysisSettings
@@ -32,11 +32,13 @@ class CancelledError(Exception):
     """Raised by AnalysisRunner when progress.is_cancelled() flips to True."""
 
 
+AnalysisPhase = Literal["preparing", "analyzing", "saving", "done"]
+
+
 @dataclass(frozen=True, slots=True)
 class AnalysisProgressSnapshot:
     """A single progress update from the runner.
 
-    phase is one of: 'preparing', 'analyzing', 'parsing', 'done'.
     files_total may be 0 before counting completes.
     phase_detail carries an optional extra string (e.g. current file basename)
     that the UI may render alongside the phase.
@@ -47,7 +49,7 @@ class AnalysisProgressSnapshot:
     total_campaigns: int
     files_done: int
     files_total: int
-    phase: str
+    phase: AnalysisPhase
     phase_detail: str | None = None
 
 

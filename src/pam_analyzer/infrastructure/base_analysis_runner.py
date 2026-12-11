@@ -1,44 +1,24 @@
 """Base class for AnalysisRunner implementations.
 
-BaseAnalysisRunner owns the per-campaign sequencing, progress reporting,
-species-filter resolution, per-week species-list TXT writing, ARU and rank
-computation, canonical and common names, and CSV writing. Subclasses fill
-in the per-model bits via two abstract methods (_load_model,
-_open_predict_session) plus a `taxonomy` binding that supplies their
-model's species axis, geo filter and locale set. A model whose result rows
-are not in BirdNET's layout also overrides _parse_row.
+BaseAnalysisRunner is the engine half of a run: it loads the model once,
+opens one inference session per campaign, and reads the model's names.
+Subclasses supply _load_model and a `taxonomy` binding for their model's
+species axis, geo filter and locale set. A model whose scores or result rows
+are not BirdNET's also overrides _scoring_options and _parse_row.
 
-Lifecycle of one run() call:
-
-    _load_model() once
-    for each campaign:
-        _run_campaign()
-            emit 'preparing'
-            resolve species filter (shared)
-            write per-week species-list TXT (shared)
-            emit 'analyzing'
-            _open_predict_session() per campaign (subclass picks kwargs)
-                session.run(files)
-            emit 'parsing'
-            for each raw lib row:
-                _parse_row() per row (decodes the model's row layout)
-                shared: canonical name, filter, rank, ARU, file_rel, week, common names
-            write the CSV once (shared, detection_store.write_detections_csv)
-            emit 'done'
+Everything else about a campaign, from finding its files to writing its
+CSV, is CampaignAnalysis, and turning rows into detections is
+CampaignDetections.
 """
 
 from __future__ import annotations
 
 import logging
-import math
-import shutil
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -47,92 +27,17 @@ from ..domain import (
     AnalysisSettings,
     Campaign,
     CancelledError,
-    Detection,
-    FilterMode,
     ModelInfo,
-    paths,
-    week_from_path,
 )
-from ..domain import detection_schema as schema
 from ..domain.analysis_run_result import AnalysisRunResult, CampaignRunResult, RunStatus
-from ..domain.audio_import import WEEK_YEAR_ROUND, format_recording_time
-from ..domain.detection_store import write_detections_csv
 from . import model_store
-from ._analysis_helpers import (
-    RunGlobalProgress,
-    build_progress_callback,
-    count_audio_files,
-    emit_progress,
-    list_audio_files,
-    write_species_list_files,
-)
-from .audio_import import recording_time_of
+from ._analysis_helpers import RunGlobalProgress, count_audio_files
+from .campaign_analysis import CampaignAnalysis
+from .campaign_detections import ParsedRow
 from .http_download import DownloadError
 from .model_store import ModelPackage
-from .species_names import canonical, canonical_set
+from .species_names import canonical_set
 from .taxonomy_services import TaxonomyServices, normalize_lang_code, split_sci_common
-
-_PARSE_REPORT_EVERY = 10_000
-
-
-@dataclass(frozen=True)
-class ParsedRow:
-    """One raw library result row, decoded but not yet named.
-
-    _parse_row produces it from the model's own row layout. The base class
-    then canonicalises the label and looks up its common names.
-    """
-
-    file_path: Path
-    start_time: float
-    end_time: float
-    label: str  # the model's scientific name, before canonicalisation
-    confidence: float  # probability 0-1, after any per-model calibration
-    emitted_en: str = ""  # English name the model printed with its label, if any
-
-
-def _common_name(name: str, emitted_en: str, preferred_lang_map: dict[str, str]) -> str:
-    """The common name of one row in the preferred language.
-
-    emitted_en is only a fallback: for a class the model lumped under a
-    superseded name, it names the species as the model drew it, not the
-    canonical one. `or` rather than a .get default, because locale_label_map
-    keeps entries whose common name is blank, and a blank translation has to
-    degrade the same way a missing key does.
-    """
-    return preferred_lang_map.get(name) or emitted_en or name
-
-
-class _SegmentRanker:
-    """Assigns a rank within one segment and merges repeats of a species.
-
-    The lib sorts rows by (file_idx asc, chunk_idx asc, confidence desc), so a
-    streaming pass that resets on key change ranks correctly without
-    re-sorting, and the first row seen for a species is its strongest.
-
-    A repeat arises because canonicalisation collapses the classes a model
-    carries twice for one bird. Refusing it keeps the strongest and closes the
-    ranks up. Max rather than a sum: adding two scores for one species yields
-    a number on no calibrated scale.
-    """
-
-    def __init__(self) -> None:
-        self._key: tuple[str, float] | None = None
-        self._seen: set[str] = set()
-        self._rank = 0
-
-    def rank_for(self, key: tuple[str, float], name: str) -> int | None:
-        """This row's rank, or None if the species is already ranked here."""
-        if key != self._key:
-            self._key = key
-            self._seen = {name}
-            self._rank = 1
-            return self._rank
-        if name in self._seen:
-            return None
-        self._seen.add(name)
-        self._rank += 1
-        return self._rank
 
 
 class BaseAnalysisRunner(ABC):
@@ -140,8 +45,8 @@ class BaseAnalysisRunner(ABC):
 
     The public interface (run, count_audio_files, available_locales)
     matches what AnalysisRunner callers expect. Concrete subclasses provide
-    model-specific behaviour via _load_model and _open_predict_session, and
-    may override _parse_row.
+    model-specific behaviour via _load_model, and may override
+    _scoring_options and _parse_row.
     """
 
     model_key: str
@@ -258,325 +163,58 @@ class BaseAnalysisRunner(ABC):
         total_campaigns: int,
         model: Any,
     ) -> CampaignRunResult:
-        campaign_name = campaign.name
-        t0 = time.monotonic()
-        # Analysis artifacts live inside the campaign folder itself, so a
-        # campaign stays self-contained and relocatable.
-        output_dir = campaign.folder
-        report = partial(
-            emit_progress,
-            progress,
-            campaign=campaign_name,
-            campaign_index=campaign_index,
-            total_campaigns=total_campaigns,
-        )
+        return CampaignAnalysis(
+            self, model, campaign, settings, preferred_lang, progress, campaign_index, total_campaigns
+        ).run()
 
-        report(files_done=0, files_total=0, phase="preparing", phase_detail="Finding audio files")
+    def _predict_session(
+        self,
+        model: Any,
+        settings: AnalysisSettings,
+        *,
+        files_total: int,
+        on_stats: Callable[[Any], None],
+        on_file: Callable[[Any], None],
+    ) -> AbstractContextManager[Any]:
+        """Open the inference session for one campaign.
 
-        wav_files = list_audio_files(campaign.folder)
-        wav_count = len(wav_files)
+        The options every model shares live here, and _scoring_options adds
+        the ones that differ.
 
-        detections_csv = schema.campaign_csv_for_model(campaign.folder, self.model_key)
+        custom_species_list is None because the per-week allow-list is applied
+        to the result rows instead. The lib's mask is fixed for a session, so
+        one session plus row-level checks gives the output of one session per
+        week without warming the model up for each.
 
-        # Resolve the species filter before opening the inference session.
-        # In LOCATION mode this pre-warms the geo model and computes per-week allowlists,
-        # so any geo lookup cost is paid during 'preparing'.
-        species_filter = campaign.load_species_filter()
-        by_location = species_filter.mode is FilterMode.LOCATION and species_filter.location is not None
-        report(
-            files_done=0,
-            files_total=0,
-            phase="preparing",
-            phase_detail="Looking up the species expected at this location" if by_location else "Reading the species list",
-        )
-        resolved = species_filter.resolve(
-            wav_files,
-            self.taxonomy.region_species_scientific,
-            resolve_names=self._resolve_list_names,
-        )
-        lat = resolved.location.latitude if resolved.location else None
-        lon = resolved.location.longitude if resolved.location else None
+        top_k=None keeps every class that clears the threshold. The lib's
+        result arrays are shaped (n_segments, width) at 7 bytes per slot, and
+        since birdnet 1.7 width is the most classes that clear the threshold in
+        any one segment, so the threshold bounds memory. Before that, None
+        meant one column per class and the runners capped top_k at 50. No cap
+        means nothing is cut before the allow-list. A cap could fill with
+        out-of-region names and drop an in-region species ranked below them.
 
-        # Write the applied per-week allowlist (geo + must-haves) alongside
-        # the detections so the user can inspect exactly what the model was
-        # asked to consider. Must-have entries are tagged with a `# must-have`
-        # marker. The parser ignores comments so the file round-trips cleanly
-        # if anyone pastes lines back into a campaign's species_list.txt. The
-        # written path is rediscovered on demand (AnalysisInventoryEntry), so
-        # the run result does not need to carry it.
-        write_species_list_files(
-            output_dir, resolved.per_week_allowed, resolved.must_haves
-        )
+        keep_result=False hands each finished file to on_file and keeps no
+        combined result. That result would pad every file to the longest one,
+        so one day-long recording among thousands of short ones would need
+        tens of GB.
 
-        fieldnames = list(schema.COLUMN_NAMES)
-
-        if wav_count == 0:
-            write_detections_csv(detections_csv, [], fieldnames)
-            report(files_done=0, files_total=0, phase="done")
-            return CampaignRunResult(
-                campaign_name=campaign_name,
-                detections_csv=detections_csv,
-                detection_count=0,
-                wav_count=0,
-                aru_count=0,
-                elapsed=time.monotonic() - t0,
-            )
-
-        # The lib's first stats callback replaces this detail with the ETA
-        report(files_done=0, files_total=wav_count, phase="analyzing", phase_detail="Starting workers")
-
-        # session_ref is a one-slot list so the progress callback (built
-        # before the session exists) can reach the session via closure once
-        # we bind it inside the `with` block below.
-        session_ref: list[Any] = [None]
-        on_stats = build_progress_callback(
-            progress,
-            campaign=campaign_name,
-            campaign_index=campaign_index,
-            total_campaigns=total_campaigns,
-            files_total=wav_count,
-            session_ref=session_ref,
-        )
-
-        logging.info(
-            "%s: opening predict session for campaign %s (%d files)...",
-            self.log_prefix,
-            campaign_name,
-            wav_count,
-        )
-        with self._open_predict_session(
-            model,
-            settings=settings,
-            files_total=wav_count,
-            on_stats=on_stats,
-        ) as session:
-            session_ref[0] = session
-            birdnet_log = self._birdnet_session_log_path(session)
-            if birdnet_log is not None:
-                logging.info(
-                    "%s: birdnet internal session log: %s", self.log_prefix, birdnet_log
-                )
-            logging.info(
-                "%s: session.run() starting for campaign %s...",
-                self.log_prefix,
-                campaign_name,
-            )
-            try:
-                result = session.run(wav_files)
-            except Exception as exc:
-                logging.info(
-                    "%s: session.run() raised for campaign %s: %s",
-                    self.log_prefix,
-                    campaign_name,
-                    exc,
-                )
-                # Copy birdnet's log into our log dir as the lib keeps it
-                # in the temp dir and only renames it at the very end of
-                # session.__exit__, and teardown that raises or blocks skips
-                # that.
-                self._save_birdnet_session_log(birdnet_log, campaign_name)
-                if isinstance(exc, RuntimeError) and progress.is_cancelled():
-                    raise CancelledError() from exc
-                raise
-            logging.info(
-                "%s: session.run() finished for campaign %s.",
-                self.log_prefix,
-                campaign_name,
-            )
-            report(files_done=wav_count, files_total=wav_count, phase="analyzing", phase_detail="Stopping workers")
-        logging.info(
-            "%s: predict session closed for campaign %s.",
-            self.log_prefix,
-            campaign_name,
-        )
-
-        if progress.is_cancelled():
-            raise CancelledError()
-
-        report(files_done=wav_count, files_total=wav_count, phase="parsing", phase_detail="Collecting results")
-
-        preferred_lang_map = self.taxonomy.locale_label_map(preferred_lang)
-
-        detection_count = 0
-        # Two reasons a row can be dropped by the per-week allow-list, tracked
-        # apart so a name absent from the model's own axis does not hide
-        # behind ordinary geography.
-        out_of_region_count = 0  # a known bird, just not expected here
-        unknown_species_count = 0  # name absent from the model's axis entirely
-        nonfinite_count = 0  # see the guard in the row loop below
-        merged_duplicate_count = 0  # a second class of a species already written for this segment
-        aru_set: set[str] = set()
-
-        arr = result.to_structured_array()
-
-        # Collected in full and written once, through the same writer the
-        # Examine panel saves with, so later saves keep the file's format.
-        detections: list[Detection] = []
-        # Rank is assigned per (file, chunk_start) over rows that survive
-        # the per-week allow-list, and a species already ranked in the
-        # segment is merged away. See _SegmentRanker.
-        ranker = _SegmentRanker()
-        recording_times: dict[Path, str] = {}
-        # Built once, as canonicalising the whole axis per dropped row cost minutes on a large campaign
-        known_species = self._known_output_species()
-        row_total = len(arr)
-        for row_index, raw_row in enumerate(arr):
-            # Every row would flood the UI thread with queued signals
-            if row_index % _PARSE_REPORT_EVERY == 0:
-                report(
-                    files_done=wav_count,
-                    files_total=wav_count,
-                    phase="parsing",
-                    phase_detail=f"Filtering {row_index:,} / {row_total:,} results",
-                )
-            parsed = self._parse_row(raw_row)
-
-            # A model can hand back a non-finite score for degenerate
-            # input, as the first BirdNET v3.0 files did for digital silence.
-            # Dropping those rows keeps one bad file from aborting the whole
-            # campaign when the CSV writer tries to format the value.
-            if not math.isfinite(parsed.confidence):
-                nonfinite_count += 1
-                continue
-
-            # Canonicalised at the boundary, so every lookup and comparison
-            # below is in the app's namespace rather than the model's. Both
-            # sides of the allow-list check are canonical, so this is
-            # membership in one namespace rather than a bridge between two.
-            name = canonical(parsed.label)
-            allowed = resolved.allowed_for(parsed.file_path)
-            if allowed is not None and name not in allowed:
-                if name in known_species:
-                    out_of_region_count += 1
-                else:
-                    unknown_species_count += 1
-                continue
-
-            try:
-                aru = parsed.file_path.relative_to(campaign.folder).parts[0]
-            except (ValueError, IndexError):
-                aru = ""
-            aru_set.add(aru)
-
-            # Project-relative like every in-memory row. write_detections_csv
-            # strips the campaign folder again, so on disk the path stays
-            # campaign-relative and the folder can be renamed without
-            # invalidating its CSV.
-            try:
-                file_rel = f"{campaign.folder.name}/{parsed.file_path.relative_to(campaign.folder).as_posix()}"
-            except ValueError:
-                file_rel = parsed.file_path.as_posix()
-
-            recording_time = recording_times.get(parsed.file_path)
-            if recording_time is None:
-                recording_time = format_recording_time(recording_time_of(parsed.file_path))
-                recording_times[parsed.file_path] = recording_time
-            file_week = week_from_path(parsed.file_path)
-
-            rank = ranker.rank_for((str(parsed.file_path), parsed.start_time), name)
-            if rank is None:
-                merged_duplicate_count += 1
-                continue
-
-            preferred = _common_name(name, parsed.emitted_en, preferred_lang_map)
-
-            # Serialize through the schema's Detection path so this
-            # writer cannot drift from what the repo and table read.
-            # Rounding mirrors the precision of the old formatting
-            # (%.1f times, %.4f confidence) and coerces numpy scalars
-            # from the lib into plain floats.
-            detection = Detection(
-                campaign=campaign_name,
-                aru=aru,
-                week=file_week if file_week is not None else WEEK_YEAR_ROUND,
-                species=preferred,
-                scientific_name=name,
-                confidence=round(float(parsed.confidence), 4),
-                start_time=round(float(parsed.start_time), 1),
-                end_time=round(float(parsed.end_time), 1),
-                rank=rank,
-                file=file_rel,
-                recording_time=recording_time,
-                lat=lat,
-                lon=lon,
-                min_conf=settings.min_conf,
-                model=self.model_key,
-            )
-            detections.append(detection)
-            detection_count += 1
-
-        report(
-            files_done=wav_count,
-            files_total=wav_count,
-            phase="parsing",
-            phase_detail=f"Saving {detection_count:,} detections",
-        )
-        write_detections_csv(detections_csv, detections, fieldnames)
-
-        if nonfinite_count:
-            logging.warning(
-                "%s: dropped %d row(s) with a non-finite confidence",
-                self.log_prefix,
-                nonfinite_count,
-            )
-
-        if out_of_region_count or unknown_species_count:
-            logging.info(
-                "%s: per-week species filter dropped %d row(s): %d out-of-region, "
-                "%d absent from the model's axis entirely. %d kept",
-                self.log_prefix,
-                out_of_region_count + unknown_species_count,
-                out_of_region_count,
-                unknown_species_count,
-                detection_count,
-            )
-
-        if merged_duplicate_count:
-            logging.info(
-                "%s: merged %d row(s) whose model class duplicates another class of the same species",
-                self.log_prefix,
-                merged_duplicate_count,
-            )
-
-        report(files_done=wav_count, files_total=wav_count, phase="done")
-
-        return CampaignRunResult(
-            campaign_name=campaign_name,
-            detections_csv=detections_csv,
-            detection_count=detection_count,
-            wav_count=wav_count,
-            aru_count=len(aru_set),
-            elapsed=time.monotonic() - t0,
-        )
-
-    def _birdnet_session_log_path(self, session: Any) -> Path | None:
-        """Look up birdnet's own per-session log file, if the lib exposes one.
-
-        Reaches into the lib's private `_resources` attribute since this path
-        isn't part of its public API. Any failure here is swallowed so a lib
-        internals change can't break an analysis run.
+        device="CPU" because the CoreML path runs slower than the CPU worker
+        pool on every Mac measured.
         """
-        try:
-            return session._resources.logging_resources.session_log_file
-        except AttributeError:
-            return None
-
-    def _save_birdnet_session_log(self, birdnet_log: Path | None, campaign_name: str) -> None:
-        """Copy birdnet's session log next to ours as soon as an error surfaces.
-
-        birdnet writes this file live into the temp dir and only copies it to
-        its global temp name at the end of session.__exit__, so an error leaves
-        the evidence in a temp file under a session-hash name. This puts a
-        campaign-tagged copy in our log dir instead.
-        """
-        if birdnet_log is None or not birdnet_log.exists():
-            return
-        dest = paths.log_dir() / f"birdnet-session-{self.log_prefix}-{campaign_name}-crash.log"
-        try:
-            shutil.copyfile(birdnet_log, dest)
-            logging.info("%s: copied birdnet session log to %s", self.log_prefix, dest)
-        except Exception as exc:  # best-effort: never shadow the real error
-            logging.warning("%s: failed to copy birdnet session log: %s", self.log_prefix, exc)
+        return model.predict_session(
+            custom_species_list=None,
+            overlap_duration_s=settings.overlap,
+            top_k=None,
+            n_producers=1,
+            device="CPU",
+            show_stats="progress",
+            progress_callback=on_stats,
+            on_file_complete=on_file,
+            keep_result=False,
+            max_n_files=files_total,
+            **self._scoring_options(settings),
+        )
 
     def _known_output_species(self) -> AbstractSet[str]:
         """Every canonical species name this runner's model can emit.
@@ -627,24 +265,25 @@ class BaseAnalysisRunner(ABC):
         """Load the model once at the start of run().
 
         Called once per run(). The returned object must support
-        predict_session(...) in a way that _open_predict_session can use.
+        predict_session(...) with the options _predict_session passes.
         """
 
-    @abstractmethod
-    def _open_predict_session(
-        self,
-        model: Any,
-        *,
-        settings: AnalysisSettings,
-        files_total: int,
-        on_stats: Callable[[Any], None],
-    ) -> AbstractContextManager[Any]:
-        """Open the inference session as a context manager.
+    def _scoring_options(self, settings: AnalysisSettings) -> dict[str, Any]:
+        """The predict_session options that differ between models.
 
-        Subclasses translate `settings.min_conf` and `settings.overlap` into
-        the lib's predict_session kwargs, along with whatever scoring options
-        the model needs (sigmoid handling, top-k caps, device selection).
+        The confidence threshold in the model's units, its sigmoid handling,
+        and the worker and batch sizes measured fastest for it. This default
+        is BirdNET's: a threshold already on the 0-1 scale, the lib's
+        sigmoid at neutral sensitivity, its default worker count and batches
+        of 8. The BirdNET runners' docstrings record why.
         """
+        return {
+            "default_confidence_threshold": settings.min_conf,
+            "apply_sigmoid": True,
+            "sigmoid_sensitivity": 1.0,
+            "n_workers": None,
+            "batch_size": 8,
+        }
 
     def _parse_row(self, raw_row: Any) -> ParsedRow:
         """Decode one raw lib result row.
@@ -655,7 +294,6 @@ class BaseAnalysisRunner(ABC):
         """
         sci, common_en = split_sci_common(str(raw_row["species_name"]))
         return ParsedRow(
-            file_path=Path(str(raw_row["input"])),
             start_time=float(raw_row["start_time"]),
             end_time=float(raw_row["end_time"]),
             label=sci,
