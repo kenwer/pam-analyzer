@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Set as AbstractSet
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..domain import AnalysisSettings, ModelInfo
 from . import birdnet_3_0_taxonomy, birdnet_geo_4_0
@@ -49,6 +49,9 @@ from ._analysis_helpers import workers_for
 from .base_analysis_runner import BaseAnalysisRunner
 from .campaign_detections import ParsedRow
 from .model_store import Artifact, ModelPackage
+
+if TYPE_CHECKING:
+    from .base_analysis_runner import AcousticModel
 
 # Hardcoded rather than derived from the model, because this string is part of
 # the CSV filename on the user's disk.
@@ -132,7 +135,7 @@ class PerchRunner(BaseAnalysisRunner):
 
         return label_set()
 
-    def _load_model(self) -> Any:
+    def _load_model(self) -> AcousticModel:
         """Load Perch v2 on onnxruntime.
 
         birdnet.load_perch_v2() cannot express this: the lib declares Perch

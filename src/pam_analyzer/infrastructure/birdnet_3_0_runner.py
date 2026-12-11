@@ -12,13 +12,16 @@ supplies BirdNET's scoring options and decodes the lib's
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from ..domain import ModelInfo
 from . import birdnet_3_0_taxonomy, birdnet_geo_4_0
 from .base_analysis_runner import BaseAnalysisRunner
 from .birdnet_lib_files import MODEL_PRECISION, model_artifact
 from .model_store import Artifact, ModelPackage
+
+if TYPE_CHECKING:
+    from .base_analysis_runner import AcousticModel
 
 # Hardcoded rather than derived from the library because this string is part of
 # the CSV filename on the user's disk. The version suffix has to name the release
@@ -78,7 +81,7 @@ class Birdnet30Runner(BaseAnalysisRunner):
         prepare=birdnet_3_0_taxonomy.prepare_labels,
     )
 
-    def _load_model(self) -> Any:
+    def _load_model(self) -> AcousticModel:
         """Load BirdNET v3.0 on the ONNX backend.
 
         Loaded with en_us so result rows carry English common names in the

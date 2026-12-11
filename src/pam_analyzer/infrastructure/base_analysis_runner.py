@@ -18,9 +18,8 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
-from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..domain import (
     AnalysisProgress,
@@ -39,6 +38,18 @@ from .http_download import DownloadError
 from .model_store import ModelPackage
 from .species_names import canonical_set
 from .taxonomy_services import TaxonomyServices, normalize_lang_code, split_sci_common
+
+if TYPE_CHECKING:
+    from birdnet import (
+        AcousticFilePredictionResult,
+        AcousticModelPerchV2,
+        AcousticModelV2_4,
+        AcousticModelV3_0,
+        AcousticPredictionSession,
+        AcousticProgressStats,
+    )
+
+    type AcousticModel = AcousticModelV2_4 | AcousticModelV3_0 | AcousticModelPerchV2
 
 
 class BaseAnalysisRunner(ABC):
@@ -162,7 +173,7 @@ class BaseAnalysisRunner(ABC):
         progress: AnalysisProgress,
         campaign_index: int,
         total_campaigns: int,
-        model: Any,
+        model: AcousticModel,
     ) -> CampaignRunResult:
         return CampaignAnalysis(
             self, model, campaign, settings, preferred_lang, progress, campaign_index, total_campaigns
@@ -170,13 +181,13 @@ class BaseAnalysisRunner(ABC):
 
     def _predict_session(
         self,
-        model: Any,
+        model: AcousticModel,
         settings: AnalysisSettings,
         *,
         files_total: int,
-        on_stats: Callable[[Any], None],
-        on_file: Callable[[Any], None],
-    ) -> AbstractContextManager[Any]:
+        on_stats: Callable[[AcousticProgressStats], None],
+        on_file: Callable[[AcousticFilePredictionResult], None],
+    ) -> AcousticPredictionSession:
         """Open the inference session for one campaign.
 
         The options every model shares live here, and _scoring_options adds
@@ -266,7 +277,7 @@ class BaseAnalysisRunner(ABC):
         return line if line in known else line.split("_", 1)[0].strip()
 
     @abstractmethod
-    def _load_model(self) -> Any:
+    def _load_model(self) -> AcousticModel:
         """Load the model once at the start of run().
 
         Called once per run(). The returned object must support

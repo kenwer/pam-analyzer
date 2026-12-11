@@ -13,7 +13,7 @@ import logging
 import shutil
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from ..domain import (
     AnalysisPhase,
@@ -34,7 +34,9 @@ from .birdnet_errors import session_log_path
 from .campaign_detections import CampaignDetections
 
 if TYPE_CHECKING:
-    from .base_analysis_runner import BaseAnalysisRunner
+    from birdnet import AcousticFilePredictionResult, AcousticPredictionSession, AcousticProgressStats
+
+    from .base_analysis_runner import AcousticModel, BaseAnalysisRunner
 
 
 class CampaignAnalysis:
@@ -43,7 +45,7 @@ class CampaignAnalysis:
     def __init__(
         self,
         runner: BaseAnalysisRunner,
-        model: Any,
+        model: AcousticModel,
         campaign: Campaign,
         settings: AnalysisSettings,
         preferred_lang: str,
@@ -60,7 +62,7 @@ class CampaignAnalysis:
         self._campaign_index = campaign_index
         self._total_campaigns = total_campaigns
         self._log_prefix = runner.log_prefix
-        self._session: Any = None
+        self._session: AcousticPredictionSession | None = None
         self._files_total = 0
 
     def run(self) -> CampaignRunResult:
@@ -121,7 +123,7 @@ class CampaignAnalysis:
         # The lib's first stats callback replaces this detail with the ETA
         self._report("analyzing", detail="Starting workers")
 
-        def on_file(result: Any) -> None:
+        def on_file(result: AcousticFilePredictionResult) -> None:
             rows = map(self._runner._parse_row, result.to_structured_array())
             detections.add_file(Path(str(result.inputs[0])), rows)
 
@@ -150,13 +152,15 @@ class CampaignAnalysis:
             logging.warning("%s: could not read as audio: %s", self._log_prefix, path)
         return unreadable
 
-    def _on_stats(self, stats: Any) -> None:
+    def _on_stats(self, stats: AcousticProgressStats) -> None:
         """Forward the lib's progress, and stop the session once the user cancels.
 
         files_done comes from the share of segments done rather than a count of
         finished files, which would stall on a long recording and then jump.
         """
         if self._progress.is_cancelled():
+            if self._session is None:
+                return  # the next callback cancels, once the session is set
             try:
                 self._session.cancel()
             except RuntimeError:

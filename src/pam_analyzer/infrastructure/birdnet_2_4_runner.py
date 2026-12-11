@@ -23,12 +23,15 @@ v2.4 prints with each label is only the fallback.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from ..domain import ModelInfo
 from . import birdnet_2_4_convert, birdnet_2_4_taxonomy, birdnet_3_0_taxonomy
 from .base_analysis_runner import BaseAnalysisRunner
 from .model_store import Artifact, ModelPackage
+
+if TYPE_CHECKING:
+    from .base_analysis_runner import AcousticModel
 
 MODEL_KEY = "BirdNET-2.4"
 
@@ -82,7 +85,7 @@ class Birdnet24Runner(BaseAnalysisRunner):
         prepare=_prepare,
     )
 
-    def _load_model(self) -> Any:
+    def _load_model(self) -> AcousticModel:
         """Load BirdNET v2.4's converted weights on onnxruntime.
 
         birdnet.load cannot express this: the lib has no ONNX backend for
