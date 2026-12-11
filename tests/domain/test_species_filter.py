@@ -176,3 +176,15 @@ def test_list_mode_with_only_comments_keeps_every_row() -> None:
         [Path("a.wav")], _fake_region, _fake_resolve
     )
     assert resolved.allowed_for(Path("a.wav")) is None
+
+
+def test_list_files_saved_in_the_windows_ansi_code_page_load(tmp_path: Path) -> None:
+    """Notepad before Windows 10 1903, and Excel's text export, write the ANSI code page."""
+    (tmp_path / "species_list.txt").write_bytes("Buteo buteo_Mäusebussard\r\n".encode("cp1252"))
+    (tmp_path / "must_have_species.txt").write_bytes("Buteo buteo_Mäusebussard\r\n".encode("cp1252"))
+
+    listed = SpeciesFilter.load(tmp_path, FilterMode.LIST, None)
+    located = SpeciesFilter.load(tmp_path, FilterMode.LOCATION, LatLon(48.0, 11.0))
+
+    assert listed.list_text == "Buteo buteo_Mäusebussard\n"
+    assert located.must_have_text == "Buteo buteo_Mäusebussard\n"

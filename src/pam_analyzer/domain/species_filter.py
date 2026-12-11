@@ -150,9 +150,24 @@ class SpeciesFilter:
         return ResolvedSpeciesFilter(None, None, {}, frozenset())
 
 
+def read_species_list(path: Path) -> str:
+    """The text of a species list file, in UTF-8 or else the Windows ANSI code page.
+
+    Lists saved by Windows Notepad or Excel in a German locale are often ANSI.
+    Only the scientific names, which are ASCII, decide the filter, so a wrong
+    guess can only garble a common name. Line endings become "\\n".
+    """
+    data = path.read_bytes()
+    try:
+        # -sig drops the BOM Notepad and Excel can write, which would hide the first species
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _read(path: Path) -> str:
-    # -sig drops the BOM Notepad and Excel can write, which would hide the first species
-    return path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    return read_species_list(path) if path.exists() else ""
 
 
 def _write(path: Path, text: str) -> None:

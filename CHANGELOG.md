@@ -18,6 +18,7 @@
 - An analysis that skips unreadable recordings says so when it finishes.
 - Detections saved again from Excel or LibreOffice load again.
 - A species list holding only comments no longer removes every detection.
+- A species list saved in the Windows ANSI code page no longer stops its campaign from opening or running.
 - A project folder whose name begins like the home folder is no longer shown as a garbled `~` path.
 
 ## [0.12.1] - 2026-12-08
