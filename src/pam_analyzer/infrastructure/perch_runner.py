@@ -196,8 +196,10 @@ class PerchRunner(BaseAnalysisRunner):
 
         batch_size is 1 because a two-thread worker ran 93-97 seg/s at batch 1
         against 83-85 at batch 8 and 82-83 at batch 2 (246 files, 14 cores),
-        at the same memory. The lib only splits batches into rows for
-        single-threaded workers, so this runner has to ask for it.
+        at the same memory. That was measured on birdnet 1.6, which ran a batch
+        as one call on a multi-threaded worker. Since 1.7 a worker reopens its
+        session with one thread and runs each row of a batch on a thread of its
+        own once the batch has a row per thread, which batch 2 now gets.
         """
         return model.predict_session(
             default_confidence_threshold=_perch_logit_threshold(settings.min_conf),

@@ -39,7 +39,7 @@ wheels = [
 
 [[package]]
 name = "birdnet"
-version = "1.6.0"
+version = "1.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ai-edge-litert", marker = "sys_platform == 'never'" },
@@ -54,9 +54,9 @@ dependencies = [
     { name = "soundfile" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f7/e0/ce43547209f225b49cae7108696f36accb15d4f6e433e57642665a53cb2a/birdnet-1.6.0.tar.gz", hash = "sha256:7a8371e0bfd259c5731351f2419e14ddb8d0d9a38761cacc81ba4544cfe77a72", size = 235223, upload-time = "2026-11-24T21:00:34.957Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9d/1f/a58bc0e585698b82e34716430564f47b7f397d978053d45867ba0a09f0a1/birdnet-1.7.0.tar.gz", hash = "sha256:c9d2fa7ef5d7b17b80459fcd1cd27f24a9a70dd1957b30ef881704dd34479661", size = 295259, upload-time = "2026-12-09T09:26:29.586Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c1/c9/965354f8f0fe00c7694791f31802afcb8a5344c48fc39edf5f8d56e0e531/birdnet-1.6.0-py3-none-any.whl", hash = "sha256:96778a8c49212132ec1f449bf512e9b5a4a50667f3b89c6669346ad153d1f45b", size = 240104, upload-time = "2026-11-24T21:00:33.006Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/c7/479e20662747ccb6be7653d6702eada4f8ac1176acdb0da7429af3e5de9a/birdnet-1.7.0-py3-none-any.whl", hash = "sha256:f57def4c16110ae1b6845d4fa71447358140ab16f59fe753d9615c3fad977cee", size = 305931, upload-time = "2026-12-09T09:26:27.99Z" },
 ]
 
 [[package]]
@@ -449,7 +449,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "birdnet", specifier = ">=1.6.0,<1.7" },
+    { name = "birdnet", specifier = ">=1.7.0,<1.8" },
     { name = "guano", specifier = ">=1.0.16" },
     { name = "h5py", specifier = ">=3.12" },
     { name = "mutagen", specifier = ">=1.48" },
@@ -490,7 +490,6 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "python-dateutil" },
-    { name = "tzdata", marker = "python_version < '0'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/8e/1c/c72c50f6da0283a55096f004c67ecf8f4523eae4dc97fe2b124332ba58f6/pandas-3.1.2.tar.gz", hash = "sha256:66c6613dbc2b5e47c1e716d8b74e78849e19ec8ef61b60d4752e725bf61e758b", size = 5939817, upload-time = "2026-11-30T17:15:19.293Z" }
 
