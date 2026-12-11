@@ -67,12 +67,11 @@ def contract_user_path(path_str: str) -> str:
     case-insensitive but path strings aren't guaranteed consistent case.
     """
     home = str(Path.home())
-    if sys.platform == "win32":
-        starts_with_home = path_str.lower().startswith(home.lower())
-    else:
-        starts_with_home = path_str.startswith(home)
-    if starts_with_home:
-        return "~" + path_str[len(home):]
+    head, rest = path_str[: len(home)], path_str[len(home) :]
+    same_home = head.lower() == home.lower() if sys.platform == "win32" else head == home
+    # rest must start a new component, else /Users/kenneth would pass for ~ of /Users/ken
+    if same_home and (not rest or rest[0] in ("/", os.sep)):
+        return "~" + rest
     return path_str
 
 
