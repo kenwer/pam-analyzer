@@ -47,7 +47,7 @@ class Birdnet30Runner(BaseAnalysisRunner):
     """
 
     model_key: str = MODEL_KEY
-    log_prefix: ClassVar[str] = "birdnet"
+    log_prefix: ClassVar[str] = "birdnet3.0"
     taxonomy = birdnet_3_0_taxonomy.TAXONOMY
     package: ClassVar[ModelPackage] = ModelPackage(
         info=ModelInfo(
