@@ -32,6 +32,7 @@ from ..domain import (
 from ..domain.analysis_run_result import AnalysisRunResult, CampaignRunResult, RunStatus
 from . import model_store
 from ._analysis_helpers import RunGlobalProgress, count_audio_files
+from .birdnet_errors import failure_message
 from .campaign_analysis import CampaignAnalysis
 from .campaign_detections import ParsedRow
 from .http_download import DownloadError
@@ -142,7 +143,7 @@ class BaseAnalysisRunner(ABC):
                     "%s: campaign %s failed: %s", self.log_prefix, campaign.name, exc
                 )
                 status = RunStatus.FAILED
-                error = str(exc)
+                error = failure_message(exc)
                 break
             files_completed += campaign_total
 

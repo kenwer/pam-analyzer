@@ -13,6 +13,7 @@
 - [Dev] The birdnet lib downloads nothing on its own.
 ### Fixed
 - A campaign with .m4a or .wma files no longer fails its analysis.
+- A failed analysis says what went wrong instead of calling itself cancelled.
 
 ## [0.12.1] - 2026-12-08
 ### Added

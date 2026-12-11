@@ -30,6 +30,7 @@ from ..domain import detection_schema as schema
 from ..domain.analysis_run_result import CampaignRunResult
 from ..domain.detection_store import write_detections_csv
 from ._analysis_helpers import list_audio_files, write_species_list_files
+from .birdnet_errors import session_log_path
 from .campaign_detections import CampaignDetections
 
 if TYPE_CHECKING:
@@ -129,14 +130,11 @@ class CampaignAnalysis:
             self._model, self._settings, files_total=len(files), on_stats=self._on_stats, on_file=on_file
         ) as session:
             self._session = session
-            birdnet_log = _birdnet_session_log_path(session)
-            if birdnet_log is not None:
-                logging.info("%s: birdnet session log: %s", self._log_prefix, birdnet_log)
             try:
                 result = session.run(files)
             except Exception as exc:
                 logging.info("%s: session.run() raised for campaign %s: %s", self._log_prefix, name, exc)
-                self._save_birdnet_session_log(birdnet_log)
+                self._save_birdnet_session_log(session_log_path(exc))
                 # A Stop reaches here as the RuntimeError of session.cancel(). A raising
                 # on_file arrives as a RuntimeError too, but without a pending cancel.
                 if isinstance(exc, RuntimeError) and self._progress.is_cancelled():
@@ -196,11 +194,3 @@ class CampaignAnalysis:
             logging.info("%s: copied birdnet session log to %s", self._log_prefix, dest)
         except Exception as exc:  # best-effort: never shadow the real error
             logging.warning("%s: failed to copy birdnet session log: %s", self._log_prefix, exc)
-
-
-def _birdnet_session_log_path(session: Any) -> Path | None:
-    """birdnet's own per-session log file, from a private attribute a lib change may remove."""
-    try:
-        return session._resources.logging_resources.session_log_file
-    except AttributeError:
-        return None

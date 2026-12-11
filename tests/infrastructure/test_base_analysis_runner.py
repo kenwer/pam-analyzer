@@ -324,3 +324,29 @@ def test_a_failing_file_callback_fails_the_campaign_with_its_own_error(tmp_path:
     assert result.status is RunStatus.FAILED
     assert result.error is not None
     assert "KeyError" in result.error
+
+
+def test_a_failed_campaign_shows_birdnets_cause_and_keeps_its_session_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pam_analyzer.domain import paths
+
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    monkeypatch.setattr(paths, "log_dir", lambda: log_dir)
+    session_log = tmp_path / "birdnet_session_1.log"
+    session_log.write_text("worker traceback\n", encoding="utf-8")
+    (tmp_path / "project").mkdir()
+    campaign, audio = _campaign_with_audio(tmp_path / "project")
+    rows = [{k: v for k, v in row.items() if k != "confidence"} for row in _rows(audio, 1)]
+    runner = _RowLoopRunner(rows)
+    runner.model = FakeModel(rows, session_log=session_log)
+
+    result = _run(runner, [campaign], _CountingProgress())
+
+    assert result.error is not None
+    assert "KeyError" in result.error
+    assert "Please check the logs" not in result.error
+    (copied,) = log_dir.glob("birdnet-session-*.log")
+    assert copied.read_text(encoding="utf-8") == "worker traceback\n"
+
