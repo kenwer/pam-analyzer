@@ -5,6 +5,9 @@ from dataclasses import dataclass
 # least 0.5 s.
 MAX_OVERLAP_S = 2.5
 DEFAULT_MIN_CONF = 0.25
+# Lowest min confidence a run uses. The runners pass top_k=None, so the threshold
+# alone bounds the result's memory, and at 0 every class of the model is kept.
+MIN_CONF_FLOOR = 0.10
 
 # Model key a new project starts on. A literal rather than an import from
 # the runner, because the domain layer must not depend on infrastructure.

@@ -14,6 +14,7 @@ from .values import (
     DEFAULT_MIN_CONF,
     DEFAULT_SPECIES_LANG,
     MAX_OVERLAP_S,
+    MIN_CONF_FLOOR,
     MODEL_SUCCESSORS,
     AnalysisSettings,
 )
@@ -59,10 +60,12 @@ class ProjectSettings:
         """The project's run parameters as an AnalysisSettings.
 
         Overlap is clamped to MAX_OVERLAP_S so a value written by an older
-        build cannot exceed what the model accepts on the next run.
+        build cannot exceed what the model accepts on the next run. Min
+        confidence is raised to MIN_CONF_FLOOR, which only a hand-edited file
+        can go below.
         """
         return AnalysisSettings(
-            min_conf=self.min_conf,
+            min_conf=max(self.min_conf, MIN_CONF_FLOOR),
             overlap=min(self.overlap, MAX_OVERLAP_S),
         )
 

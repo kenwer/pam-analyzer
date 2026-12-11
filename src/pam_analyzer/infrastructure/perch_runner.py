@@ -83,8 +83,8 @@ _PERCH_2_0_LOGIT_OFFSET = 11.2
 def _perch_logit_threshold(min_conf: float) -> float:
     """Map a probability-space threshold into Perch's logit space.
 
-    Clamped away from 0 and 1 because the log would diverge there, and a
-    min_conf of exactly 0 or 1 is reachable from the settings UI.
+    Clamped away from 0 and 1 because the log would diverge there. The
+    settings UI reaches 1, and an AnalysisSettings built directly can hold 0.
     """
     p = min(max(min_conf, 1e-6), 1.0 - 1e-6)
     return math.log(p / (1.0 - p)) + _PERCH_2_0_LOGIT_OFFSET

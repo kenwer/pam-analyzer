@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pam_analyzer.domain import DEFAULT_SPECIES_LANG, ProjectSettings
+from pam_analyzer.domain import DEFAULT_SPECIES_LANG, MIN_CONF_FLOOR, ProjectSettings
 from pam_analyzer.session import Project
 from pam_analyzer.ui.panels.project_panel import ProjectPanel
 
@@ -89,6 +89,17 @@ def test_overlap_slider_capped_at_max(
     assert state.settings is not None
     assert state.settings.overlap <= 2.9
 
+
+
+def test_min_conf_slider_stops_at_the_floor(
+    qtbot, state: Project, loaded_project: ProjectSettings, load_project
+):
+    p = _panel(qtbot, state)
+    load_project(loaded_project.folder)
+
+    p.ui.min_conf_slider.setValue(0)  # clamps to the slider minimum
+    assert state.settings is not None
+    assert abs(state.settings.min_conf - MIN_CONF_FLOOR) < 1e-9
 
 def test_main_combo_is_closed(qtbot, state: Project):
     """Typing is off, so a language outside the offered list cannot come back

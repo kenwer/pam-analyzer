@@ -47,6 +47,7 @@ from .values import (
     DEFAULT_MIN_CONF,
     DEFAULT_SPECIES_LANG,
     MAX_OVERLAP_S,
+    MIN_CONF_FLOOR,
     AnalysisSettings,
     LatLon,
 )
@@ -84,6 +85,7 @@ __all__ = [
     "DEFAULT_MIN_CONF",
     "DEFAULT_SPECIES_LANG",
     "MAX_OVERLAP_S",
+    "MIN_CONF_FLOOR",
     "LatLon",
     "ModelInfo",
     "SpreadKey",

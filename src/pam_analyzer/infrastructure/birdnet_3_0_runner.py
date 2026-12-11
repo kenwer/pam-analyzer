@@ -110,9 +110,9 @@ class Birdnet30Runner(BaseAnalysisRunner):
 
         Over a 243-file February campaign and a 350-file dawn-chorus sample, at
         most 10 classes clear the min confidence slider's 0.10 floor in any one
-        segment, and at most 5 clear the 0.25 default. A lower min_conf can
-        only come from an edited pam-analyzer.toml, and widens the tensor. In
-        the densest dawn segment 134 classes clear 0.01.
+        segment, and at most 5 clear the 0.25 default. ProjectSettings raises
+        a lower min_conf to that floor, because the tensor keeps widening below
+        it: in the densest dawn segment 134 classes clear 0.01.
 
         n_workers stays at the lib's default of one worker per physical core
         (fewer if memory runs short), and the lib gives each session

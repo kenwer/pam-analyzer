@@ -6,7 +6,7 @@ import re
 from PySide6.QtCore import QSignalBlocker, Slot
 from PySide6.QtWidgets import QWidget
 
-from ...domain import DEFAULT_MIN_CONF, DEFAULT_SPECIES_LANG, MAX_OVERLAP_S, ProjectSettings, paths
+from ...domain import DEFAULT_MIN_CONF, DEFAULT_SPECIES_LANG, MAX_OVERLAP_S, MIN_CONF_FLOOR, ProjectSettings, paths
 from ...infrastructure.birdnet_taxonomy import normalize_lang_code
 from ...session import Project
 from ..links import link
@@ -31,8 +31,9 @@ class ProjectPanel(QWidget):
         self._project = project
         self._available_locales = available_locales
 
-        # Single source of truth for the overlap cap: size the slider from it.
+        # Single source of truth for both limits: size the sliders from them.
         self.ui.overlap_slider.setMaximum(int(round(MAX_OVERLAP_S * 10)))
+        self.ui.min_conf_slider.setMinimum(int(round(MIN_CONF_FLOOR * 100)))
         self._populate_locale_combo()
         self._wire_signals()
         self._render(project.settings)
