@@ -288,7 +288,7 @@ PAM Analyzer runs the following models on the CPU through the [`birdnet`](https:
 | Audio window | 3 s | 3 s | 5 s |
 | Sample rate | 48 kHz (the library resamples other rates) | 32 kHz (the library resamples other rates) | 32 kHz (the library resamples other rates) |
 | Classes | [6,522](https://birdnet.cornell.edu/models/birdnet/labels/en_us.txt) (birds, plus a few amphibians and insects) | [11,725](https://zenodo.org/records/24362980/preview/BirdNET%2B_V3.0_Global_12K_Labels.csv) (birds, plus amphibians, insects, mammals and 16 sound classes) | [14,795](https://www.kaggle.com/api/v1/models/google/bird-vocalization-classifier/tensorFlow2/perch_v2_cpu/1/download/assets/labels.csv) (birds, other animals, and general sound events) |
-| Taxonomy | older eBird-based axis, mapped onto BirdNET+ Taxonomy | BirdNET+ Taxonomy v0.5 | iNaturalist and eBird, mapped onto BirdNET+ Taxonomy (shares 11,190 names with v3.0 after mapping) |
+| Taxonomy | older eBird-based axis, mapped onto BirdNET+ Taxonomy | BirdNET+ Taxonomy v0.6 | iNaturalist and eBird, mapped onto BirdNET+ Taxonomy (shares 11,190 names with v3.0 after mapping) |
 | Region filtering | geo model 2.4 | geo model 4.0 | geo model 4.0 |
 | Size | ~49 MB acoustic + ~28 MB geographic | ~345 MB acoustic + ~38 MB geographic | ~413 MB acoustic, no geographic model of its own |
 | Speed | fastest but least accurate | several times slower than BirdNET-2.4 (the preview measured 4.5x) | about 2x slower than BirdNET-2.4 |
@@ -296,7 +296,7 @@ PAM Analyzer runs the following models on the CPU through the [`birdnet`](https:
 BirdNET v2.4 uses the geographic model of its own generation for [region filtering](#region-filtering), while BirdNET v3.0 and Perch share the BirdNET geo model 4.0.
 
 ### Species names
-Species names of every model follow [BirdNET+ Taxonomy](https://birdnet.cornell.edu/taxonomy/) v0.5 ([CSV/JSON download](https://birdnet.cornell.edu/taxonomy/api/download/zip)), so a species has the same name no matter which model detected it. BirdNET v3.0 already uses this taxonomy. Detections from BirdNET v2.4 and Perch 2.0 are translated to it:
+Species names of every model follow [BirdNET+ Taxonomy](https://birdnet.cornell.edu/taxonomy/) v0.6 ([CSV/JSON download](https://birdnet.cornell.edu/taxonomy/api/download/zip)), so a species has the same name no matter which model detected it. BirdNET v3.0 already uses this taxonomy. Detections from BirdNET v2.4 and Perch 2.0 are translated to it:
 - Species with an outdated scientific name get the current one, e.g. `Emberiza schoeniclus` becomes `Schoeniclus schoeniclus`.
 - Species the taxonomy lumps together are reported as one, e.g. BirdNET v2.4's separate redpoll species are all reported as `Acanthis flammea`.
 - Common names in all languages are taken from the taxonomy for species BirdNET v3.0 also detects.

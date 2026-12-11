@@ -58,7 +58,7 @@ def _v2_4_raw_scientific_names() -> set[str]:
     [
         (_v2_4_raw_scientific_names, 29),
         (lambda: _raw_scientific_names(birdnet_3_0_taxonomy.labels("en_us")), 0),
-        (lambda: set(label_set()), 72),
+        (lambda: set(label_set()), 75),
         (lambda: _raw_scientific_names(birdnet_geo_4_0.labels()), 0),
     ],
     ids=["v2.4", "v3.0", "perch", "geo-4.0"],

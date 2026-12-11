@@ -41,12 +41,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = REPO_ROOT / "src" / "pam_analyzer" / "infrastructure" / "data" / "species_aliases.tsv"
 SUPPLEMENT = Path(__file__).with_name("species_aliases_supplement.tsv")
 
-TAXONOMY_VERSION = "v0.5-Nov2026"
+TAXONOMY_VERSION = "v0.6-Dec2026"
 TAXONOMY_URL = (
     "https://github.com/birdnet-team/birdnet-taxonomy/releases/download/"
-    f"{TAXONOMY_VERSION}/BirdNET_Taxonomy_{TAXONOMY_VERSION}.zip"
+    f"{TAXONOMY_VERSION}/BirdNET+_Taxonomy_{TAXONOMY_VERSION}.zip"
 )
-TAXONOMY_SHA256 = "6fd24ab69532dcbffa6c53061e55118afe367f94ef06f100f1f386ca5d5421a1"
+TAXONOMY_SHA256 = "2c4c10d7d97c455824b3f1ee0994338b3922301c541adc42a643f00f91c76d7c"
 
 # The v3.0 developer preview no longer ships, but species lists written for it
 # may still name its spellings.
@@ -220,7 +220,7 @@ def render(pairs: dict[str, str], axes: dict[str, list[str]]) -> str:
 
 def main() -> int:
     archive = zipfile.ZipFile(io.BytesIO(_download(TAXONOMY_URL, TAXONOMY_SHA256)))
-    csv_text = archive.read(f"BirdNET_Taxonomy_{TAXONOMY_VERSION}.csv").decode("utf-8-sig")
+    csv_text = archive.read(f"BirdNET+_Taxonomy_{TAXONOMY_VERSION}.csv").decode("utf-8-sig")
     taxonomy = parse_taxonomy(csv_text)
     axes = {name: read() for name, read in model_axes().items()}
     supplement = parse_supplement(SUPPLEMENT.read_text(encoding="utf-8"))
