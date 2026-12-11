@@ -99,7 +99,7 @@ def _artifacts() -> tuple[Artifact, ...]:
     """Perch's weights plus the BirdNET v3.0 files its taxonomy and location filter read."""
     from .perch_onnx import perch_artifact  # lazy, perch_onnx imports the birdnet lib
 
-    return (perch_artifact(), birdnet_3_0_taxonomy.geo_artifact(), *birdnet_3_0_taxonomy.label_artifacts())
+    return (perch_artifact(), *birdnet_3_0_taxonomy.geo_artifacts(), *birdnet_3_0_taxonomy.label_artifacts())
 
 
 class PerchRunner(BaseAnalysisRunner):

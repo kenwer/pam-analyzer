@@ -8,7 +8,12 @@ from birdnet.geo.models.v4_0.onnx import models as v4_geo_models
 from pam_analyzer.infrastructure import perch_onnx
 from pam_analyzer.infrastructure.birdnet_2_4_runner import Birdnet24Runner
 from pam_analyzer.infrastructure.birdnet_3_0_runner import Birdnet30Runner
-from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import geo_artifact, label_artifacts, prepare_labels
+from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import (
+    geo_artifacts,
+    label_artifacts,
+    model_artifact,
+    prepare_labels,
+)
 from pam_analyzer.infrastructure.perch_runner import PerchRunner
 
 PERCH_COMMIT_URL_PREFIX = "https://huggingface.co/justinchuby/Perch-onnx/resolve/"
@@ -18,7 +23,7 @@ PERCH_SHA256 = "4dcf71c18a147198545944bb5149697e89e3ad2e16637fa8f0edf6d13035a017
 def test_birdnet_artifacts_follow_lib_pins() -> None:
     for artifact, info in (
         (next(a for a in Birdnet30Runner.package.artifacts() if a.id == "birdnet-3.0-acoustic"), v3_acoustic_models["fp32"]),
-        (geo_artifact(), v4_geo_models["fp32"]),
+        (model_artifact("geo"), v4_geo_models["fp32"]),
     ):
         assert artifact.url == info.dl_url
         assert artifact.sha256 == info.sha256
@@ -30,7 +35,8 @@ def test_birdnet_artifacts_follow_lib_pins() -> None:
 def test_label_inputs_download_to_the_lib_paths() -> None:
     """The lib then finds its inputs in place and only generates the locale files."""
     inputs = (AcousticOnnxDownloaderV3_0._labels_input(), GeoOnnxDownloaderV4_0._labels_input())
-    assert {(a.dest, a.url, a.size, a.sha256) for a in label_artifacts()} == {
+    labels = (*label_artifacts(), geo_artifacts()[1])
+    assert {(a.dest, a.url, a.size, a.sha256) for a in labels} == {
         (i.path, i.url, i.size, i.sha256) for i in inputs
     }
 
@@ -43,15 +49,17 @@ def test_perch_artifact_is_pinned_to_a_commit() -> None:
     assert artifact.size > 400_000_000
 
 
-def test_v3_0_and_perch_share_geo_and_label_files() -> None:
-    shared = {a.id for a in (geo_artifact(), *label_artifacts())}
-    assert shared <= {a.id for a in Birdnet30Runner.package.artifacts()}
-    assert shared <= {a.id for a in PerchRunner.package.artifacts()}
+def test_v3_0_and_perch_share_the_geo_filter() -> None:
+    geo = {a.id for a in geo_artifacts()}
+    assert geo <= {a.id for a in Birdnet30Runner.package.artifacts()}
+    assert geo <= {a.id for a in PerchRunner.package.artifacts()}
+    assert not geo & {a.id for a in Birdnet24Runner.package.artifacts()}
 
 
-def test_v2_4_reads_the_v3_0_labels_for_its_common_names() -> None:
+def test_every_engine_reads_the_v3_0_labels_for_its_common_names() -> None:
     labels = {a.id for a in label_artifacts()}
-    assert labels <= {a.id for a in Birdnet24Runner.package.artifacts()}
+    for runner in (Birdnet24Runner, Birdnet30Runner, PerchRunner):
+        assert labels <= {a.id for a in runner.package.artifacts()}
 
 
 def test_v3_0_and_perch_generate_labels_after_download() -> None:

@@ -28,10 +28,10 @@ MODEL_KEY = "BirdNET-3.0"
 
 
 def _artifacts() -> tuple[Artifact, ...]:
-    """Both v3.0 models and their label inputs."""
+    """The acoustic and the geo model and their label files."""
     return (
         birdnet_3_0_taxonomy.model_artifact("acoustic"),
-        birdnet_3_0_taxonomy.geo_artifact(),
+        *birdnet_3_0_taxonomy.geo_artifacts(),
         *birdnet_3_0_taxonomy.label_artifacts(),
     )
 
