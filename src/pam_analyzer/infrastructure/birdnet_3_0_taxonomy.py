@@ -4,6 +4,10 @@ Everything here is what TaxonomyServices reads for v3.0. The acoustic weights
 are not, and belong to birdnet_3_0_runner. Perch and BirdNET v2.4 reuse parts
 of this module, Perch for its geo filter and common names, v2.4 for its common
 names only, so their packages download the files listed here too.
+
+The location filter is the geo model 4.0, not the 3.0 one released with the
+acoustic model. It has an entry for all but 54 of the acoustic model's animal
+classes, where 3.0 lacked 782.
 """
 
 from __future__ import annotations
@@ -16,9 +20,9 @@ from .birdnet_taxonomy import MODEL_PRECISION, TaxonomyServices
 from .model_store import Artifact
 from .species_names import canonical_set
 
-# The version the lib loads and lays out its app-data directory under, for
-# the acoustic and the geo model alike.
+# The version the lib loads and lays out its app-data directory under.
 VERSION = "3.0"
+GEO_VERSION = "4.0"
 
 # The taxon_group values BirdNET+ Taxonomy gives classes that are a sound
 # rather than an animal (engine, siren, rain, speech). Read from the raw v3.0
@@ -26,32 +30,58 @@ VERSION = "3.0"
 SOUND_CLASS_GROUPS = frozenset({"Anthropogenic", "Geophony", "Human", "Music", "Soundscape"})
 
 
-def _downloader(kind: Literal["acoustic", "geo"]):
-    if kind == "acoustic":
-        from birdnet.acoustic.models.v3_0.onnx import AcousticOnnxDownloaderV3_0
+def _acoustic_downloader():
+    from birdnet.acoustic.models.v3_0.onnx import AcousticOnnxDownloaderV3_0
 
-        return AcousticOnnxDownloaderV3_0
-    from birdnet.geo.models.v3_0.onnx import GeoOnnxDownloaderV3_0
-
-    return GeoOnnxDownloaderV3_0
+    return AcousticOnnxDownloaderV3_0
 
 
-def labels(lang: str, kind: Literal["acoustic", "geo"] = "acoustic"):
-    """One BirdNET v3.0 model's 'Scientific_Common' entries for one locale, in output order.
+def _geo_downloader():
+    from birdnet.geo.models.v4_0.onnx import GeoOnnxDownloaderV4_0
 
-    Label files only: the lib generates them from its label and taxonomy
-    downloads on first use, and the model weights are never touched.
+    return GeoOnnxDownloaderV4_0
+
+
+def labels(lang: str):
+    """The acoustic model's 'Scientific_Common' entries for one locale, in output order.
+
+    Label files only: the lib generates them from its label download on first
+    use, and the model weights are never touched.
     """
     import birdnet
     from birdnet.utils.species_lists import read_official_labels
 
-    downloader = _downloader(kind)
-    model = birdnet.AcousticModelV3_0 if kind == "acoustic" else birdnet.GeoModelV3_0
+    downloader = _acoustic_downloader()
     downloader.ensure_labels_available()
-    return read_official_labels(downloader.get_lang_file(lang), model.get_n_classes(), f"{kind} model v3.0")
+    return read_official_labels(
+        downloader.get_lang_file(lang), birdnet.AcousticModelV3_0.get_n_classes(), "acoustic model v3.0"
+    )
+
+
+def geo_labels():
+    """The geo model's 'Scientific_Common' entries in output order, with English names.
+
+    Built from the raw label file, the same lines the lib writes to its en_us
+    file. Its other locales need the 77 MB BirdNET+ Taxonomy zip for their
+    translations, and the app only reads scientific names from the geo model.
+    """
+    import birdnet
+    from ordered_set import OrderedSet
+
+    raw = _geo_downloader()._labels_input().path.read_bytes()
+    entries = OrderedSet(f"{sci}_{common}" for _id, sci, common in _geo_downloader()._parse_labels(raw))
+    n_classes = birdnet.GeoModelV4_0.get_n_classes()
+    if len(entries) != n_classes:
+        raise RuntimeError(f"geo model v{GEO_VERSION} label file has {len(entries)} distinct labels, expected {n_classes}")
+    return entries
 
 
 class _Taxonomy(TaxonomyServices):
+    # Geo 4.0 scores an encounter rate, and 0.005 is about 1 in 5,800 eBird
+    # checklists. Its authors' 0.1 (1 in 330) drops rare local species a
+    # monitoring study looks for. 0.005 keeps about as many as 3.0 did at 0.03.
+    geo_min_confidence = 0.005
+
     def available_locales(self) -> tuple[str, ...]:
         import birdnet
 
@@ -61,22 +91,29 @@ class _Taxonomy(TaxonomyServices):
         return labels(lang)
 
     def _load_geo_model(self) -> Any:
-        """Loading triggers a one-time download into the lib's app-data
-        directory (default ~/Library/Application Support/birdnet on macOS,
-        overridable via BIRDNET_APP_DATA).
+        """Loaded from the file geo_artifact() downloads, with geo_labels().
+
+        birdnet.load would also generate every locale's label file, for which
+        it downloads the taxonomy zip geo_labels() avoids.
         """
         import birdnet
+        from birdnet.geo.models.v4_0.onnx import GeoOnnxBackendFP32V4_0
 
         from .onnx_telemetry import disable_in_workers
 
-        return disable_in_workers(birdnet.load("geo", VERSION, "onnx", lang="en_us", precision=MODEL_PRECISION))
+        path = geo_artifact().dest
+        if not path.is_file():
+            raise FileNotFoundError(f"BirdNET geo model v{GEO_VERSION} is missing at {path}")
+        return disable_in_workers(
+            birdnet.GeoModelV4_0.load(path, geo_labels(), backend_type=GeoOnnxBackendFP32V4_0, backend_kwargs={})
+        )
 
     @cached_property
     def _sound_class_names(self) -> frozenset[str]:
         """Read from the raw label file, the only one that carries taxon_group."""
         import csv
 
-        downloader = _downloader("acoustic")
+        downloader = _acoustic_downloader()
         downloader.ensure_labels_available()
         path = downloader._labels_input().path
         with open(path, encoding="utf-8-sig", newline="") as f:
@@ -92,7 +129,7 @@ TAXONOMY: TaxonomyServices = _Taxonomy()
 
 
 def model_artifact(kind: Literal["acoustic", "geo"]) -> Artifact:
-    """BirdNET v3.0's acoustic or geo weights, pinned by the lib, at the path the lib looks in.
+    """The acoustic v3.0 or geo v4.0 weights, pinned by the lib, at the path the lib looks in.
 
     Serves the acoustic model too, so the runner's download follows the same
     lib pins as the geo model here.
@@ -101,39 +138,40 @@ def model_artifact(kind: Literal["acoustic", "geo"]) -> Artifact:
 
     if kind == "acoustic":
         from birdnet.acoustic.models.v3_0.onnx import models
+
+        version = VERSION
     else:
-        from birdnet.geo.models.v3_0.onnx import models
+        from birdnet.geo.models.v4_0.onnx import models
+
+        version = GEO_VERSION
     info = models[MODEL_PRECISION]
     if info.sha256 is None:
-        raise ValueError(f"birdnet pins no sha256 for its v3.0 {kind} model")
+        raise ValueError(f"birdnet pins no sha256 for its v{version} {kind} model")
     return Artifact(
-        id=f"birdnet-3.0-{kind}",
+        id=f"birdnet-{version}-{kind}",
         url=info.dl_url,
         size=info.file_size,
         sha256=info.sha256,
-        dest=get_model_path(kind, VERSION, "onnx", MODEL_PRECISION, content_tag=info.content_tag),
+        dest=get_model_path(kind, version, "onnx", MODEL_PRECISION, content_tag=info.content_tag),
         stale_glob=f"model-{MODEL_PRECISION}*.onnx",
     )
 
 
 def geo_artifact() -> Artifact:
-    """BirdNET v3.0's geo model, also the location filter of Perch runs."""
+    """BirdNET's geo model, also the location filter of Perch runs."""
     return model_artifact("geo")
 
 
 def label_artifacts() -> tuple[Artifact, ...]:
-    """The raw label files and the taxonomy the v3.0 locale files are generated from.
+    """The raw label files of the acoustic and the geo model.
 
     Downloaded to the paths the lib reads, so prepare_labels() finds them
     verified in place and fetches nothing itself. _labels_input() is private
-    birdnet API, pinned by test_v3_0_label_inputs_download_to_the_lib_paths.
+    birdnet API, pinned by test_label_inputs_download_to_the_lib_paths.
     """
-    from birdnet.utils.taxonomy_v3 import get_taxonomy_v3_input
-
     inputs = {
-        "birdnet-3.0-acoustic-labels": _downloader("acoustic")._labels_input(),
-        "birdnet-3.0-geo-labels": _downloader("geo")._labels_input(),
-        "birdnet-3.0-taxonomy": get_taxonomy_v3_input(),
+        f"birdnet-{VERSION}-acoustic-labels": _acoustic_downloader()._labels_input(),
+        f"birdnet-{GEO_VERSION}-geo-labels": _geo_downloader()._labels_input(),
     }
     return tuple(
         Artifact(id=key, url=i.url, size=i.size, sha256=i.sha256, dest=i.path) for key, i in inputs.items()
@@ -141,9 +179,9 @@ def label_artifacts() -> tuple[Artifact, ...]:
 
 
 def prepare_labels() -> None:
-    """Generate the per-locale label files of both v3.0 models from their downloaded inputs.
+    """Generate the acoustic model's per-locale label files from its downloaded raw file.
 
-    Returns at once when the lib's manifest says the files are current.
+    Returns at once when the lib's manifest says the files are current. The
+    geo labels need no step, geo_labels() reads the raw file directly.
     """
-    _downloader("acoustic").ensure_labels_available()
-    _downloader("geo").ensure_labels_available()
+    _acoustic_downloader().ensure_labels_available()

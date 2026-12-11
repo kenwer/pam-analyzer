@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import SOUND_CLASS_GROUPS
+from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import geo_labels as v4_0_geo_labels
 from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import labels as v3_0_labels
 from pam_analyzer.infrastructure.birdnet_taxonomy import split_sci_common
 
@@ -169,7 +170,7 @@ def model_axes() -> dict[str, Callable[[], list[str]]]:
 
     return {
         "BirdNET v3.0": lambda: _split(v3_0_labels("en_us")),
-        "BirdNET v3.0 geo": lambda: _split(v3_0_labels("en_us", "geo")),
+        "BirdNET v4.0 geo": lambda: _split(v4_0_geo_labels()),
         "BirdNET v2.4": lambda: _split(birdnet_2_4_onnx.labels("acoustic", "en_us")),
         "BirdNET v2.4 geo": lambda: _split(birdnet_2_4_onnx.labels("geo", "en_us")),
         "Perch 2.0": lambda: list(perch_onnx.labels()),

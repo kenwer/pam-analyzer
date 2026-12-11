@@ -289,11 +289,11 @@ PAM Analyzer runs the following models on the CPU through the [`birdnet`](https:
 | Sample rate | 48 kHz (the library resamples other rates) | 32 kHz (the library resamples other rates) | 32 kHz (the library resamples other rates) |
 | Classes | [6,522](https://birdnet.cornell.edu/models/birdnet/labels/en_us.txt) (birds, plus a few amphibians and insects) | [11,725](https://zenodo.org/records/24362980/preview/BirdNET%2B_V3.0_Global_12K_Labels.csv) (birds, plus amphibians, insects, mammals and 16 sound classes) | [14,795](https://www.kaggle.com/api/v1/models/google/bird-vocalization-classifier/tensorFlow2/perch_v2_cpu/1/download/assets/labels.csv) (birds, other animals, and general sound events) |
 | Taxonomy | older eBird-based axis, mapped onto BirdNET+ Taxonomy | BirdNET+ Taxonomy v0.5 | iNaturalist and eBird, mapped onto BirdNET+ Taxonomy (shares 11,190 names with v3.0 after mapping) |
-| Region filtering | v2.4 geographic model | v3.0 geographic model | v3.0 geographic model |
-| Size | ~49 MB acoustic + ~28 MB geographic | ~345 MB acoustic + ~16 MB geographic | ~413 MB acoustic, no geographic model of its own |
+| Region filtering | v2.4 geographic model | v4.0 geographic model | v4.0 geographic model |
+| Size | ~49 MB acoustic + ~28 MB geographic | ~345 MB acoustic + ~38 MB geographic | ~413 MB acoustic, no geographic model of its own |
 | Speed | fastest but least accurate | several times slower than BirdNET-2.4 (the preview measured 4.5x) | about 2x slower than BirdNET-2.4 |
 
-BirdNET v2.4 uses the geographic model of its own generation for [region filtering](#region-filtering), while BirdNET v3.0 and Perch share BirdNET v3.0's geo model.
+BirdNET v2.4 uses the geographic model of its own generation for [region filtering](#region-filtering), while BirdNET v3.0 and Perch share the BirdNET geo model 4.0.
 
 ### Species names
 Species names of every model follow [BirdNET+ Taxonomy](https://birdnet.cornell.edu/taxonomy/) v0.5 ([CSV/JSON download](https://birdnet.cornell.edu/taxonomy/api/download/zip)), so a species has the same name no matter which model detected it. BirdNET v3.0 already uses this taxonomy. Detections from BirdNET v2.4 and Perch 2.0 are translated to it:
@@ -313,7 +313,7 @@ The `Confidence` column is the model's score for a species in one window, from 0
 The **Min confidence** setting uses the same scale as the column.
 
 ### Region filtering
-In location mode the runner filters detections against a per-week species list from the geographic model of the same generation as the acoustic model, so both sides speak the same taxonomy. For v3.0 the overlap is 10,927 names, so **782 acoustic classes have no geographic entry and are always dropped in location mode**: mostly narrowly-distributed birds, insects and frogs. The 16 non-animal sound classes are the exception: they do not depend on location, so they pass the filter everywhere.
+In location mode the runner filters detections against a per-week species list from a geographic model that speaks the acoustic model's taxonomy. For v3.0 that is the geo model 4.0, which names 11,655 of its 11,709 animal classes, so **54 acoustic classes have no geographic entry and are always dropped in location mode**: mostly narrowly-distributed crickets, katydids and frogs. Its score follows how often a species is reported, and the filter keeps species reported on about 1 in 5,800 eBird checklists or more (score 0.005), so rare local species stay in. The 16 non-animal sound classes are the exception: they do not depend on location, so they pass the filter everywhere.
 
 To keep those detections, run in species-list mode, which applies no regional filter, or add the specific names to the must-have box in location mode. The debug log reports the split per campaign, for example `birdnet: per-week species filter dropped 412 row(s): 402 out-of-region, 10 absent from the model's axis entirely. 1391 kept`.
 

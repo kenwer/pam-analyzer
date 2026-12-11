@@ -34,7 +34,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from functools import cached_property
-from typing import Any
+from typing import Any, ClassVar
 
 from .species_names import canonical, canonical_set
 
@@ -91,6 +91,10 @@ class TaxonomyServices(ABC):
     what it loads, so the two versions never evict each other's label maps.
     """
 
+    # The lib's default for every geo model. A geo model whose scores mean
+    # something else overrides it.
+    geo_min_confidence: ClassVar[float] = 0.03
+
     def __init__(self) -> None:
         self._label_maps: dict[str, dict[str, str]] = {}
 
@@ -135,8 +139,7 @@ class TaxonomyServices(ABC):
         (lat, lon, week).
 
         A `week` of -1 means 'no week filter' and is translated to the lib's
-        `week=None`. Threshold 0.03 matches the lib's own default for the
-        species-filter step.
+        `week=None`. Species scoring below geo_min_confidence are left out.
 
         Canonicalised on the way out so the allow-list and the detection rows
         it is compared against speak one namespace. The geo model and the
@@ -151,7 +154,7 @@ class TaxonomyServices(ABC):
             float(lat),
             float(lon),
             week=(None if week == -1 else week),
-            min_confidence=0.03,
+            min_confidence=self.geo_min_confidence,
         )
         return canonical_set(split_sci_common(name)[0] for name in result.to_set()) | self._sound_classes()
 

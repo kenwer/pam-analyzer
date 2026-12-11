@@ -2,9 +2,8 @@
 
 from birdnet.acoustic.models.v3_0.onnx import AcousticOnnxDownloaderV3_0
 from birdnet.acoustic.models.v3_0.onnx import models as v3_acoustic_models
-from birdnet.geo.models.v3_0.onnx import GeoOnnxDownloaderV3_0
-from birdnet.geo.models.v3_0.onnx import models as v3_geo_models
-from birdnet.utils.taxonomy_v3 import get_taxonomy_v3_input
+from birdnet.geo.models.v4_0.onnx import GeoOnnxDownloaderV4_0
+from birdnet.geo.models.v4_0.onnx import models as v4_geo_models
 
 from pam_analyzer.infrastructure import perch_onnx
 from pam_analyzer.infrastructure.birdnet_2_4_runner import Birdnet24Runner
@@ -16,10 +15,10 @@ PERCH_COMMIT_URL_PREFIX = "https://huggingface.co/justinchuby/Perch-onnx/resolve
 PERCH_SHA256 = "4dcf71c18a147198545944bb5149697e89e3ad2e16637fa8f0edf6d13035a017"
 
 
-def test_v3_0_artifacts_follow_lib_pins() -> None:
+def test_birdnet_artifacts_follow_lib_pins() -> None:
     for artifact, info in (
         (next(a for a in Birdnet30Runner.package.artifacts() if a.id == "birdnet-3.0-acoustic"), v3_acoustic_models["fp32"]),
-        (geo_artifact(), v3_geo_models["fp32"]),
+        (geo_artifact(), v4_geo_models["fp32"]),
     ):
         assert artifact.url == info.dl_url
         assert artifact.sha256 == info.sha256
@@ -28,13 +27,9 @@ def test_v3_0_artifacts_follow_lib_pins() -> None:
         assert artifact.stale_glob == "model-fp32*.onnx"
 
 
-def test_v3_0_label_inputs_download_to_the_lib_paths() -> None:
+def test_label_inputs_download_to_the_lib_paths() -> None:
     """The lib then finds its inputs in place and only generates the locale files."""
-    inputs = (
-        AcousticOnnxDownloaderV3_0._labels_input(),
-        GeoOnnxDownloaderV3_0._labels_input(),
-        get_taxonomy_v3_input(),
-    )
+    inputs = (AcousticOnnxDownloaderV3_0._labels_input(), GeoOnnxDownloaderV4_0._labels_input())
     assert {(a.dest, a.url, a.size, a.sha256) for a in label_artifacts()} == {
         (i.path, i.url, i.size, i.sha256) for i in inputs
     }

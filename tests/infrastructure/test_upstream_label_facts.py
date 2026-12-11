@@ -38,7 +38,8 @@ def _v3_0_raw_scientific_names(kind: Literal["acoustic", "geo"]) -> set[str]:
     """Read from the label file, because TaxonomyServices canonicalises every
     name before handing it over.
     """
-    return {split_sci_common(e)[0] for e in birdnet_3_0_taxonomy.labels("en_us", kind)}
+    entries = birdnet_3_0_taxonomy.labels("en_us") if kind == "acoustic" else birdnet_3_0_taxonomy.geo_labels()
+    return {split_sci_common(e)[0] for e in entries}
 
 
 def _v2_4_raw_scientific_names() -> set[str]:
@@ -58,9 +59,9 @@ def _v2_4_raw_scientific_names() -> set[str]:
         (_v2_4_raw_scientific_names, 29),
         (lambda: _v3_0_raw_scientific_names("acoustic"), 0),
         (lambda: set(label_set()), 72),
-        (lambda: _v3_0_raw_scientific_names("geo"), 19),
+        (lambda: _v3_0_raw_scientific_names("geo"), 0),
     ],
-    ids=["v2.4", "v3.0", "perch", "v3.0-geo"],
+    ids=["v2.4", "v3.0", "perch", "v4.0-geo"],
 )
 def test_species_carried_under_two_class_names(labels, expected) -> None:
     assert len(_classes_shadowed_by_a_sibling(labels())) == expected
@@ -119,3 +120,11 @@ def test_v3_label_lookup_does_not_need_the_model(monkeypatch) -> None:
     monkeypatch.setattr(AcousticOnnxDownloaderV3_0, "_download_model", classmethod(_no_download))
     # A fresh instance, so no map cached by an earlier test hides the read
     assert birdnet_3_0_taxonomy._Taxonomy().locale_label_map("de")
+
+
+@pytest.mark.slow
+def test_v3_location_filter_keeps_rare_local_species() -> None:
+    """Geo 4.0 at the lib's default of 0.03 drops these around Tuebingen in May."""
+    allowed = TAXONOMY_V3_0.region_species_scientific(48.52, 9.06, 20)
+
+    assert {"Aegolius funereus", "Bufotes viridis", "Botaurus stellaris", "Burhinus oedicnemus"} <= allowed
