@@ -9,8 +9,9 @@
 # scripts/species_aliases_supplement.tsv, which bridges genus moves the
 # taxonomy lists no alias for and vetoes wrong aliases. Do not edit by hand.
 #
-# 700 pairs over the labels of BirdNET v3.0, BirdNET v3.0 geo, BirdNET v2.4,
-# BirdNET v2.4 geo, Perch 2.0, BirdNET v3.0 preview (retired).
+# 700 pairs over the labels of BirdNET v3.0, BirdNET geo 4.0, BirdNET v2.4,
+# BirdNET geo 2.4, Perch 2.0, BirdNET v3.0 preview (retired), BirdNET geo 3.0
+# (retired).
 # 29 canonical names have more than one superseded spelling.
 #
 # Derived from BirdNET+ Taxonomy, licensed CC BY-SA 4.0

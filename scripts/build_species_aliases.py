@@ -53,6 +53,13 @@ TAXONOMY_SHA256 = "6fd24ab69532dcbffa6c53061e55118afe367f94ef06f100f1f386ca5d542
 PREVIEW_LABELS_URL = "https://zenodo.org/records/20703646/files/BirdNET+_V3.0-preview3.1_Global_11K_Labels.csv"
 PREVIEW_LABELS_SHA256 = "8124b0ea2d187104c5e2cd95a0f937165647e20349c8fd34d4d5ef991821f8f0"
 
+# The geo model 3.0 filtered BirdNET v3.0 and Perch runs until geo 4.0 replaced
+# it, so species lists written then may still name its spellings.
+GEO_3_0_LABELS_URL = (
+    "https://github.com/birdnet-team/geomodel/releases/download/v3.0.4/BirdNET+_Geomodel_V3.0.4_Global_14K_Labels.txt"
+)
+GEO_3_0_LABELS_SHA256 = "8250b457e45d43fc3e77b5cbd06a1d311baf585ab9c51ed8d42e011d98534835"
+
 
 @dataclass(frozen=True)
 class Taxonomy:
@@ -164,6 +171,11 @@ def _preview_labels() -> list[str]:
     return [row["sci_name"].strip() for row in csv.DictReader(io.StringIO(text), delimiter=";") if row["sci_name"]]
 
 
+def _geo_3_0_labels() -> list[str]:
+    text = _download(GEO_3_0_LABELS_URL, GEO_3_0_LABELS_SHA256).decode("utf-8")
+    return [line.split("\t")[1].strip() for line in text.splitlines() if line]
+
+
 def model_axes() -> dict[str, Callable[[], list[str]]]:
     # Lazy, because both import birdnet at module load, which tests of this script do not need
     from pam_analyzer.infrastructure import birdnet_2_4_onnx, perch_onnx
@@ -175,6 +187,7 @@ def model_axes() -> dict[str, Callable[[], list[str]]]:
         "BirdNET geo 2.4": lambda: _split(birdnet_2_4_onnx.labels("geo", "en_us")),
         "Perch 2.0": lambda: list(perch_onnx.labels()),
         "BirdNET v3.0 preview (retired)": _preview_labels,
+        "BirdNET geo 3.0 (retired)": _geo_3_0_labels,
     }
 
 
