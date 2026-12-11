@@ -29,3 +29,20 @@ def test_model_dir_sits_beside_the_logs_not_in_the_birdnet_folder() -> None:
     # this layout, and the log folder shares the parent
     assert paths.model_dir().name == "models"
     assert paths.model_dir().parent.name == "PAM Analyzer"
+
+
+def test_the_app_refuses_downloads_the_birdnet_lib_would_start_itself(monkeypatch) -> None:
+    from pam_analyzer.app import __main__ as main_module
+
+    monkeypatch.setenv("BIRDNET_OFFLINE", "")
+    monkeypatch.delenv("BIRDNET_OFFLINE")
+    main_module._refuse_lib_downloads()
+    assert main_module.os.environ["BIRDNET_OFFLINE"] == "1"
+
+
+def test_a_developer_can_let_the_birdnet_lib_download(monkeypatch) -> None:
+    from pam_analyzer.app import __main__ as main_module
+
+    monkeypatch.setenv("BIRDNET_OFFLINE", "0")
+    main_module._refuse_lib_downloads()
+    assert main_module.os.environ["BIRDNET_OFFLINE"] == "0"

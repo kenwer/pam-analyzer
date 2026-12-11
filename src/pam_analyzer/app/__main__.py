@@ -44,6 +44,16 @@ def _configure_frozen_model_dir() -> None:
 
 _configure_frozen_model_dir()
 
+
+def _refuse_lib_downloads() -> None:
+    """Make the birdnet lib fail fast on a file the model store did not install.
+
+    The model store downloads every engine's files with progress and cancel.
+    A download the lib started on its own would block a run without either.
+    setdefault() so a developer can still set BIRDNET_OFFLINE=0.
+    """
+    os.environ.setdefault("BIRDNET_OFFLINE", "1")
+
 from .. import __version__  # noqa: E402
 from ..infrastructure import logging_setup  # noqa: E402
 
@@ -101,6 +111,7 @@ def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[Ma
 
 
 def main() -> int:
+    _refuse_lib_downloads()
     settings = AppSettings()
     levels = logging.getLevelNamesMapping()
     env_level = os.environ.get("PAM_LOG_LEVEL", "").upper()

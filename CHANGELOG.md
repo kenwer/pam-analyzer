@@ -10,6 +10,7 @@
 - [Dev] To save RAM, analysis collects results one file at a time.
 - [Dev] Upgrade dependencies.
 - [Dev] birdnet's log records go to the app log.
+- [Dev] The birdnet lib downloads nothing on its own.
 ### Fixed
 - A campaign with .m4a or .wma files no longer fails its analysis.
 
