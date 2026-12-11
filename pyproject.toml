@@ -5,7 +5,7 @@ description = "Automated bird species detection from acoustic recordings."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
-    # Pinned as birdnet_2_4_onnx and perch_onnx build on lib internals that are not public API (OnnxBackend, the backend protocols, the model cache paths)
+    # Pinned as the app builds on lib internals that are not public API. See tests/infrastructure/test_birdnet_private_api.py
     "birdnet>=1.7.0,<1.8",
     "guano>=1.0.16",
     "h5py>=3.12",
