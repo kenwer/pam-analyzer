@@ -68,9 +68,15 @@ def contract_user_path(path_str: str) -> str:
     """
     home = str(Path.home())
     head, rest = path_str[: len(home)], path_str[len(home) :]
-    same_home = head.lower() == home.lower() if sys.platform == "win32" else head == home
+    if sys.platform == "win32":
+        # Windows accepts both separators, and Qt's dialogs return '/'
+        separators = "/\\"
+        same_home = head.replace("/", "\\").lower() == home.replace("/", "\\").lower()
+    else:
+        separators = "/"
+        same_home = head == home
     # rest must start a new component, else /Users/kenneth would pass for ~ of /Users/ken
-    if same_home and (not rest or rest[0] in ("/", os.sep)):
+    if same_home and (not rest or rest[0] in separators):
         return "~" + rest
     return path_str
 
