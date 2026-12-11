@@ -45,33 +45,33 @@ def test_birdnet_always_drops_the_common_name_half(runner, line: str, expected: 
     family-only entries whose scientific half is one word and so looks exactly
     like a Perch sound event. No BirdNET class is spelled with an underscore,
     so none of these lines is ever on the axis as it stands."""
-    assert runner._read_list_entry(line) == expected
+    assert runner._read_list_entry(line, runner._known_output_species()) == expected
 
 
 def test_perch_keeps_a_sound_event_label_whole() -> None:
     """Splitting these would truncate 'Acoustic_guitar' to 'Acoustic', which
     the model can never emit."""
     runner = PerchRunner()
-    assert runner._read_list_entry("Acoustic_guitar") == "Acoustic_guitar"
-    assert runner._read_list_entry("Car_passing_by") == "Car_passing_by"
+    assert runner._read_list_entry("Acoustic_guitar", runner._known_output_species()) == "Acoustic_guitar"
+    assert runner._read_list_entry("Car_passing_by", runner._known_output_species()) == "Car_passing_by"
 
 
 def test_perch_prefers_the_whole_label_over_a_prefix_that_is_also_a_label() -> None:
     """10 of Perch's underscored labels have a prefix that is itself a label.
     Reading 'Water_tap_and_faucet' as 'Water' would quietly swap in a class
     the user did not ask for."""
-    assert PerchRunner()._read_list_entry("Water_tap_and_faucet") == "Water_tap_and_faucet"
+    assert PerchRunner._read_list_entry("Water_tap_and_faucet", PerchRunner()._known_output_species()) == "Water_tap_and_faucet"
 
 
 def test_perch_still_reads_a_birdnet_list_entry() -> None:
     """A hand-written list outlives the engine it was written for, so a
     BirdNET-format list dropped on a Perch campaign has to keep working. No
     Perch class is spelled this way, so the line came from a BirdNET list."""
-    assert PerchRunner()._read_list_entry("Turdus merula_Eurasian Blackbird") == "Turdus merula"
+    assert PerchRunner._read_list_entry("Turdus merula_Eurasian Blackbird", PerchRunner()._known_output_species()) == "Turdus merula"
 
 
 def test_perch_leaves_a_plain_name_alone() -> None:
-    assert PerchRunner()._read_list_entry("Turdus merula") == "Turdus merula"
+    assert PerchRunner._read_list_entry("Turdus merula", PerchRunner()._known_output_species()) == "Turdus merula"
 
 
 @pytest.mark.parametrize(

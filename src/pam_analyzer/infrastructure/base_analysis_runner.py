@@ -244,9 +244,11 @@ class BaseAnalysisRunner(ABC):
         name typed under either BirdNET generation matches whichever model
         runs without the set having to carry every spelling.
         """
-        return canonical_set(self._read_list_entry(line) for line in lines)
+        known = self._known_output_species()
+        return canonical_set(self._read_list_entry(line, known) for line in lines)
 
-    def _read_list_entry(self, line: str) -> str:
+    @staticmethod
+    def _read_list_entry(line: str, known: AbstractSet[str]) -> str:
         """Read one line of a user's species list as a name this model emits.
 
         A line that already names one of the model's classes is that class,
@@ -258,8 +260,10 @@ class BaseAnalysisRunner(ABC):
         One rule for every engine rather than one per engine: a line without an
         underscore splits to itself, so the two branches can only disagree
         about an underscored line, which is exactly what the axis settles.
+
+        known is _known_output_species(), built once per list by the caller.
         """
-        return line if line in self._known_output_species() else line.split("_", 1)[0].strip()
+        return line if line in known else line.split("_", 1)[0].strip()
 
     @abstractmethod
     def _load_model(self) -> Any:

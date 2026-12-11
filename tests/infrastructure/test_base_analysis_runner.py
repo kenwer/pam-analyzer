@@ -241,13 +241,13 @@ class _RowLoopRunner(BaseAnalysisRunner):
         return super()._known_output_species()
 
 
-def _known_species_builds(tmp_path: Path, dropped_rows: int) -> int:
+def _known_species_builds(tmp_path: Path, dropped_rows: int, list_lines: int = 1) -> int:
     tmp_path.mkdir()
     campaign = _campaigns(tmp_path, ["c1"])[0]
     audio = campaign.folder / "aru1" / "20260301_060000.wav"
     audio.parent.mkdir()
     audio.write_bytes(b"")
-    campaign.write_species_filter("Parus major\n", "")
+    campaign.write_species_filter("Parus major\n" + "".join(f"Genus{i} species\n" for i in range(1, list_lines)), "")
     row = {"input": str(audio), "end_time": 3.0, "confidence": 0.5, "species_name": "Turdus merula_Eurasian Blackbird"}
     runner = _RowLoopRunner([{**row, "start_time": float(i)} for i in range(dropped_rows)])
 
@@ -261,6 +261,11 @@ def _known_species_builds(tmp_path: Path, dropped_rows: int) -> int:
 def test_known_species_builds_do_not_grow_with_dropped_rows(tmp_path: Path) -> None:
     """Rebuilding the canonical axis per dropped row cost minutes on a large campaign."""
     assert _known_species_builds(tmp_path / "one", 1) == _known_species_builds(tmp_path / "many", 50)
+
+
+def test_known_species_builds_do_not_grow_with_species_list_lines(tmp_path: Path) -> None:
+    """Each build is a canonical pass over every model class, about 15k for Perch."""
+    assert _known_species_builds(tmp_path / "one", 1) == _known_species_builds(tmp_path / "many", 1, list_lines=50)
 
 
 class _DetailRecordingProgress(_CountingProgress):
