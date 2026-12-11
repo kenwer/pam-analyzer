@@ -9,6 +9,8 @@
 - Location mode for BirdNET v3.0 and Perch uses the BirdNET geo model 4.0.
 - [Dev] To save RAM, analysis collects results one file at a time.
 - [Dev] Upgrade dependencies.
+### Fixed
+- A campaign with .m4a or .wma files no longer fails its analysis.
 
 ## [0.12.1] - 2026-12-08
 ### Added
