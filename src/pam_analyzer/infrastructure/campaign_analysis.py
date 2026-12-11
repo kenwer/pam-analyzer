@@ -77,8 +77,7 @@ class CampaignAnalysis:
             min_conf=self._settings.min_conf,
             model_key=self._runner.model_key,
         )
-        if files:
-            self._analyze(files, detections)
+        unreadable = self._analyze(files, detections) if files else []
 
         csv_path = schema.campaign_csv_for_model(self._campaign.folder, self._runner.model_key)
         self._report("saving", files_done=self._files_total, detail=f"Saving {len(detections):,} detections")
@@ -92,6 +91,7 @@ class CampaignAnalysis:
             wav_count=self._files_total,
             aru_count=detections.aru_count,
             elapsed=time.monotonic() - t0,
+            warnings=(f"{len(unreadable):,} file(s) could not be read as audio. The log names them.",) if unreadable else (),
         )
 
     def _resolve_species_filter(self, files: list[Path]) -> ResolvedSpeciesFilter:
@@ -116,7 +116,8 @@ class CampaignAnalysis:
         write_species_list_files(self._campaign.folder, resolved.per_week_allowed, resolved.must_haves)
         return resolved
 
-    def _analyze(self, files: list[Path], detections: CampaignDetections) -> None:
+    def _analyze(self, files: list[Path], detections: CampaignDetections) -> list[Path]:
+        """Run the session over files and return the ones the lib could not read as audio."""
         # The lib's first stats callback replaces this detail with the ETA
         self._report("analyzing", detail="Starting workers")
 
@@ -144,8 +145,10 @@ class CampaignAnalysis:
         logging.info("%s: predict session closed for campaign %s.", self._log_prefix, name)
         if self._progress.is_cancelled():
             raise CancelledError()
-        if unreadable := result.get_unprocessed_files():
-            logging.warning("%s: %d file(s) could not be read as audio", self._log_prefix, len(unreadable))
+        unreadable = sorted(Path(str(p)) for p in result.get_unprocessed_files())
+        for path in unreadable:
+            logging.warning("%s: could not read as audio: %s", self._log_prefix, path)
+        return unreadable
 
     def _on_stats(self, stats: Any) -> None:
         """Forward the lib's progress, and stop the session once the user cancels.

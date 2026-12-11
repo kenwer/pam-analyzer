@@ -34,7 +34,7 @@ from ..links import link
 from ..models.all_campaigns_proxy import AllCampaignsProxy
 from ..models.analysis_inventory_model import PATH_ROLE, AnalysisInventoryModel
 from ..text import plural, to_mb
-from ..toasts import show_error_toast, show_success_toast
+from ..toasts import show_error_toast, show_success_toast, show_warning_toast
 from .model_status_widget import ModelStatusWidget
 from .ui_analysis_panel import Ui_AnalysisPanel
 
@@ -318,10 +318,14 @@ class AnalysisPanel(QWidget):
         elif outcome.status is RunStatus.COMPLETED:
             detections = sum(c.detection_count for c in outcome.campaigns)
             campaigns = len(outcome.campaigns)
-            show_success_toast(
+            text = f"{plural(detections, 'detection')} in {plural(campaigns, 'campaign')}."
+            warnings = [f"{c.campaign_name}: {w}" for c in outcome.campaigns for w in c.warnings]
+            # A warning toast stays until dismissed, so skipped recordings are not missed
+            show = show_warning_toast if warnings else show_success_toast
+            show(
                 self.window(),
                 "Analysis finished",
-                f"{plural(detections, 'detection')} in {plural(campaigns, 'campaign')}.",
+                " ".join([text, *warnings]),
                 links=[("Show results", self.showResultsRequested.emit)],
             )
         QApplication.alert(self.window())

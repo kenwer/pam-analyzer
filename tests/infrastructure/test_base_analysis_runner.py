@@ -350,3 +350,18 @@ def test_a_failed_campaign_shows_birdnets_cause_and_keeps_its_session_log(
     (copied,) = log_dir.glob("birdnet-session-*.log")
     assert copied.read_text(encoding="utf-8") == "worker traceback\n"
 
+
+def test_files_birdnet_could_not_read_are_named_in_the_log_and_counted_in_the_result(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    campaign, audio = _campaign_with_audio(tmp_path)
+    empty = audio.with_name("20260301_070000.wav")
+    empty.write_bytes(b"")
+    runner = _RowLoopRunner(_rows(audio, 1))
+    runner.model = FakeModel(_rows(audio, 1), unreadable={empty})
+
+    result = _run(runner, [campaign], _CountingProgress())
+
+    (campaign_result,) = result.campaigns
+    assert campaign_result.warnings == ("1 file(s) could not be read as audio. The log names them.",)
+    assert str(empty) in caplog.text

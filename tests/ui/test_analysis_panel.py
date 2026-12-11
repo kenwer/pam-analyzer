@@ -259,6 +259,22 @@ def test_completed_run_toasts_with_a_link_to_the_results(qtbot, panel: AnalysisP
     assert requested == [True]
 
 
+def test_a_run_that_skipped_unreadable_files_toasts_a_warning_that_stays(
+    qtbot, panel: AnalysisPanel, state: Project, toasts
+):
+    outcome = _make_completed_outcome(state)
+    (campaign,) = outcome.campaigns
+    outcome = dataclasses.replace(outcome, campaigns=(dataclasses.replace(campaign, warnings=("2 file(s) could not be read as audio.",)),))
+
+    _finish(qtbot, panel, outcome)
+
+    [(kind, title, text, kwargs)] = toasts
+    assert (kind, title) == ("warning", "Analysis finished")
+    assert "alpha: 2 file(s) could not be read as audio." in text
+    assert kwargs["duration"] == 0
+    assert "Show results" in dict(kwargs["links"])
+
+
 def test_a_failed_run_toasts_an_error_and_stays_on_the_panel_until_the_next_run(
     qtbot, panel: AnalysisPanel, state: Project, monkeypatch, toasts
 ):
