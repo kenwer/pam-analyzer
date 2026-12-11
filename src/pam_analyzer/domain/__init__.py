@@ -27,8 +27,8 @@ from .campaign import Campaign, campaign_key, campaign_name_error
 from .detection import Detection
 from .detection_store import DetectionStore, export_detections
 from .detections import SpreadKey
+from .detections_view import BestDetections, DetectionsView
 from .enums import FilterMode, VerifiedState
-from .examine_view import BestDetections, ExamineView
 from .filter_ops import ColumnFilter
 from .inventory import (
     AnalysisInventory,
@@ -78,7 +78,7 @@ __all__ = [
     "DetectedCard",
     "Detection",
     "DetectionStore",
-    "ExamineView",
+    "DetectionsView",
     "FileConflict",
     "FilterMode",
     "ImportProgress",

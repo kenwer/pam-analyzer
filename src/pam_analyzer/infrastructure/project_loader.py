@@ -24,7 +24,7 @@ class ProjectLoadResult:
     audio_inventory: AudioInventory
     analysis_inventory: AnalysisInventory | None
     unreadable_campaigns: tuple[str, ...] = ()  # one error per campaign left out
-    # What the Examine panel shows first, None if nothing was read here. See ReviewSession.adopt.
+    # What the Detections panel shows first, None if nothing was read here. See ReviewSession.adopt.
     store: DetectionStore | None = None
 
 
@@ -44,7 +44,7 @@ def load_project(folder: Path) -> ProjectLoadResult:
     given this already-walked inventory) and lets the UI show the tree in the
     meantime.
 
-    The detections the Examine panel shows are read here too, and the
+    The detections the Detections panel shows are read here too, and the
     analysis inventory takes their row counts from them, so each detection
     CSV is read once.
     """
@@ -91,10 +91,10 @@ def load_project(folder: Path) -> ProjectLoadResult:
 
 
 def _read_detections(folder: Path) -> DetectionStore | None:
-    """Every campaign's detections, as the Examine panel shows them, None if they could not be read."""
+    """Every campaign's detections, as the Detections panel shows them, None if they could not be read."""
     try:
         return DetectionStore.load_combined(folder)
     except Exception:
-        # The Examine panel reads them again, and that read reports the error
+        # The Detections panel reads them again, and that read reports the error
         _log.debug("load_project: detections unreadable", exc_info=True)
         return None

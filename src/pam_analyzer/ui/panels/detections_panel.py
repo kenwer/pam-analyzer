@@ -1,4 +1,4 @@
-"""Examine panel: review detections in a multi-column-sort table."""
+"""Detections panel: review detections in a multi-column-sort table."""
 
 from collections import Counter
 from dataclasses import replace
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...domain import (
-    ExamineView,
+    DetectionsView,
     ProjectSettings,
     SnippetExportResult,
     SnippetJob,
@@ -36,13 +36,13 @@ from ..models.detections_table_model import DetectionsTableModel
 from ..settings import AppSettings
 from ..text import plural
 from ..toasts import open_in_file_manager, show_error_toast, show_info_toast, show_success_toast, show_warning_toast
-from .ui_examine_panel import Ui_ExaminePanel
+from .ui_detections_panel import Ui_DetectionsPanel
 
 # Groups rows by ARU and species and surfaces high-confidence hits first.
 _DEFAULT_SORT = (SortColumn("ARU"), SortColumn("Species"), SortColumn("Confidence", descending=True))
 
 
-class ExaminePanel(QWidget):
+class DetectionsPanel(QWidget):
     def __init__(
         self,
         project: Project,
@@ -51,7 +51,7 @@ class ExaminePanel(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.ui = Ui_ExaminePanel()
+        self.ui = Ui_DetectionsPanel()
         self.ui.setupUi(self)
 
         self._project = project
@@ -68,7 +68,7 @@ class ExaminePanel(QWidget):
         self.ui.detections_table.setModel(self._model)
         # Projects without hidden columns of their own use those an older version saved.
         self._table.setDefaultViewState(
-            TableViewState(_DEFAULT_SORT, hidden_columns=frozenset(settings.examine_hidden_columns))
+            TableViewState(_DEFAULT_SORT, hidden_columns=frozenset(settings.detections_hidden_columns))
         )
 
         # Wider glyphs need a bit more breathing room than the default tool
@@ -268,9 +268,9 @@ class ExaminePanel(QWidget):
 
     # saved view
 
-    def _view(self) -> ExamineView:
+    def _view(self) -> DetectionsView:
         settings = self._project.settings
-        return settings.examine_view if settings is not None else ExamineView()
+        return settings.detections_view if settings is not None else DetectionsView()
 
     def _restore_view(self) -> None:
         view = self._view()
@@ -279,7 +279,7 @@ class ExaminePanel(QWidget):
         self._push_best_detections()
 
     def _save_view(self, **changes: object) -> None:
-        self._project.edit(examine_view=replace(self._view(), **changes))
+        self._project.edit(detections_view=replace(self._view(), **changes))
 
     def _on_best_detections_changed(self) -> None:
         self._push_best_detections()

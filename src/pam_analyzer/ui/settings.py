@@ -22,7 +22,7 @@ class AppSettings:
 
     GROUP_UI = "ui"
     GROUP_RECENT = "recent"
-    GROUP_EXAMINE = "examine"
+    GROUP_DETECTIONS = "examine"  # the Detections panel was called Examine, saved settings keep the name
     GROUP_CAMPAIGNS = "campaigns"
 
     KEY_WINDOW_GEOMETRY = "geometry"
@@ -185,12 +185,12 @@ class AppSettings:
         self._settings.setValue(self.KEY_PLAYBACK_MUTED, muted)
         self._settings.endGroup()
 
-    # examine panel state
+    # Detections panel state
 
     @property
-    def examine_hidden_columns(self) -> list[str]:
+    def detections_hidden_columns(self) -> list[str]:
         """Hidden columns for projects without their own, as older versions saved them."""
-        self._settings.beginGroup(self.GROUP_EXAMINE)
+        self._settings.beginGroup(self.GROUP_DETECTIONS)
         value = self._settings.value(self.KEY_HIDDEN_COLUMNS, sorted(DEFAULT_HIDDEN_COLUMNS), type=list)
         self._settings.endGroup()
         return cast(list[str], value)
@@ -214,13 +214,13 @@ class AppSettings:
         self._set_export_directory(self.KEY_SNIPPET_EXPORT_DIRECTORY, value)
 
     def _export_directory(self, key: str) -> str:
-        self._settings.beginGroup(self.GROUP_EXAMINE)
+        self._settings.beginGroup(self.GROUP_DETECTIONS)
         value = cast(str, self._settings.value(key, "", type=str))
         self._settings.endGroup()
         return value if value and QDir(value).exists() else QDir.homePath()
 
     def _set_export_directory(self, key: str, value: str) -> None:
-        self._settings.beginGroup(self.GROUP_EXAMINE)
+        self._settings.beginGroup(self.GROUP_DETECTIONS)
         self._settings.setValue(key, value)
         self._settings.endGroup()
 

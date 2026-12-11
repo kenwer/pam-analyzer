@@ -1,6 +1,6 @@
 """All loaded detections as one polars frame, plus the files they came from.
 
-The frame is the single in-memory copy: the Examine table reads cells from
+The frame is the single in-memory copy: the Detections table reads cells from
 it, filters and sorts on it, edits land in it, and saving writes slices of
 it back to the CSV each row came from. A row id is a row's position in the
 frame. It is stable for the store's lifetime because rows are never added,

@@ -53,7 +53,7 @@ def _campaign_with_rows(project: Path, name: str, rows: int) -> Path:
     return folder
 
 
-def test_reads_every_campaign_for_examine(tmp_path: Path) -> None:
+def test_reads_every_campaign_for_the_detections_panel(tmp_path: Path) -> None:
     ProjectSettings.create(tmp_path)
     _campaign_with_rows(tmp_path, "alpha", 2)
     _campaign_with_rows(tmp_path, "beta", 3)
@@ -67,7 +67,7 @@ def test_reads_every_campaign_for_examine(tmp_path: Path) -> None:
     assert [e.detection_count for e in result.analysis_inventory.campaigns] == [2, 3]
 
 
-def test_a_store_that_cannot_be_read_is_left_to_examine(tmp_path: Path, monkeypatch) -> None:
+def test_a_store_that_cannot_be_read_is_left_to_the_detections_panel(tmp_path: Path, monkeypatch) -> None:
     ProjectSettings.create(tmp_path)
     _campaign_with_rows(tmp_path, "alpha", 2)
 
@@ -82,7 +82,7 @@ def test_a_store_that_cannot_be_read_is_left_to_examine(tmp_path: Path, monkeypa
     assert result.analysis_inventory is not None  # counted the usual way
 
 
-def test_reads_nothing_for_examine_without_campaigns(tmp_path: Path) -> None:
+def test_reads_nothing_for_the_detections_panel_without_campaigns(tmp_path: Path) -> None:
     ProjectSettings.create(tmp_path)
 
     result = load_project(tmp_path)

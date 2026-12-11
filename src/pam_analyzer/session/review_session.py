@@ -18,7 +18,7 @@ class ReviewSession(QObject):
     """The loaded DetectionStore and the single writer of its edits.
 
     Owned by Project. The store holds every campaign of the project, read
-    off the UI thread, and the Examine panel shows it. Every annotation edit
+    off the UI thread, and the Detections panel shows it. Every annotation edit
     goes through set_annotations(). Nothing else changes the store or writes
     its CSVs. Every replacement of the store first saves the edits of the
     one it replaces, and edits that still fail are lost, after being reported

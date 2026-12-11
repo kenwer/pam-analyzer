@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 # ratio.
 _BUTTON_PAD = 1
 
-# Matches the clear buttons of the Examine count line. The style sheet also
+# Matches the clear buttons of the Detections count line. The style sheet also
 # drops the bezel macOS draws around tool buttons outside a toolbar. The base
 # background lets it cover the end of the text while it is shown on hover.
 _CLEAR_STYLE = (

@@ -68,14 +68,14 @@
             <string>Campaigns</string>
            </attribute>
           </widget>
-          <widget class="QWidget" name="analysis_tab">
+          <widget class="QWidget" name="models_tab">
            <attribute name="title">
-            <string>Analysis</string>
+            <string>Models</string>
            </attribute>
           </widget>
-          <widget class="QWidget" name="examine_tab">
+          <widget class="QWidget" name="detections_tab">
            <attribute name="title">
-            <string>Examine</string>
+            <string>Detections</string>
            </attribute>
           </widget>
          </widget>

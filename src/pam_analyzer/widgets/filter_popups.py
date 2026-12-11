@@ -3,7 +3,7 @@
 Each popup is a plain QWidget exposing ``applyRequested(str)`` with the
 canonical text for its operator, so the widgets are unit-testable without
 exec'ing a menu. show_filter_popup wraps one in a QMenu + QWidgetAction
-(the same idiom as the examine panel's padding popup) anchored under the
+(the same idiom as the Detections panel's padding popup) anchored under the
 funnel button. The typed filter text stays the single source of truth:
 popups only prefill from it and write back to it.
 """

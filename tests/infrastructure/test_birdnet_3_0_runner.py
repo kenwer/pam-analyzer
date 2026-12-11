@@ -165,7 +165,7 @@ def test_written_rows_are_on_the_v3_axis(minute_run) -> None:
 
 @pytest.mark.slow
 def test_runner_csv_survives_load_and_save_unchanged(minute_run) -> None:
-    """The runner and the Examine autosave share one writer, so a save without edits rewrites nothing."""
+    """The runner and the Detections autosave share one writer, so a save without edits rewrites nothing."""
     camp_dir, result, _ = minute_run
     written = result.campaigns[0].detections_csv.read_bytes()
 

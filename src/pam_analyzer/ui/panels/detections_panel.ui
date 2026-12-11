@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
- <class>ExaminePanel</class>
- <widget class="QWidget" name="ExaminePanel">
+ <class>DetectionsPanel</class>
+ <widget class="QWidget" name="DetectionsPanel">
   <property name="geometry">
    <rect>
     <x>0</x>

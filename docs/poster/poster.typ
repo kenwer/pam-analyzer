@@ -70,7 +70,7 @@
   image("screenshot.jpg", width: 100%),
 )
 #align(center, text(size: 9pt, fill: muted)[
-  The Examine panel: detections with scientific, German, and English names, confidence, source
+  The Detections panel: detections with scientific, German, and English names, confidence, source
   model, and per-detection spectrogram playback.
 ])
 

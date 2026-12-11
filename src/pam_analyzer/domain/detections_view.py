@@ -1,4 +1,4 @@
-"""How the Examine panel shows a project's detections, saved in the project file."""
+"""How the Detections panel shows a project's detections, saved in the project file."""
 
 from dataclasses import dataclass
 from typing import Any, Self
@@ -18,7 +18,7 @@ class BestDetections:
 
 
 @dataclass(frozen=True, slots=True)
-class ExamineView:
+class DetectionsView:
     """View state of the detections table and settings of the Best detections box.
 
     campaign names the campaign shown, None meaning all campaigns.

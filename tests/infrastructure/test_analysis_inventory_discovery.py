@@ -42,7 +42,7 @@ def test_a_project_without_detection_csvs_has_no_inventory(tmp_path: Path) -> No
 
 
 def test_a_comment_spanning_lines_counts_as_one_detection(tmp_path: Path) -> None:
-    """The Examine grid saves multi-line comments as quoted CSV fields."""
+    """The Detections grid saves multi-line comments as quoted CSV fields."""
     east = _campaign(tmp_path, "east")
     schema.campaign_csv_for_model(east, DEFAULT_MODEL_KEY).write_text(
         'Species,Comment\r\nRobin,"first line\nsecond line"\r\nCrow,\r\n', encoding="utf-8", newline=""

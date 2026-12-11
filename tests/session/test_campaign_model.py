@@ -10,7 +10,7 @@ from PySide6.QtCore import QModelIndex
 from PySide6.QtTest import QAbstractItemModelTester
 
 from pam_analyzer.app.services import Services
-from pam_analyzer.domain import Campaign, ExamineView, FilterMode, LatLon, ProjectSettings, SpeciesFilter
+from pam_analyzer.domain import Campaign, DetectionsView, FilterMode, LatLon, ProjectSettings, SpeciesFilter
 from pam_analyzer.session import (
     CampaignModel,
     CampaignPartlyCreated,
@@ -340,12 +340,12 @@ def test_invariant_10_a_rename_updates_the_settings_before_any_view_sees_the_row
     model: CampaignModel, services: Services
 ) -> None:
     assert services.project.settings is not None
-    services.project.edit(examine_view=ExamineView(campaign="alpha"))
+    services.project.edit(detections_view=DetectionsView(campaign="alpha"))
     seen: list[str | None] = []
 
     def record(*_args: object) -> None:
         assert services.project.settings is not None
-        seen.append(services.project.settings.examine_view.campaign)
+        seen.append(services.project.settings.detections_view.campaign)
 
     model.dataChanged.connect(record)
 
@@ -357,12 +357,12 @@ def test_invariant_10_a_rename_updates_the_settings_before_any_view_sees_the_row
 def test_invariant_10_a_delete_updates_the_settings_before_any_view_sees_the_row_change(
     model: CampaignModel, services: Services
 ) -> None:
-    services.project.edit(examine_view=ExamineView(campaign="alpha"))
+    services.project.edit(detections_view=DetectionsView(campaign="alpha"))
     seen: list[str | None] = []
 
     def record(_parent: QModelIndex, _first: int, _last: int) -> None:
         assert services.project.settings is not None
-        seen.append(services.project.settings.examine_view.campaign)
+        seen.append(services.project.settings.detections_view.campaign)
 
     model.rowsAboutToBeRemoved.connect(record)
 

@@ -3,7 +3,7 @@
 
 ## Unreleased
 ### Changed
-- The BirdNET tab is now called Analysis.
+- The BirdNET tab is now called Models, and the Examine tab is now called Detections.
 - New projects use BirdNET v3.0 by default.
 - Analysis no longer limits a window to its 50 highest-scoring species.
 - Location mode for BirdNET v3.0 and Perch uses the BirdNET geo model 4.0.

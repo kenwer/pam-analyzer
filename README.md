@@ -12,11 +12,11 @@ Automated bird species detection from acoustic recordings.
   - [Campaigns](#campaigns)
   - [Run bird species detection](#run-bird-species-detection)
   - [Output files](#output-files)
-  - [Examine Detections](#examine-detections)
+  - [Detections](#detections)
 - [Keyboard shortcuts](#keyboard-shortcuts)
   - [Global shortcuts](#global-shortcuts)
   - [Campaigns panel shortcuts](#campaigns-panel-shortcuts)
-  - [Examine panel shortcuts](#examine-panel-shortcuts)
+  - [Detections panel shortcuts](#detections-panel-shortcuts)
 - [Core Concepts](#core-concepts)
   - [Project](#project)
   - [Campaign](#campaign)
@@ -36,7 +36,7 @@ Automated bird species detection from acoustic recordings.
 ## About
 PAM Analyzer is a cross-platform desktop application designed to help researchers performing Passive Acoustic Monitoring (PAM). It provides a complete workflow for processing Autonomous Recording Unit (ARU) field recordings: from importing SD card contents and running automated species detection (using BirdNET or Perch), to reviewing, annotating, and exporting detections. The application organizes recordings and detections into projects, each containing one or more campaigns.
 
-![Examine panel of the application interface](https://github.com/user-attachments/assets/613c7c67-abaf-4425-b2dc-15d194037eee)
+![Detections panel of the application interface](https://github.com/user-attachments/assets/613c7c67-abaf-4425-b2dc-15d194037eee)
 
 ## Download
 PAM Analyzer is available for the following platforms:
@@ -59,7 +59,7 @@ On any supported OS you can also easily run PAM Analyzer from source using `uv r
 
 
 ## Usage
-Upon first launch, use `New Project` and pick (or create) the folder that will hold your data such as recordings and detection CSVs. The app marks it as a project by writing a `pam-analyzer.toml` settings file into it. Then create at least one campaign in the `Campaigns` panel (audio import from SD cards is also handled there), run species detection in the `BirdNET` panel, and review detections in the `Examine` panel. More details are in the workflow section below.
+Upon first launch, use `New Project` and pick (or create) the folder that will hold your data such as recordings and detection CSVs. The app marks it as a project by writing a `pam-analyzer.toml` settings file into it. Then create at least one campaign in the `Campaigns` panel (audio import from SD cards is also handled there), run species detection in the `Models` panel, and review detections in the `Detections` panel. More details are in the workflow section below.
 
 ## Workflow
 The application is organized into four panels that map to the steps of a typical PAM analysis workflow.
@@ -99,7 +99,7 @@ Create and manage the Campaigns that belong to this project. The panel on the le
 When the application loads a Project, Campaigns are discovered automatically from the project folder: any subdirectory containing a `campaign.toml` sidecar is treated as a campaign. This is especially handy as Campaign folders are relocatable.
 
 ### Run bird species detection
-Analyses can be run per-campaign or across all campaigns. Choose the [Model](#models) and which campaign(s) to run against. The min confidence, overlap, and species language settings are taken from the [Project Settings](#project-settings). The output is one or more CSV files that contain the (bird) detections. One CSV per model and Campaign. Running the same model again on a campaign replaces its CSV, including any annotations in it. If that CSV holds annotations, the app asks before the run starts.
+Species detection runs on the Models panel, per campaign or across all campaigns. Choose the [Model](#models) and which campaign(s) to run against. The min confidence, overlap, and species language settings are taken from the [Project Settings](#project-settings). The output is one or more CSV files that contain the (bird) detections. One CSV per model and Campaign. Running the same model again on a campaign replaces its CSV, including any annotations in it. If that CSV holds annotations, the app asks before the run starts.
 
 Each detection is assigned a within-segment `Rank` (1 = highest-confidence species in that window), useful for deprioritising detections that are consistently outcompeted by other species in the same clip. See [Output files](#output-files) for what is written to disk.
 
@@ -124,11 +124,11 @@ Analysis results are written directly into each campaign folder, next to the aud
     └── campaign.toml                          # holds the configuration of this campaign
 ```
 
-- For each campaign **`detections-{model_key}.csv`** is the file where the species detections are stored. The `{model_key}` suffix identifies the model (`BirdNET-2.4`, `BirdNET-3.0`, `Perch-2.0`). CSVs written by earlier builds, such as `detections-BirdNET-3.0-preview3.1.csv` from the v3.0 developer preview, keep loading as their own model. Every row carries a `Model` column identifying its source, plus the annotation columns (`Verified`, `Corrected_Species`, `Comment`). The Examine panel loads every model file it finds for the campaign and concatenates them. Annotations are written back to the file the row came from. The `File` column is stored relative to the campaign folder, so renaming or moving a campaign never breaks its CSVs.
+- For each campaign **`detections-{model_key}.csv`** is the file where the species detections are stored. The `{model_key}` suffix identifies the model (`BirdNET-2.4`, `BirdNET-3.0`, `Perch-2.0`). CSVs written by earlier builds, such as `detections-BirdNET-3.0-preview3.1.csv` from the v3.0 developer preview, keep loading as their own model. Every row carries a `Model` column identifying its source, plus the annotation columns (`Verified`, `Corrected_Species`, `Comment`). The Detections panel loads every model file it finds for the campaign and concatenates them. Annotations are written back to the file the row came from. The `File` column is stored relative to the campaign folder, so renaming or moving a campaign never breaks its CSVs.
 - **`applied-species-list*.txt`** is the merged list (geographic list plus an optional must-have species list, the latter tagged `# must-have`) the run actually filtered against, exported in location mode for reference. One file is written per `week_NN` folder, since the geographic list differs from week to week.
 
-### Examine Detections
-Review and annotate results. The detections are shown on the Examine panel. The data table allows to play and filter the detections. This is also the place where you annotate and export your (filtered) detections. When a campaign has CSVs from more than one model, all detections appear in the same grid but you can sort or filter on the `Model` column to slice by source.
+### Detections
+Review and annotate results. The detections are shown on the Detections panel. The data table allows to play and filter the detections. This is also the place where you annotate and export your (filtered) detections. When a campaign has CSVs from more than one model, all detections appear in the same grid but you can sort or filter on the `Model` column to slice by source.
 
 - **Column filters**: Click a column header to open the filter menu. Text columns support `contains`, `starts with`, and `ends with` operators. The `Campaign`, `ARU`, `Species`, `Model`, `Verified`, and `Corrected_Species` columns also support an "Is one of" operator for multi-value selection. Date and time columns have dedicated date range and time range filters. Pressing `Enter` in a filter input applies the filter immediately and moves focus to the table.
 - **Max per ARU/Species**: This control caps how many detections to keep for each ARU and species pair, keeping the highest-confidence ones (set it to `All` to disable). The cap is applied *after* the per-column filters, so it thins only the rows that already passed those filters. For example, setting the cap to 1 shows the single best detection per ARU and species.
@@ -192,8 +192,8 @@ The shortcuts are also listed in the app's `Help -> Keyboard Shortcuts` menu.
 | Delete, Backspace | Delete, Backspace | ⌫, ⌦ | **Delete Campaign** | Delete the selected campaign |
 | Escape | Escape | Esc | **Back to Overview** | Leave campaign details and return to the overview |
 
-### Examine panel shortcuts
-These shortcuts work whenever a row is selected in the Examine panel and no cell editor is open.
+### Detections panel shortcuts
+These shortcuts work whenever a row is selected in the Detections panel and no cell editor is open.
 
 | Windows | Linux | macOS | Action | Description |
 | --- | --- | --- | --- | --- |
@@ -208,7 +208,7 @@ These shortcuts work whenever a row is selected in the Examine panel and no cell
 | S | S | S | **Edit Corrected Species** | Open the **Corrected Species** dropdown |
 | Ctrl+C | Ctrl+C | ⌘C | **Copy Rows** | Copy the selected rows to the clipboard as tab-separated text |
 
-> **Note:** While the Comment field or the Corrected Species dropdown is open at the Examine panel, all single-key shortcuts are suspended so you can type freely. Press `Escape` or `Enter` / `Return` to return to normal navigation.
+> **Note:** While the Comment field or the Corrected Species dropdown is open at the Detections panel, all single-key shortcuts are suspended so you can type freely. Press `Escape` or `Enter` / `Return` to return to normal navigation.
 
 
 ## Core Concepts

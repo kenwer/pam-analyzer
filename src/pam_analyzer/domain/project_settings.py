@@ -8,7 +8,7 @@ import tomli_w
 from . import paths
 from .atomic_write import atomic_write
 from .campaign import campaign_key
-from .examine_view import ExamineView
+from .detections_view import DetectionsView
 from .values import (
     DEFAULT_ANALYSIS_MODEL,
     DEFAULT_MIN_CONF,
@@ -33,13 +33,13 @@ class ProjectSettings:
 
     folder: Path
     sdcard_name_pattern: str = "^(MSD-|2MM)"  # AudioMoth (MSD-) and Song Meter (2MM serials)
-    analysis_model: str = DEFAULT_ANALYSIS_MODEL  # which engine the Analysis panel runs
+    analysis_model: str = DEFAULT_ANALYSIS_MODEL  # which engine the Models panel runs
     min_conf: float = DEFAULT_MIN_CONF
     overlap: float = 0.0
     preferred_species_lang: str = DEFAULT_SPECIES_LANG
     snippet_padding_before: float = 0.0
     snippet_padding_after: float = 0.0
-    examine_view: ExamineView = field(default_factory=ExamineView)
+    detections_view: DetectionsView = field(default_factory=DetectionsView)
 
     @property
     def name(self) -> str:
@@ -50,10 +50,10 @@ class ProjectSettings:
 
         Settings that name the campaign, compared by campaign_key, name new_name instead.
         """
-        saved = self.examine_view.campaign
+        saved = self.detections_view.campaign
         if saved is None or campaign_key(saved) != campaign_key(old_name):
             return self
-        return replace(self, examine_view=replace(self.examine_view, campaign=new_name))
+        return replace(self, detections_view=replace(self.detections_view, campaign=new_name))
 
     @property
     def analysis_settings(self) -> AnalysisSettings:
@@ -80,13 +80,13 @@ class ProjectSettings:
         }
         model = values.get("analysis_model", DEFAULT_ANALYSIS_MODEL)
         values["analysis_model"] = MODEL_SUCCESSORS.get(model, model)
-        return cls(folder=folder, examine_view=ExamineView.from_table(document.get("examine")), **values)
+        return cls(folder=folder, detections_view=DetectionsView.from_table(document.get(_VIEW_TABLE)), **values)
 
     def to_toml(self) -> bytes:
         """The pam-analyzer.toml contents that save writes."""
         data = {"project": {_FILE_KEYS.get(name, name): getattr(self, name) for name in _PROJECT_TABLE}}
-        if self.examine_view != ExamineView():
-            data["examine"] = self.examine_view.to_table()
+        if self.detections_view != DetectionsView():
+            data[_VIEW_TABLE] = self.detections_view.to_table()
         return tomli_w.dumps(data).encode()
 
     def save(self) -> None:
@@ -102,5 +102,8 @@ class ProjectSettings:
         return project
 
 
-# The fields stored in the [project] table: all but the folder the file lives in and the view in [examine]
-_PROJECT_TABLE = tuple(f.name for f in fields(ProjectSettings) if f.name not in ("folder", "examine_view"))
+# Named after the Examine panel, which became Detections. Existing project files keep this name.
+_VIEW_TABLE = "examine"
+
+# The fields stored in the [project] table: all but the folder the file lives in and the view in _VIEW_TABLE
+_PROJECT_TABLE = tuple(f.name for f in fields(ProjectSettings) if f.name not in ("folder", "detections_view"))

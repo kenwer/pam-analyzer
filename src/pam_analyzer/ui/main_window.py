@@ -41,9 +41,9 @@ from ..widgets import MapPickerWidget
 from .dialogs.about_dialog import show_about_dialog
 from .dialogs.shortcuts_dialog import ShortcutsDialog
 from .dialogs.stop_confirmation import confirm_stop
-from .panels.analysis_panel import AnalysisPanel
 from .panels.campaigns_panel import CampaignsPanel
-from .panels.examine_panel import ExaminePanel
+from .panels.detections_panel import DetectionsPanel
+from .panels.models_panel import ModelsPanel
 from .panels.project_panel import ProjectPanel
 from .panels.welcome_panel import WelcomePanel
 from .settings import AppSettings
@@ -103,24 +103,24 @@ class MainWindow(QMainWindow):
         self._project_panel = ProjectPanel(project, available_locales, self.ui.project_tab)
         self._mount_tab(self.ui.project_tab, self._project_panel, "Project")
 
-        self._analysis_panel = AnalysisPanel(
-            project, analysis_runners, model_install, analysis, self.ui.analysis_tab
+        self._models_panel = ModelsPanel(
+            project, analysis_runners, model_install, analysis, self.ui.models_tab
         )
-        self._mount_tab(self.ui.analysis_tab, self._analysis_panel, "Analysis")
+        self._mount_tab(self.ui.models_tab, self._models_panel, "Models")
 
-        self._examine_panel = ExaminePanel(
+        self._detections_panel = DetectionsPanel(
             project,
             snippet_export,
             settings,
-            self.ui.examine_tab,
+            self.ui.detections_tab,
         )
-        self._mount_tab(self.ui.examine_tab, self._examine_panel, "Examine")
+        self._mount_tab(self.ui.detections_tab, self._detections_panel, "Detections")
         self.ui.tab_widget.setCurrentWidget(self._project_panel)
 
-        self._analysis_panel.showResultsRequested.connect(
-            lambda: self.ui.tab_widget.setCurrentWidget(self._examine_panel)
+        self._models_panel.showResultsRequested.connect(
+            lambda: self.ui.tab_widget.setCurrentWidget(self._detections_panel)
         )
-        self._analysis_panel.campaignActivated.connect(self._examine_campaign)
+        self._models_panel.campaignActivated.connect(self._show_detections)
 
         self._wire_actions()
         self._wire_state()
@@ -236,12 +236,12 @@ class MainWindow(QMainWindow):
         label = str(self._tasks.exclusive_activity)
         self._activity_label.setText(f"{label[:1].upper()}{label[1:]} running..." if label else "")
 
-    def _examine_campaign(self, name: str) -> None:
+    def _show_detections(self, name: str) -> None:
         # An exclusive activity locks the other tabs, and switching would bypass that lock
         if self._tasks.exclusive_activity:
             return
-        self._examine_panel.show_campaign(name)
-        self.ui.tab_widget.setCurrentWidget(self._examine_panel)
+        self._detections_panel.show_campaign(name)
+        self.ui.tab_widget.setCurrentWidget(self._detections_panel)
 
     def _update_tab_lock(self) -> None:
         locked = bool(self._tasks.exclusive_activity)

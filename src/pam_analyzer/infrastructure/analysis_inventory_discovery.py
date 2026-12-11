@@ -68,7 +68,7 @@ def _optional(path: Path) -> Path | None:
 def _count_csv_rows(path: Path) -> int:
     """Count data rows (excludes header) as read_detections_csv parses them.
 
-    A comment edited in the Examine grid can hold newlines inside a quoted
+    A comment edited in the Detections grid can hold newlines inside a quoted
     field, so counting physical lines would overstate the detections. That
     makes a count a full read of the file, so it is kept until the file's
     size or modification time changes, and a refresh over unchanged CSVs

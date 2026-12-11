@@ -1,4 +1,4 @@
-"""Analysis panel: pick an engine, run it on campaigns, and review the results."""
+"""Models panel: pick an engine, run it on campaigns, and review the results."""
 
 import html
 from collections.abc import Mapping
@@ -36,7 +36,7 @@ from ..models.analysis_inventory_model import PATH_ROLE, AnalysisInventoryModel
 from ..text import plural, to_mb
 from ..toasts import show_error_toast, show_success_toast, show_warning_toast
 from .model_status_widget import ModelStatusWidget
-from .ui_analysis_panel import Ui_AnalysisPanel
+from .ui_models_panel import Ui_ModelsPanel
 
 
 class _StatusPage(IntEnum):
@@ -45,7 +45,7 @@ class _StatusPage(IntEnum):
     RESULTS = 2
 
 
-class AnalysisPanel(QWidget):
+class ModelsPanel(QWidget):
     showResultsRequested = Signal()  # the finished-run toast's link
     campaignActivated = Signal(str)  # a double-clicked results row, by campaign name
 
@@ -58,11 +58,11 @@ class AnalysisPanel(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.ui = Ui_AnalysisPanel()
+        self.ui = Ui_ModelsPanel()
         self.ui.setupUi(self)
 
         if not runners:
-            raise ValueError("AnalysisPanel requires at least one analysis runner")
+            raise ValueError("ModelsPanel requires at least one analysis runner")
         self._project = project
         self._inventory = project.inventory
         self._campaigns = AllCampaignsProxy(project.campaigns, self)
@@ -312,7 +312,7 @@ class AnalysisPanel(QWidget):
         # A run can take hours, so a failure stays on the panel too, after its toast is dismissed
         if outcome.status is RunStatus.FAILED:
             error = outcome.error or "unknown error"
-            show_error_toast(self.window(), "Analysis failed", error)
+            show_error_toast(self.window(), "Model run failed", error)
             self.ui.run_failure_label.setText(f"The last {self._runner_key} run failed: {error}")
             self.ui.run_failure_label.show()
         elif outcome.status is RunStatus.COMPLETED:
@@ -324,7 +324,7 @@ class AnalysisPanel(QWidget):
             show = show_warning_toast if warnings else show_success_toast
             show(
                 self.window(),
-                "Analysis finished",
+                "Model run finished",
                 " ".join([text, *warnings]),
                 links=[("Show results", self.showResultsRequested.emit)],
             )

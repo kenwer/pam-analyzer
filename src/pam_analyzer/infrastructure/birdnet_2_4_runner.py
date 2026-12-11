@@ -12,7 +12,7 @@ upstream's Keras weights and converts them on this machine
 v2.4 labels its classes on the older eBird-based axis. BaseAnalysisRunner
 canonicalises every name (species_names.canonical), so the species filter
 and the name written to CSV both speak the app's one namespace, and all
-engines' rows line up in the Examine grid. That turns Accipiter gentilis
+engines' rows line up in the Detections grid. That turns Accipiter gentilis
 into Astur gentilis on the way in. The Model column records which engine
 actually produced each row.
 
