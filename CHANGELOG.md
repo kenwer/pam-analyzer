@@ -3,6 +3,7 @@
 
 ## Unreleased
 ### Changed
+- Analysis no longer limits a window to its 50 highest-scoring species.
 - [Dev] Upgrade dependencies.
 
 ## [0.12.1] - 2026-12-08

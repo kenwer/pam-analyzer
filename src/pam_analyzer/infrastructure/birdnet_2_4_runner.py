@@ -104,19 +104,10 @@ class Birdnet24Runner(BaseAnalysisRunner):
         the neutral setting and keeps confidences comparable with what
         earlier releases of this app wrote.
 
-        top_k matches v3.0's cap so the two engines' row counts stay
-        comparable, and is set for memory rather than for row count. The lib's
-        result tensor is dense over top_k, shaped (n_files, n_segments, top_k)
-        at 7 bytes per slot, and the app hands it a whole campaign at once.
-        None resolves to n_species, which on a 6893-file campaign of 2-minute
-        recordings is 12.6 GB for v2.4's 6522 classes, against 97 MB at 50.
-
-        Measured the same way as v3.0, over uncapped runs on a 243-file
-        February campaign and a 350-file dawn-chorus sample. v2.4 is sparser
-        than v3.0 above a low threshold and holds 100% in-region recall from
-        k=5 up at the 0.10 floor the min confidence slider allows, where at
-        most 7 classes clear the threshold in any one segment. It would hold at
-        25, and stays at 50 to keep one cap across all three runners.
+        top_k=None, as on Birdnet30Runner, whose docstring explains how the
+        threshold bounds the lib's result tensor. v2.4 is sparser than v3.0
+        above a low threshold. Over the same two campaigns at most 7 classes
+        clear the min confidence slider's 0.10 floor in any one segment.
 
         n_workers stays at the lib's default of one single-threaded worker per
         physical core, the same split as v3.0. Since birdnet 1.6.0 such a worker
@@ -129,7 +120,7 @@ class Birdnet24Runner(BaseAnalysisRunner):
             default_confidence_threshold=settings.min_conf,
             custom_species_list=None,
             overlap_duration_s=settings.overlap,
-            top_k=50,
+            top_k=None,
             apply_sigmoid=True,
             sigmoid_sensitivity=1.0,
             n_producers=1,

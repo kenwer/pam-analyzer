@@ -103,16 +103,12 @@ Analyses can be run per-campaign or across all campaigns. Choose the [Model](#mo
 
 Each detection is assigned a within-segment `Rank` (1 = highest-confidence species in that window), useful for deprioritising detections that are consistently outcompeted by other species in the same clip. See [Output files](#output-files) for what is written to disk.
 
-Recordings are analysed in fixed windows, 3 s for BirdNET and 5 s for Perch, and every window is scored on its own. Inside each window a detection has to survive four steps:
+Recordings are analysed in fixed windows, 3 s for BirdNET and 5 s for Perch, and every window is scored on its own. Inside each window a detection has to survive three steps:
 1. The model scores every species in its label set.
 2. Species below the **Min confidence** setting drop out.
-3. Of those left, only the 50 highest-scoring are kept.
-   - The `top_k=50` cap is deliberately generous. Even at 0.10, the lowest selectable confidence, no window held more than 10 species in testing, so it never applies in practice.
-4. The campaign's species filter drops anything not expected. Each campaign uses one of two modes (see [Campaigns](#campaigns)):
+3. The campaign's species filter drops anything not expected. Each campaign uses one of two modes (see [Campaigns](#campaigns)):
    - **Species list mode**: only the species on the list you provide.
    - **Location mode**: only the species the geographic model expects at the campaign's coordinates for that week, plus any optional must-have species names you added. See [Region filtering](#region-filtering).
-
-Step 3 runs before step 4, so a species crowded out by the cap is gone before the species filter can ask for it.
 
 ### Output files
 Analysis results are written directly into each campaign folder, next to the audio, with one detections CSV **per model run**:
