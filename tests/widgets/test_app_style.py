@@ -3,6 +3,7 @@
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette
 from PySide6.QtWidgets import (
+    QLabel,
     QProxyStyle,
     QStyle,
     QStyleOption,
@@ -114,3 +115,47 @@ def test_other_views_keep_the_hover_state(qtbot):
     qtbot.addWidget(table)
 
     assert _hovered(table)
+
+
+def _polished_placeholder(palette: QPalette, *, macos: bool) -> QColor:
+    style = AppStyle()
+    style._macos = macos
+    polished = QPalette(palette)
+    style.polish(polished)
+    return polished.color(QPalette.ColorRole.PlaceholderText)
+
+
+def test_dark_mode_hints_get_the_secondary_label_alpha_on_macos(qapp):
+    """The macOS theme gives placeholder text the alpha of disabled text, which the panel hints are colored with."""
+    hint = _polished_placeholder(DARK, macos=True)
+
+    assert hint.rgb() == DARK.color(QPalette.ColorRole.WindowText).rgb()
+    assert hint.alpha() == 140
+
+
+def test_hints_keep_the_native_color_elsewhere(qapp):
+    native = LIGHT.color(QPalette.ColorRole.PlaceholderText)
+    assert _polished_placeholder(LIGHT, macos=True) == native
+    assert _polished_placeholder(DARK, macos=False) == DARK.color(QPalette.ColorRole.PlaceholderText)
+
+
+def test_a_palette_switch_moves_style_sheet_colors_to_the_new_palette(qapp, qtbot):
+    """Qt polishes the new base palette with the application style on every appearance switch, as done here."""
+    original = qapp.palette()
+    hint = QLabel("hint")
+    qtbot.addWidget(hint)
+    try:
+        qapp.setPalette(LIGHT)
+        hint.setStyleSheet("color: palette(window-text);")
+        hint.show()
+
+        qapp.setPalette(DARK)
+        # Qt keeps the color the sheet resolved at polish time, the reason for the refresh
+        assert hint.palette().color(hint.foregroundRole()) == LIGHT.color(QPalette.ColorRole.WindowText)
+
+        AppStyle().polish(QPalette(DARK))
+        qtbot.waitUntil(
+            lambda: hint.palette().color(hint.foregroundRole()) == DARK.color(QPalette.ColorRole.WindowText)
+        )
+    finally:
+        qapp.setPalette(original)
