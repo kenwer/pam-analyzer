@@ -2083,3 +2083,92 @@ def test_the_table_is_read_only_while_the_detections_are_read(qtbot, panel: Dete
         release.set()
     assert panel._model.flags(idx) & Qt.ItemFlag.ItemIsEditable
     assert panel.ui.info_label.text() == "6 detections"
+
+
+def _show_with_table_focused(qtbot, panel: DetectionsPanel) -> None:
+    with qtbot.waitExposed(panel):
+        panel.show()
+    panel.activateWindow()
+    table = panel.ui.detections_table.table()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() in (table, table.viewport()))
+
+
+def _focus(qtbot, widget: QWidget) -> None:
+    widget.setFocus(Qt.FocusReason.MouseFocusReason)
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is widget)
+
+
+def _table_has_focus(panel: DetectionsPanel) -> bool:
+    table = panel.ui.detections_table.table()
+    return QApplication.focusWidget() in (table, table.viewport())
+
+
+def test_space_plays_again_after_toggling_best_detections(qtbot, panel: DetectionsPanel, monkeypatch) -> None:
+    """Space on the focused box toggles it, and the next Space reaches the player."""
+    detection_table = panel.ui.detections_table
+    monkeypatch.setattr(detection_table, "_present", lambda *a, **k: None)
+    toggled: list[bool] = []
+    monkeypatch.setattr(detection_table._player, "isVisible", lambda: True)
+    monkeypatch.setattr(detection_table._player, "toggle", lambda: toggled.append(True))
+    _show_with_table_focused(qtbot, panel)
+    box = panel.ui.best_box
+    _focus(qtbot, box)
+
+    qtbot.keyClick(box, Qt.Key.Key_Space)
+    assert box.isChecked()
+    assert _table_has_focus(panel)
+
+    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space)
+    assert toggled == [True]
+    QCoreApplication.processEvents()
+
+
+def test_picking_a_spread_gives_focus_back_to_the_table(qtbot, panel: DetectionsPanel) -> None:
+    _show_with_table_focused(qtbot, panel)
+    box = panel.ui.best_box
+    box.setChecked(True)
+    combo = box.ui.spread_when_combo
+    _focus(qtbot, combo)
+
+    _spread_to(combo, SpreadKey.DAY)
+
+    assert _table_has_focus(panel)
+    QCoreApplication.processEvents()
+
+
+def test_typing_a_count_keeps_focus_until_return(qtbot, panel: DetectionsPanel) -> None:
+    _show_with_table_focused(qtbot, panel)
+    box = panel.ui.best_box
+    box.setChecked(True)
+    spin = box.ui.max_per_spin
+    _focus(qtbot, spin)
+    spin.selectAll()
+
+    qtbot.keyClicks(spin, "12")
+    assert QApplication.focusWidget() is spin
+
+    qtbot.keyClick(spin, Qt.Key.Key_Return)
+    assert spin.value() == 12
+    assert _table_has_focus(panel)
+    QCoreApplication.processEvents()
+
+
+def test_a_change_from_elsewhere_leaves_focus_where_it_is(qtbot, panel: DetectionsPanel) -> None:
+    _show_with_table_focused(qtbot, panel)
+    combo = panel.ui.campaign_combo
+    _focus(qtbot, combo)
+
+    panel.ui.best_box.setChecked(True)
+
+    assert QApplication.focusWidget() is combo
+    QCoreApplication.processEvents()
+
+
+def test_picking_a_campaign_gives_focus_back_to_the_table(qtbot, panel: DetectionsPanel) -> None:
+    _show_with_table_focused(qtbot, panel)
+    _focus(qtbot, panel.ui.campaign_combo)
+
+    _pick_campaign(panel, None)
+
+    assert _table_has_focus(panel)
+    QCoreApplication.processEvents()

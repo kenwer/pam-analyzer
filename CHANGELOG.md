@@ -31,6 +31,7 @@
 - A species list saved in the Windows ANSI code page no longer stops its campaign from opening or running.
 - A project folder whose name begins like the home folder is no longer shown as a garbled `~` path.
 - Location mode for BirdNET v2.4 no longer removes its detections of dogs, people, engines and other non-animal sounds.
+- Space plays the detection again right after choosing a campaign or changing Best detections.
 
 ## [0.12.1] - 2026-12-08
 ### Added

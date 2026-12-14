@@ -243,6 +243,7 @@ class DetectionsPanel(QWidget):
         campaign = self._campaigns.campaign(index)
         self._save_view(campaign=campaign.name if campaign is not None else None)
         self._narrow_to_campaign(index)
+        self._return_focus_to_table(self.ui.campaign_combo)
 
     def _narrow_to_campaign(self, index: int) -> None:
         """Show the rows of the campaign at index, or every row for All campaigns."""
@@ -285,6 +286,17 @@ class DetectionsPanel(QWidget):
         self._push_best_detections()
         self._table.resizeColumnsToContents()
         self._save_view(best=self.ui.best_box.value())
+        self._return_focus_to_table(self.ui.best_box)
+
+    def _return_focus_to_table(self, source: QWidget) -> None:
+        """Give focus back to the table after a change made in *source*.
+
+        The playback and verification shortcuts only fire while the table has
+        focus. A click that moved focus elsewhere keeps it there.
+        """
+        focused = self.window().focusWidget()
+        if focused is not None and (focused is source or source.isAncestorOf(focused)):
+            self.ui.detections_table.focusTable()
 
     def _push_best_detections(self) -> None:
         """Push the Best detections box to the model. Filters and sort stay as they are."""

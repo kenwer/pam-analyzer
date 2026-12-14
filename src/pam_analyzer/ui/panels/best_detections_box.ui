@@ -24,6 +24,9 @@
    </item>
    <item>
     <widget class="QSpinBox" name="max_per_spin">
+     <property name="keyboardTracking">
+      <bool>false</bool>
+     </property>
      <property name="minimum">
       <number>1</number>
      </property>
