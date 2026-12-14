@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import dataclasses
-import enum
 import functools
 import logging
+import math
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -30,23 +30,10 @@ _CURSOR_COLOR = QColor(255, 255, 255, 220)
 # Greyed-out text shown when audio loading fails.
 _ERROR_TEXT_COLOR = QColor("#888")
 
-# Viridis colormap as a 256-entry RGBA lookup table.
-# Generated via `matplotlib.cm.viridis(np.linspace(0, 1, 256))` so we don't pull a ~30MB matplotlib dependency for one constant.
-_VIRIDIS_RGBA = np.frombuffer(
-    bytes.fromhex(
-        "440154ff440255ff440357ff450558ff45065aff45085bff46095cff460b5eff460c5fff460e61ff470f62ff471163ff471265ff471466ff471567ff471669ff47186aff48196bff481a6cff481c6eff481d6fff481e70ff482071ff482172ff482273ff482374ff472575ff472676ff472777ff472878ff472a79ff472b7aff472c7bff462d7cff462f7cff46307dff46317eff45327fff45347fff453580ff453681ff443781ff443982ff433a83ff433b83ff433c84ff423d84ff423e85ff424085ff414186ff414286ff404387ff404487ff3f4587ff3f4788ff3e4888ff3e4989ff3d4a89ff3d4b89ff3d4c89ff3c4d8aff3c4e8aff3b508aff3b518aff3a528bff3a538bff39548bff39558bff38568bff38578cff37588cff37598cff365a8cff365b8cff355c8cff355d8cff345e8dff345f8dff33608dff33618dff32628dff32638dff31648dff31658dff31668dff30678dff30688dff2f698dff2f6a8dff2e6b8eff2e6c8eff2e6d8eff2d6e8eff2d6f8eff2c708eff2c718eff2c728eff2b738eff2b748eff2a758eff2a768eff2a778eff29788eff29798eff287a8eff287a8eff287b8eff277c8eff277d8eff277e8eff267f8eff26808eff26818eff25828eff25838dff24848dff24858dff24868dff23878dff23888dff23898dff22898dff228a8dff228b8dff218c8dff218d8cff218e8cff208f8cff20908cff20918cff1f928cff1f938bff1f948bff1f958bff1f968bff1e978aff1e988aff1e998aff1e998aff1e9a89ff1e9b89ff1e9c89ff1e9d88ff1e9e88ff1e9f88ff1ea087ff1fa187ff1fa286ff1fa386ff20a485ff20a585ff21a685ff21a784ff22a784ff23a883ff23a982ff24aa82ff25ab81ff26ac81ff27ad80ff28ae7fff29af7fff2ab07eff2bb17dff2cb17dff2eb27cff2fb37bff30b47aff32b57aff33b679ff35b778ff36b877ff38b976ff39b976ff3bba75ff3dbb74ff3ebc73ff40bd72ff42be71ff44be70ff45bf6fff47c06eff49c16dff4bc26cff4dc26bff4fc369ff51c468ff53c567ff55c666ff57c665ff59c764ff5bc862ff5ec961ff60c960ff62ca5fff64cb5dff67cc5cff69cc5bff6bcd59ff6dce58ff70ce56ff72cf55ff74d054ff77d052ff79d151ff7cd24fff7ed24eff81d34cff83d34bff86d449ff88d547ff8bd546ff8dd644ff90d643ff92d741ff95d73fff97d83eff9ad83cff9dd93aff9fd938ffa2da37ffa5da35ffa7db33ffaadb32ffaddc30ffafdc2effb2dd2cffb5dd2bffb7dd29ffbade27ffbdde26ffbfdf24ffc2df22ffc5df21ffc7e01fffcae01effcde01dffcfe11cffd2e11bffd4e11affd7e219ffdae218ffdce218ffdfe318ffe1e318ffe4e318ffe7e419ffe9e419ffece41affeee51bfff1e51cfff3e51efff6e61ffff8e621fffae622fffde724ff"
-    ),
-    dtype=np.uint8,
-).reshape(256, 4)
-
-# Plasma colormap as a 256-entry RGBA lookup table.
-# Generated via `matplotlib.cm.plasma(np.linspace(0, 1, 256))` so we don't pull a ~30MB matplotlib dependency for one constant.
-_PLASMA_RGBA = np.frombuffer(
-    bytes.fromhex(
-        "0c0786ff100787ff130689ff15068aff18068bff1b068cff1d068dff1f058eff21058fff230590ff250591ff270592ff290593ff2b0594ff2d0494ff2f0495ff310496ff330497ff340498ff360498ff380499ff3a049aff3b039aff3d039bff3f039cff40039cff42039dff44039eff45039eff47029fff49029fff4a02a0ff4c02a1ff4e02a1ff4f02a2ff5101a2ff5201a3ff5401a3ff5601a3ff5701a4ff5901a4ff5a00a5ff5c00a5ff5e00a5ff5f00a6ff6100a6ff6200a6ff6400a7ff6500a7ff6700a7ff6800a7ff6a00a7ff6c00a8ff6d00a8ff6f00a8ff7000a8ff7200a8ff7300a8ff7500a8ff7601a8ff7801a8ff7901a8ff7b02a8ff7c02a7ff7e03a7ff7f03a7ff8104a7ff8204a7ff8405a6ff8506a6ff8607a6ff8807a5ff8908a5ff8b09a4ff8c0aa4ff8e0ca4ff8f0da3ff900ea3ff920fa2ff9310a1ff9511a1ff9612a0ff9713a0ff99149fff9a159eff9b179eff9d189dff9e199cff9f1a9bffa01b9bffa21c9affa31d99ffa41e98ffa51f97ffa72197ffa82296ffa92395ffaa2494ffac2593ffad2692ffae2791ffaf2890ffb02a8fffb12b8fffb22c8effb42d8dffb52e8cffb62f8bffb7308affb83289ffb93388ffba3487ffbb3586ffbc3685ffbd3784ffbe3883ffbf3982ffc03b81ffc13c80ffc23d80ffc33e7fffc43f7effc5407dffc6417cffc7427bffc8447affc94579ffca4678ffcb4777ffcc4876ffcd4975ffce4a75ffcf4b74ffd04d73ffd14e72ffd14f71ffd25070ffd3516fffd4526effd5536dffd6556dffd7566cffd7576bffd8586affd95969ffda5a68ffdb5b67ffdc5d66ffdc5e66ffdd5f65ffde6064ffdf6163ffdf6262ffe06461ffe16560ffe26660ffe3675fffe3685effe46a5dffe56b5cffe56c5bffe66d5affe76e5affe87059ffe87158ffe97257ffea7356ffea7455ffeb7654ffec7754ffec7853ffed7952ffed7b51ffee7c50ffef7d4fffef7e4efff0804dfff0814dfff1824cfff2844bfff2854afff38649fff38748fff48947fff48a47fff58b46fff58d45fff68e44fff68f43fff69142fff79241fff79341fff89540fff8963ffff8983efff9993dfff99a3cfffa9c3bfffa9d3afffa9f3afffaa039fffba238fffba337fffba436fffca635fffca735fffca934fffcaa33fffcac32fffcad31fffdaf31fffdb030fffdb22ffffdb32efffdb52dfffdb62dfffdb82cfffdb92bfffdbb2bfffdbc2afffdbe29fffdc029fffdc128fffdc328fffdc427fffdc626fffcc726fffcc926fffccb25fffccc25fffcce25fffbd024fffbd124fffbd324fffad524fffad624fffad824fff9d924fff9db24fff8dd24fff8df24fff7e024fff7e225fff6e425fff6e525fff5e726fff5e926fff4ea26fff3ec26fff3ee26fff2f026fff2f126fff1f326fff0f525fff0f623ffeff821ff"
-    ),
-    dtype=np.uint8,
-).reshape(256, 4)
+# The colormap spans these levels relative to a full-scale sine, which suit field recorders' noise floors and calls.
+# A fixed scale colors every recording alike.
+_TOP_DBFS = -20.0
+_DYNAMIC_RANGE_DB = 70.0
 
 # Inferno colormap as a 256-entry RGBA lookup table.
 # Generated via `matplotlib.cm.inferno(np.linspace(0, 1, 256))` so we don't pull a ~30MB matplotlib dependency for one constant.
@@ -58,24 +45,9 @@ _INFERNO_RGBA = np.frombuffer(
 ).reshape(256, 4)
 
 
-class Colormap(enum.Enum):
-    VIRIDIS = "viridis"
-    PLASMA = "plasma"
-    INFERNO = "inferno"
-
-
-# numpy arrays are unhashable, so the LUT can't live inside the enum as a value.
-_COLORMAP_LUTS: dict[Colormap, np.ndarray] = {
-    Colormap.VIRIDIS: _VIRIDIS_RGBA,
-    Colormap.PLASMA: _PLASMA_RGBA,
-    Colormap.INFERNO: _INFERNO_RGBA,
-}
-
-
 @dataclasses.dataclass
 class _RenderSpectroRequest:
     path: str
-    colormap: Colormap
     seq: int  # monotonic counter; stale results are dropped by the widget
 
 
@@ -116,15 +88,15 @@ class _RenderSpectroWorker(QObject):
             Sx_db = 10.0 * np.log10(self._sft.spectrogram(data) + 1e-10)
             t2 = time.perf_counter()
 
-            vmax = float(Sx_db.max())
-            vmin = vmax - 80
-            normalized = np.clip((Sx_db - vmin) / (vmax - vmin), 0.0, 1.0)
+            # A sine of amplitude 1 puts half the window's sum into the magnitude of its bin
+            top_db = 10.0 * math.log10((self._sft.win.sum() / 2) ** 2) + _TOP_DBFS
+            normalized = np.clip((Sx_db - top_db) / _DYNAMIC_RANGE_DB + 1.0, 0.0, 1.0)
             # Flip frequency rows in indices before LUT lookup so low
             # frequencies sit at the bottom (QImage row 0 is at the top).
             # Fancy indexing always returns a fresh contiguous array, so no
             # ascontiguousarray copy is needed.
             indices = (normalized * 255).astype(np.uint8)
-            rgba = _COLORMAP_LUTS[req.colormap][indices[::-1]]
+            rgba = _INFERNO_RGBA[indices[::-1]]
             t3 = time.perf_counter()
 
             log.debug(
@@ -154,7 +126,7 @@ def _stop_render_thread(thread: QThread) -> None:
 class SpectrogramWidget(QWidget):
     """Static spectrogram image with a draggable playback position marker.
 
-    Renders the full audio file as a spectrogram (scipy ShortTimeFFT to viridis
+    Renders the full audio file as a spectrogram (scipy ShortTimeFFT to inferno
     colormap to QPixmap). Overlays:
       - yellow region: the primary detection window
       - magenta regions: other detections from the same filtered dataset
@@ -170,7 +142,7 @@ class SpectrogramWidget(QWidget):
     # Routed to _RenderSpectroWorker.process via a QueuedConnection (cross-thread).
     _request_render = Signal(object)
 
-    def __init__(self, parent: QWidget | None = None, colormap: Colormap = Colormap.VIRIDIS) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._pixmap: QPixmap | None = None
         self._error: str | None = None
@@ -182,7 +154,6 @@ class SpectrogramWidget(QWidget):
         self._total_s: float = 0.0
         # (start_s, end_s, label) for other detections in the same file
         self._context_detections: list[tuple[float, float, str]] = []
-        self._colormap = colormap
         self._audio_path: str = ""
         self._render_seq: int = 0  # incremented per request; stale responses are discarded
 
@@ -225,7 +196,7 @@ class SpectrogramWidget(QWidget):
 
     def _submit_render(self) -> None:
         self._render_seq += 1
-        self._request_render.emit(_RenderSpectroRequest(self._audio_path, self._colormap, self._render_seq))
+        self._request_render.emit(_RenderSpectroRequest(self._audio_path, self._render_seq))
 
     @Slot(object, float, int)
     def _on_render_ready(self, rgba: np.ndarray, total_s: float, seq: int) -> None:
