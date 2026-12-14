@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from .analysis_run_result import AnalysisRunResult
-from .values import AnalysisSettings
+from .values import AnalysisSettings, LatLon
 
 if TYPE_CHECKING:
     from .campaign import Campaign
@@ -81,6 +81,14 @@ class AnalysisRunner(Protocol):
     def install_model(self, progress: Callable[[int, int], None], cancelled: Callable[[], bool]) -> None: ...
     def count_audio_files(self, campaign_dir: Path) -> int: ...
     def available_locales(self) -> list[str]: ...
+
+    def expected_species(self, location: LatLon) -> frozenset[str]:
+        """The animals this model emits that the geo model expects at location in any week.
+
+        Runs the geo model, so call it only once the model is installed. It
+        answers within tens of milliseconds, fast enough for the UI thread.
+        """
+        ...
 
     def run(
         self,

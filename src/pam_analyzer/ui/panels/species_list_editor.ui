@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SpeciesListEditor</class>
+ <widget class="QWidget" name="SpeciesListEditor">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>600</width>
+    <height>400</height>
+   </rect>
+  </property>
+  <layout class="QVBoxLayout" name="editor_layout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <layout class="QHBoxLayout" name="filter_row" stretch="1,0">
+     <item>
+      <widget class="QLineEdit" name="search_edit">
+       <property name="placeholderText">
+        <string>Search scientific name, common name, genus or family</string>
+       </property>
+       <property name="clearButtonEnabled">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="checked_only_check">
+       <property name="toolTip">
+        <string>Hide the unchecked species. Clear it to check more.</string>
+       </property>
+       <property name="text">
+        <string>Show checked only</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="SpeciesTree" name="species_tree"/>
+   </item>
+   <item>
+    <widget class="QLabel" name="status_label">
+     <property name="styleSheet">
+      <string>color: palette(placeholder-text);</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="file_row">
+     <item>
+      <widget class="QPushButton" name="uncheck_all_button">
+       <property name="toolTip">
+        <string>Remove every species from the list</string>
+       </property>
+       <property name="text">
+        <string>Uncheck All</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="preselect_button">
+       <property name="text">
+        <string>Preselect from Location…</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="import_button">
+       <property name="toolTip">
+        <string>Add the species of a text file to the list, one per line</string>
+       </property>
+       <property name="text">
+        <string>Add from File…</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="export_button">
+       <property name="toolTip">
+        <string>Save the listed species to a text file, one per line</string>
+       </property>
+       <property name="text">
+        <string>Save to File…</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="file_row_spacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QLabel" name="count_label"/>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>SpeciesTree</class>
+   <extends>QTreeView</extends>
+   <header>pam_analyzer.ui.species_tree</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

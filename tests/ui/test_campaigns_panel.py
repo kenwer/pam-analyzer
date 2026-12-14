@@ -7,23 +7,25 @@ import unicodedata
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
+from PySide6.QtGui import QDropEvent, QKeySequence, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from pam_analyzer.domain import Campaign, FilterMode, LatLon, ProjectSettings
 from pam_analyzer.domain.audio_import import DetectedCard
+from pam_analyzer.domain.species_filter import species_list_lines
 from pam_analyzer.orchestrators import ImportState
 from pam_analyzer.runtime import TaskScope
 from pam_analyzer.session import InventoryStore, Project, inventory_store
+from pam_analyzer.ui import list_files
 from pam_analyzer.ui.panels.campaigns_panel import (
     CampaignSortOrder,
     CampaignsPanel,
 )
-from pam_analyzer.ui.settings import AppSettings
 from pam_analyzer.ui.text import SIZE_PENDING
 from tests.conftest import FakeScanner, ImporterUntilCancelled, wait_until_cancelled
+from tests.ui.conftest import make_campaigns_panel
 
 
 @pytest.fixture
@@ -79,14 +81,14 @@ def _index_of(panel: CampaignsPanel, name: str):
 @pytest.fixture
 def panel(qtbot, services, state: Project, project_with_campaign, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
-    p = CampaignsPanel(services.project, services.audio_import, AppSettings())
+    p = make_campaigns_panel(services)
     qtbot.addWidget(p)
     load_project(proj.folder)
     return p
 
 
 def test_panel_shows_empty_on_no_project(qtbot, services):
-    p = CampaignsPanel(services.project, services.audio_import, AppSettings())
+    p = make_campaigns_panel(services)
     qtbot.addWidget(p)
     assert p._detail.ui.stack.currentWidget() is p._detail.ui.empty_page
 
@@ -131,7 +133,7 @@ def test_selecting_campaign_with_pending_sizes_does_not_crash(
     (card / "20240101_120000.WAV").write_bytes(b"\x00" * 2048)
 
     monkeypatch.setattr(inventory_store, "resolve_audio_sizes", _sizes_until_cancelled)
-    panel = CampaignsPanel(services.project, services.audio_import, AppSettings())
+    panel = make_campaigns_panel(services)
     qtbot.addWidget(panel)
     load_project(proj.folder)  # structure-only pass: sizes stay pending
     assert panel._inventory.audio.sizes_pending is True
@@ -523,9 +525,7 @@ def test_project_close_clears_list(panel: CampaignsPanel):
 def test_create_campaign_appears_in_list(qtbot, panel: CampaignsPanel, project_with_campaign):
     panel.ui.new_button.click()
     panel._detail.ui.name_edit.setText("beta")
-    # Simulate a map click by directly setting _location_set
-    panel._detail._location_set = True
-    panel._detail._validate()
+    panel._detail.ui.location_picker.lat_spin.setValue(48.52)
     assert panel._detail.ui.save_button.isEnabled()
     panel._detail.ui.save_button.click()
     qtbot.waitUntil(lambda: panel._model.rowCount() == 2, timeout=2000)
@@ -550,8 +550,7 @@ def test_create_campaign_with_nfd_folder_name_closes_form(
 
     panel.ui.new_button.click()
     panel._detail.ui.name_edit.setText("S\u00fcd")  # NFC, single u-umlaut codepoint
-    panel._detail._location_set = True
-    panel._detail._validate()
+    panel._detail.ui.location_picker.lat_spin.setValue(48.52)
     assert panel._detail.ui.save_button.isEnabled()
     panel._detail.ui.save_button.click()
 
@@ -578,8 +577,7 @@ def test_create_campaign_falls_back_to_overview_when_name_mangled(
 
     panel.ui.new_button.click()
     panel._detail.ui.name_edit.setText("beta")
-    panel._detail._location_set = True
-    panel._detail._validate()
+    panel._detail.ui.location_picker.lat_spin.setValue(48.52)
     panel._detail.ui.save_button.click()
 
     assert panel._detail.ui.stack.currentWidget() is panel._detail.ui.empty_page
@@ -918,7 +916,7 @@ def test_overview_includes_campaign_without_audio(panel: CampaignsPanel):
 
 def test_overview_empty_without_project(qtbot, services):
     """No project loaded means empty overview text and the fallback state."""
-    p = CampaignsPanel(services.project, services.audio_import, AppSettings())
+    p = make_campaigns_panel(services)
     qtbot.addWidget(p)
     assert p._detail.ui.overview_label.text() == ""
     assert not p._detail.ui.overview_scroll.isVisibleTo(p._detail)
@@ -950,19 +948,53 @@ def test_dropped_species_lists_in_the_windows_ansi_code_page_are_read(panel: Cam
     path = tmp_path / "arten.txt"
     path.write_bytes("Buteo buteo_Mäusebussard\n".encode("cp1252"))
 
-    panel._detail._on_text_dropped(path)
-    panel._detail._on_must_have_dropped(path)
+    panel._detail._species_editor.add_file(path)
+    _drop_on_must_have(panel, path)
 
-    assert panel._detail.ui.species_text.toPlainText() == "Buteo buteo_Mäusebussard\n"
+    assert species_list_lines(panel._detail._species_editor.text()) == {"Buteo buteo_Mäusebussard"}
     assert panel._detail.ui.must_have_text.toPlainText() == "Buteo buteo_Mäusebussard\n"
 
 
-def test_a_species_list_of_only_comments_cannot_be_saved(panel: CampaignsPanel):
+def _drop_on_must_have(panel: CampaignsPanel, path: Path) -> None:
+    mime = QMimeData()  # kept until the drop is handled, as the event does not own it
+    mime.setUrls([QUrl.fromLocalFile(str(path))])
+    event = QDropEvent(
+        QPointF(0, 0), Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    )
+    panel._detail.ui.must_have_text.dropEvent(event)
+
+
+def test_a_must_have_list_with_an_uppercase_suffix_can_be_dropped(panel: CampaignsPanel, tmp_path: Path):
+    path = tmp_path / "LIST.TXT"
+    path.write_text("Parus major\n", encoding="utf-8")
+
+    _drop_on_must_have(panel, path)
+
+    assert panel._detail.ui.must_have_text.toPlainText() == "Parus major\n"
+
+
+def test_an_unreadable_must_have_list_says_so_and_keeps_the_text(panel: CampaignsPanel, tmp_path: Path, monkeypatch):
+    toasts: list[str] = []
+    monkeypatch.setattr(list_files, "show_error_toast", lambda _parent, _title, text: toasts.append(text))
+    panel._detail.ui.must_have_text.setPlainText("Parus major")
+
+    _drop_on_must_have(panel, tmp_path / "missing.txt")
+
+    assert len(toasts) == 1 and toasts[0].startswith("missing.txt: ")
+    assert panel._detail.ui.must_have_text.toPlainText() == "Parus major"
+
+
+def test_a_species_list_of_only_comments_cannot_be_saved(panel: CampaignsPanel, tmp_path: Path):
+    comments = tmp_path / "comments.txt"
+    comments.write_text("# one scientific name per line\n", encoding="utf-8")
+    species = tmp_path / "species.txt"
+    species.write_text("Parus major\n", encoding="utf-8")
     panel._detail.open_new()
     panel._detail.ui.name_edit.setText("beta")
     panel._detail.ui.mode_list_radio.setChecked(True)
-    panel._detail.ui.species_text.setPlainText("# one scientific name per line\n")
+
+    panel._detail._species_editor.add_file(comments)
     assert not panel._detail.ui.save_button.isEnabled()
 
-    panel._detail.ui.species_text.setPlainText("# one scientific name per line\nParus major\n")
+    panel._detail._species_editor.add_file(species)
     assert panel._detail.ui.save_button.isEnabled()

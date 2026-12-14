@@ -26,8 +26,8 @@ from pam_analyzer.orchestrators import ImportState
 from pam_analyzer.ui.dialogs.folder_import_dialog import FolderImportDialog
 from pam_analyzer.ui.panels.audio_import_controls import toast_import_result
 from pam_analyzer.ui.panels.campaigns_panel import CampaignsPanel
-from pam_analyzer.ui.settings import AppSettings
 from tests.conftest import FakeScanner, ImporterUntilCancelled
+from tests.ui.conftest import make_campaigns_panel
 
 SR = 48_000
 STAMP = "20260619_073000"  # parses to a recording time, so week bucketing is exercised
@@ -88,7 +88,7 @@ def project_with_campaign(tmp_path: Path) -> tuple[ProjectSettings, Campaign]:
 @pytest.fixture
 def panel(qtbot, services, project_with_campaign, load_project) -> CampaignsPanel:
     proj, _ = project_with_campaign
-    p = CampaignsPanel(services.project, services.audio_import, AppSettings())
+    p = make_campaigns_panel(services)
     qtbot.addWidget(p)
     load_project(proj.folder)
     return p

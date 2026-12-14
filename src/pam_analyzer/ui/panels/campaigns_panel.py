@@ -1,6 +1,7 @@
 """Campaigns panel: master/detail list for creating and editing campaigns."""
 
 import logging
+from collections.abc import Mapping
 
 from PySide6.QtCore import QModelIndex, Qt, QTimer
 from PySide6.QtGui import (
@@ -16,7 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...domain import Campaign, FilterMode, LatLon
+from ...domain import AnalysisRunner, Campaign, FilterMode, LatLon
+from ...domain.species_catalog import SpeciesCatalog
 from ...orchestrators import AudioImportOrchestrator, ImportState
 from ...session import CampaignPartlyCreated, CampaignPartlyUpdated, Project, TrashUnavailable
 from ..dialogs.stop_confirmation import confirm_stop
@@ -37,6 +39,8 @@ class CampaignsPanel(QWidget):
         project: Project,
         audio_import: AudioImportOrchestrator,
         settings: AppSettings,
+        analysis_runners: Mapping[str, AnalysisRunner],
+        catalog: SpeciesCatalog,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -71,6 +75,8 @@ class CampaignsPanel(QWidget):
         self._detail = CampaignDetailWidget(
             project,
             audio_import,
+            analysis_runners,
+            catalog,
             self.ui.detail_container,
         )
         self.ui.detail_layout.addWidget(self._detail)

@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping
 from functools import cache
 from importlib.resources import files
 
-from ..domain.species_catalog import Taxon
+from ..domain.species_catalog import ListReading, Taxon
 from .species_csv import read_rows
 from .species_names import canonical
 
@@ -67,6 +67,18 @@ def read_list_entry(line: str) -> str:
     if (name := canonical(line)) in taxa():
         return name
     return canonical(line.split("_", 1)[0].strip())
+
+
+def read_list_lines(lines: Iterable[str]) -> ListReading:
+    """Read like a run, keeping apart the lines that name no class of any model."""
+    names: set[str] = set()
+    unknown: set[str] = set()
+    for line in lines:
+        if (name := read_list_entry(line)) in taxa():
+            names.add(name)
+        else:
+            unknown.add(line)
+    return ListReading(frozenset(names), tuple(sorted(unknown, key=str.casefold)))
 
 
 def read_list_names(lines: Iterable[str]) -> frozenset[str]:

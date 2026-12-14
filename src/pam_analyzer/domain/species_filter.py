@@ -16,7 +16,7 @@ name on the running model is.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,6 +53,19 @@ def species_list_lines(text: str) -> frozenset[str]:
         if line:
             out.add(line)
     return frozenset(out)
+
+
+def format_species_list(names: Iterable[str], common: Mapping[str, str], unknown: Iterable[str] = ()) -> str:
+    """A species list file naming each species once by its scientific name, sorted, one per line.
+
+    Where common has a name for a species it follows as a comment, for people
+    reading the file. Runs ignore comments, so the file reads the same in any
+    language. unknown lines, which no model could read, are written back as
+    they came.
+    """
+    lines = {f"{name}  # {common[name]}" if common.get(name) else name for name in names}
+    lines.update(unknown)
+    return "".join(f"{line}\n" for line in sorted(lines, key=str.casefold))
 
 
 @dataclass(frozen=True, slots=True)

@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..domain import AnalysisRunner, paths, shared_locales
+from ..domain.species_catalog import SpeciesCatalog
 from ..infrastructure import logging_setup, models_folder
 from ..orchestrators import (
     AnalysisOrchestrator,
@@ -61,6 +62,7 @@ class MainWindow(QMainWindow):
     def __init__(
         self,
         analysis_runners: Mapping[str, AnalysisRunner],
+        catalog: SpeciesCatalog,
         audio_import: AudioImportOrchestrator,
         settings: AppSettings,
         tasks: TaskRunner,
@@ -95,6 +97,8 @@ class MainWindow(QMainWindow):
             project,
             audio_import,
             settings,
+            analysis_runners,
+            catalog,
             self.ui.campaigns_tab,
         )
         self._mount_tab(self.ui.campaigns_tab, self._campaigns_panel, "Campaigns")

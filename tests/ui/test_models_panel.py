@@ -30,12 +30,12 @@ from pam_analyzer.session import Project
 from pam_analyzer.ui.models.analysis_inventory_model import PATH_ROLE
 from pam_analyzer.ui.panels import models_panel
 from pam_analyzer.ui.panels.models_panel import ModelsPanel, ask_application_modal
-from tests.conftest import ALT_MODEL_KEY, DEFAULT_MODEL_KEY, FAKE_MODEL_INFO
+from tests.conftest import ALT_MODEL_KEY, DEFAULT_MODEL_KEY, FAKE_MODEL_INFO, FakeRunner
 
 _MB = 1_000_000
 
 
-class _FakeRunner:
+class _FakeRunner(FakeRunner):
     def __init__(self, model_key: str = DEFAULT_MODEL_KEY) -> None:
         self.model_key = model_key
         self.model_info = dataclasses.replace(

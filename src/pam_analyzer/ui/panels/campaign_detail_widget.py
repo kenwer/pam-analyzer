@@ -15,28 +15,30 @@ panel can clear the list selection.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtCore import QMimeData, QSignalBlocker, QTimer, Signal
+from PySide6.QtCore import QMimeData, QSignalBlocker, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QFileDialog,
     QHeaderView,
-    QPlainTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from ...domain import AudioInventory, Campaign, FilterMode, LatLon
-from ...domain.species_filter import read_species_list, species_list_lines
+from ...domain import AnalysisRunner, AudioInventory, Campaign, FilterMode
+from ...domain.species_catalog import SpeciesCatalog
+from ...domain.species_filter import species_list_lines
 from ...orchestrators import AudioImportOrchestrator
 from ...session import Project
-from ...widgets import MapPickerWidget
+from ..list_files import read_list_file
 from ..models.audio_inventory_tree_model import AudioInventoryTreeModel
 from ..models.campaign_overview import CampaignOverviewEntry, render_overview
 from ..text import format_location, format_size, plural
 from .audio_import_controls import AudioImportControls
+from .species_list_editor import SpeciesListEditor
 from .ui_campaign_detail_widget import Ui_CampaignDetailWidget
 
 _Mode = Literal["empty", "view", "new", "edit", "confirm"]
@@ -60,6 +62,8 @@ class CampaignDetailWidget(QWidget):
         self,
         project: Project,
         audio_import: AudioImportOrchestrator,
+        analysis_runners: Mapping[str, AnalysisRunner],
+        catalog: SpeciesCatalog,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -72,31 +76,21 @@ class CampaignDetailWidget(QWidget):
         self._species_text: str = ""
         self._must_have_text: str = ""
         self._mode: _Mode = "empty"
-        self._location_set = False
         self._import_controls = AudioImportControls(self.ui, audio_import, self)
 
-        self._map = MapPickerWidget()
-        map_layout = QVBoxLayout(self.ui.map_container)
-        map_layout.setContentsMargins(0, 0, 0, 0)
-        map_layout.addWidget(self._map)
+        self._species_editor = SpeciesListEditor(project, analysis_runners, catalog)
+        species_layout = QVBoxLayout(self.ui.species_container)
+        species_layout.setContentsMargins(0, 0, 0, 0)
+        species_layout.addWidget(self._species_editor)
 
         # Folder import has no dedicated button; dropping folders anywhere on
         # this widget while viewing a campaign is the only entry point.
         self.setAcceptDrops(True)
 
-        self._setup_spinboxes()
         self._configure_view_page()
         self._wire_signals()
         self.set_overview([])
         self.show_empty()
-
-    def _setup_spinboxes(self) -> None:
-        self.ui.lat_spin.setRange(-90.0, 90.0)
-        self.ui.lat_spin.setDecimals(6)
-        self.ui.lat_spin.setSingleStep(0.1)
-        self.ui.lon_spin.setRange(-180.0, 180.0)
-        self.ui.lon_spin.setDecimals(6)
-        self.ui.lon_spin.setSingleStep(0.1)
 
     def _configure_view_page(self) -> None:
         """Hook up the runtime-only pieces of the view page (model, header,
@@ -114,14 +108,11 @@ class CampaignDetailWidget(QWidget):
         self.ui.view_delete_button.clicked.connect(self._on_view_delete_clicked)
 
     def _wire_signals(self) -> None:
-        self._map.locationPicked.connect(self._on_map_location_picked)
-        self.ui.lat_spin.valueChanged.connect(self._on_spinbox_changed)
-        self.ui.lon_spin.valueChanged.connect(self._on_spinbox_changed)
+        self.ui.location_picker.locationChanged.connect(self._validate)
 
         self.ui.mode_location_radio.toggled.connect(self._on_mode_toggled)
 
-        self.ui.species_import_button.clicked.connect(self._on_import_species)
-        self.ui.species_text.textChanged.connect(self._validate)
+        self._species_editor.changed.connect(self._validate)
 
         self.ui.must_have_group.toggled.connect(self._on_must_have_toggled)
         self.ui.must_have_import_button.clicked.connect(self._on_import_must_have)
@@ -136,8 +127,7 @@ class CampaignDetailWidget(QWidget):
 
         self._inventory.audioChanged.connect(self._on_audio_inventory_changed)
 
-        _attach_text_drop_handler(self.ui.species_text, self._on_text_dropped)
-        _attach_text_drop_handler(self.ui.must_have_text, self._on_must_have_dropped)
+        self.ui.must_have_text.fileDropped.connect(self._load_must_have_file)
 
     # state transitions
 
@@ -189,11 +179,9 @@ class CampaignDetailWidget(QWidget):
         self._import_controls.set_campaign(None)
         self._species_text = ""
         self._must_have_text = ""
-        self._location_set = False
         self._reset_form(None, "", "")
         self._on_mode_toggled()
         self.ui.stack.setCurrentWidget(self.ui.form_page)
-        QTimer.singleShot(0, self._map, self._map.clear)
         self.ui.name_edit.setFocus()
         self.editingChanged.emit(True)
 
@@ -208,17 +196,10 @@ class CampaignDetailWidget(QWidget):
         self._import_controls.set_campaign(None)
         self._species_text = species_text
         self._must_have_text = must_have_text
-        self._location_set = campaign.location is not None
         self._reset_form(campaign, species_text, must_have_text)
         self._on_mode_toggled()
         self.ui.stack.setCurrentWidget(self.ui.form_page)
         self.editingChanged.emit(True)
-
-        if campaign.species_filter_mode == FilterMode.LOCATION and campaign.location:
-            loc = campaign.location
-            QTimer.singleShot(0, self._map, lambda: self._map.set_location(loc.latitude, loc.longitude))
-        else:
-            QTimer.singleShot(0, self._map, self._map.clear)
 
     def show_delete_confirm(
         self,
@@ -299,22 +280,14 @@ class CampaignDetailWidget(QWidget):
     ) -> None:
         """Populate every field. campaign=None gives the 'new' defaults."""
         mode = campaign.species_filter_mode if campaign else FilterMode.LOCATION
-        location = campaign.location if campaign else None
-        with (
-            QSignalBlocker(self.ui.name_edit),
-            QSignalBlocker(self.ui.lat_spin),
-            QSignalBlocker(self.ui.lon_spin),
-            QSignalBlocker(self.ui.species_text),
-        ):
+        self.ui.location_picker.set_location(campaign.location if campaign else None)
+        with QSignalBlocker(self.ui.name_edit):
             self.ui.name_edit.setText(campaign.name if campaign else "")
-            self.ui.lat_spin.setValue(location.latitude if location else 0.0)
-            self.ui.lon_spin.setValue(location.longitude if location else 0.0)
-            self.ui.species_text.setPlainText(species_text)
-            self.ui.species_label.clear()
             if mode == FilterMode.LOCATION:
                 self.ui.mode_location_radio.setChecked(True)
             else:
                 self.ui.mode_list_radio.setChecked(True)
+        self._species_editor.set_text(species_text)
         self.ui.must_have_text.setPlainText(must_have_text)
         self.ui.must_have_label.clear()
         # Auto-expand the section when a saved must-have list exists; an
@@ -323,18 +296,6 @@ class CampaignDetailWidget(QWidget):
         self._on_must_have_toggled()
 
     # event handlers
-
-    def _on_map_location_picked(self, lat: float, lon: float) -> None:
-        self._location_set = True
-        with QSignalBlocker(self.ui.lat_spin), QSignalBlocker(self.ui.lon_spin):
-            self.ui.lat_spin.setValue(lat)
-            self.ui.lon_spin.setValue(lon)
-        self._validate()
-
-    def _on_spinbox_changed(self, _value: float) -> None:
-        self._location_set = True
-        self._map.set_location(self.ui.lat_spin.value(), self.ui.lon_spin.value())
-        self._validate()
 
     def _on_mode_toggled(self) -> None:
         is_location = self.ui.mode_location_radio.isChecked()
@@ -347,22 +308,6 @@ class CampaignDetailWidget(QWidget):
         # also hide them so the section visibly collapses to its title.
         self.ui.must_have_content.setVisible(self.ui.must_have_group.isChecked())
 
-    def _on_import_species(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import species list", "", "Text files (*.txt)")
-        if path:
-            self._load_species_file(Path(path))
-
-    def _on_text_dropped(self, path: Path) -> None:
-        self._load_species_file(path)
-
-    def _load_species_file(self, path: Path) -> None:
-        try:
-            text = read_species_list(path)
-        except OSError:
-            return
-        self.ui.species_text.setPlainText(text)
-        self.ui.species_label.setText(path.name)
-
     def _on_import_must_have(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Import must-have species", "", "Text files (*.txt)"
@@ -370,13 +315,8 @@ class CampaignDetailWidget(QWidget):
         if path:
             self._load_must_have_file(Path(path))
 
-    def _on_must_have_dropped(self, path: Path) -> None:
-        self._load_must_have_file(path)
-
     def _load_must_have_file(self, path: Path) -> None:
-        try:
-            text = read_species_list(path)
-        except OSError:
+        if (text := read_list_file(self, path)) is None:
             return
         self.ui.must_have_text.setPlainText(text)
         self.ui.must_have_label.setText(path.name)
@@ -385,8 +325,8 @@ class CampaignDetailWidget(QWidget):
         name = self.ui.name_edit.text().strip()
         is_loc = self.ui.mode_location_radio.isChecked()
         mode = FilterMode.LOCATION if is_loc else FilterMode.LIST
-        location: LatLon | None = LatLon(self.ui.lat_spin.value(), self.ui.lon_spin.value()) if is_loc else None
-        species_text = "" if is_loc else self.ui.species_text.toPlainText()
+        location = self.ui.location_picker.location() if is_loc else None
+        species_text = "" if is_loc else self._species_editor.text()
         must_have_text = (
             self.ui.must_have_text.toPlainText()
             if is_loc and self.ui.must_have_group.isChecked()
@@ -466,8 +406,8 @@ class CampaignDetailWidget(QWidget):
         if self._campaigns.name_error(name, renaming=renaming) is not None:
             return False
         if self.ui.mode_location_radio.isChecked():
-            return self._location_set
-        return bool(species_list_lines(self.ui.species_text.toPlainText()))
+            return self.ui.location_picker.location() is not None
+        return bool(species_list_lines(self._species_editor.text()))
 
 
 def _dropped_folder_paths(mime_data: QMimeData) -> list[Path]:
@@ -476,26 +416,3 @@ def _dropped_folder_paths(mime_data: QMimeData) -> list[Path]:
         return []
     paths = (Path(url.toLocalFile()) for url in mime_data.urls() if url.isLocalFile())
     return [p for p in paths if p.is_dir()]
-
-
-def _attach_text_drop_handler(edit: QPlainTextEdit, on_drop) -> None:
-    """Wire drag-and-drop of a single .txt file onto a QPlainTextEdit."""
-    edit.setAcceptDrops(True)
-
-    def drag_enter(event):
-        urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
-        if len(urls) == 1 and urls[0].toLocalFile().endswith(".txt"):
-            event.acceptProposedAction()
-        else:
-            event.ignore()
-
-    def drop(event):
-        urls = event.mimeData().urls()
-        if not urls:
-            return
-        path = Path(urls[0].toLocalFile())
-        on_drop(path)
-        event.acceptProposedAction()
-
-    edit.dragEnterEvent = drag_enter  # type: ignore[method-assign]
-    edit.dropEvent = drop  # type: ignore[method-assign]

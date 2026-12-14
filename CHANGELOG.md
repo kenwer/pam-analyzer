@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+### Added
+- A campaign's species list is edited in a searchable tree of every model's species.
+- A species list can start from the species expected at a location.
 ### Changed
 - The BirdNET tab is now called Models, and the Examine tab is now called Detections.
 - New projects use BirdNET v3.0 by default.

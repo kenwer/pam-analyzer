@@ -27,9 +27,11 @@ from ..domain import (
     AnalysisSettings,
     Campaign,
     CancelledError,
+    LatLon,
     ModelInfo,
 )
 from ..domain.analysis_run_result import AnalysisRunResult, CampaignRunResult, RunStatus
+from ..domain.audio_import import WEEK_YEAR_ROUND
 from . import model_store
 from ._analysis_helpers import RunGlobalProgress, count_audio_files
 from .birdnet_errors import failure_message
@@ -96,6 +98,15 @@ class BaseAnalysisRunner(ABC):
 
     def available_locales(self) -> list[str]:
         return list(self.taxonomy.available_locales())
+
+    def expected_species(self, location: LatLon) -> frozenset[str]:
+        """Limited to the emitted classes, as the geo model also scores animals the model never names.
+
+        Sound classes are left out. The location filter allows them everywhere,
+        but a list preselected from a location is meant to name animals.
+        """
+        region = self.taxonomy.region_species_scientific(location.latitude, location.longitude, WEEK_YEAR_ROUND)
+        return region.intersection(self.known_output_species) - self._sound_classes()
 
     def region_species(self, lat: float, lon: float, week: int) -> frozenset[str]:
         """The domain's RegionSpecies port for this runner.

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pam_analyzer.domain import FilterMode, LatLon, SpeciesFilter
 from pam_analyzer.domain.audio_import import WEEK_YEAR_ROUND
+from pam_analyzer.domain.species_filter import format_species_list, species_list_lines
 
 
 def _fake_region(lat: float, lon: float, week: int) -> frozenset[str]:
@@ -188,3 +189,27 @@ def test_list_files_saved_in_the_windows_ansi_code_page_load(tmp_path: Path) -> 
 
     assert listed.list_text == "Buteo buteo_Mäusebussard\n"
     assert located.must_have_text == "Buteo buteo_Mäusebussard\n"
+
+
+def test_species_list_names_each_species_scientifically_with_its_common_name_as_a_comment() -> None:
+    text = format_species_list({"Turdus merula", "parus minor", "Bufo bufo"}, {"Turdus merula": "Amsel"})
+
+    assert text == "Bufo bufo\nparus minor\nTurdus merula  # Amsel\n"
+    assert species_list_lines(text) == {"Bufo bufo", "parus minor", "Turdus merula"}
+
+
+def test_species_list_keeps_an_underscored_class_whole() -> None:
+    """A run reads an underscored line whole only while nothing follows the class name."""
+    text = format_species_list({"Acoustic_guitar"}, {"Acoustic_guitar": "Acoustic guitar"})
+
+    assert species_list_lines(text) == {"Acoustic_guitar"}
+
+
+def test_species_list_writes_unknown_lines_back_as_they_came() -> None:
+    text = format_species_list({"Parus major"}, {}, unknown=["Turdus merla_Blackbird"])
+
+    assert text == "Parus major\nTurdus merla_Blackbird\n"
+
+
+def test_empty_species_list_is_empty_text() -> None:
+    assert format_species_list((), {}) == ""

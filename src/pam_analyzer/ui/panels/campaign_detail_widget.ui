@@ -629,7 +629,7 @@
            <number>6</number>
           </property>
           <item>
-           <widget class="QWidget" name="map_container" native="true">
+           <widget class="LocationPicker" name="location_picker" native="true">
             <property name="sizePolicy">
              <sizepolicy hsizetype="Preferred" vsizetype="Expanding">
               <horstretch>0</horstretch>
@@ -637,51 +637,6 @@
              </sizepolicy>
             </property>
            </widget>
-          </item>
-          <item>
-           <layout class="QHBoxLayout" name="coords_row">
-            <item>
-             <widget class="QLabel" name="lat_label">
-              <property name="text">
-               <string>Lat</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QDoubleSpinBox" name="lat_spin">
-              <property name="toolTip">
-               <string>Latitude (-90 to 90)</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="lon_label">
-              <property name="text">
-               <string>Lon</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QDoubleSpinBox" name="lon_spin">
-              <property name="toolTip">
-               <string>Longitude (-180 to 180)</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <spacer name="coords_spacer">
-              <property name="orientation">
-               <enum>Qt::Orientation::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
-            </item>
-           </layout>
           </item>
           <item>
            <widget class="QGroupBox" name="must_have_group">
@@ -758,7 +713,7 @@
                  </layout>
                 </item>
                 <item>
-                 <widget class="QPlainTextEdit" name="must_have_text">
+                 <widget class="ListFileTextEdit" name="must_have_text">
                   <property name="maximumSize">
                    <size>
                     <width>16777215</width>
@@ -792,45 +747,7 @@
          </property>
          <layout class="QVBoxLayout" name="species_layout">
           <item>
-           <layout class="QHBoxLayout" name="import_row">
-            <item>
-             <widget class="QPushButton" name="species_import_button">
-              <property name="text">
-               <string>Import .txt…</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="species_label">
-              <property name="styleSheet">
-               <string>color: palette(placeholder-text);</string>
-              </property>
-              <property name="text">
-               <string/>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <spacer name="import_spacer">
-              <property name="orientation">
-               <enum>Qt::Orientation::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
-            </item>
-           </layout>
-          </item>
-          <item>
-           <widget class="QPlainTextEdit" name="species_text">
-            <property name="placeholderText">
-             <string>One species name per line (or drag and drop a .txt file)</string>
-            </property>
-           </widget>
+           <widget class="QWidget" name="species_container" native="true"/>
           </item>
          </layout>
         </widget>
@@ -879,6 +796,17 @@
   </layout>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>ListFileTextEdit</class>
+   <extends>QPlainTextEdit</extends>
+   <header>pam_analyzer.ui.list_files</header>
+  </customwidget>
+  <customwidget>
+   <class>LocationPicker</class>
+   <extends>QWidget</extends>
+   <header>pam_analyzer.widgets.location_picker</header>
+   <container>1</container>
+  </customwidget>
   <customwidget>
    <class>StateButton</class>
    <extends>QPushButton</extends>

@@ -12,11 +12,13 @@ from .model_store import models_folder
 from .perch_runner import PerchRunner
 from .project_loader import ProjectLoadResult, load_project
 from .psutil_sdcard_scanner import PsutilSdCardScanner
+from .species_catalog import LocalSpeciesCatalog
 
 __all__ = [
     "AudioImporter",
     "Birdnet24Runner",
     "Birdnet30Runner",
+    "LocalSpeciesCatalog",
     "PerchRunner",
     "ProjectLoadResult",
     "PsutilSdCardScanner",

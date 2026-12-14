@@ -9,7 +9,7 @@ import os
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +28,7 @@ from pam_analyzer.domain import (
     AudioInventory,
     Campaign,
     CampaignInventory,
+    LatLon,
     ModelInfo,
     ProjectSettings,
     RunStatus,
@@ -39,6 +40,7 @@ from pam_analyzer.domain.audio_import import (
     ImportProgress,
     ImportSource,
 )
+from pam_analyzer.domain.species_catalog import CatalogSpecies, ListReading, Taxon
 from pam_analyzer.infrastructure import AudioImporter
 from pam_analyzer.infrastructure.birdnet_2_4_runner import MODEL_KEY as MODEL_KEY_V2_4
 from pam_analyzer.infrastructure.birdnet_3_0_runner import MODEL_KEY as MODEL_KEY_V3_0
@@ -76,6 +78,13 @@ def wait_until_cancelled(is_cancelled: Callable[[], bool]) -> bool:
     return True
 
 
+FAKE_CATALOG = (
+    CatalogSpecies("Bufo bufo", "Common Toad", Taxon("Amphibia", "Bufonidae", "Bufo", ("BirdNET v3.0", "Perch 2.0"))),
+    CatalogSpecies("Parus major", "Great Tit", Taxon("Aves", "Paridae", "Parus")),
+    CatalogSpecies("Turdus merula", "Eurasian Blackbird", Taxon("Aves", "Turdidae", "Turdus")),
+)
+
+
 class FakeRunner:
     model_key = DEFAULT_MODEL_KEY
     model_info = FAKE_MODEL_INFO
@@ -92,6 +101,9 @@ class FakeRunner:
     def available_locales(self) -> list[str]:
         return ["en"]
 
+    def expected_species(self, location: LatLon) -> frozenset[str]:
+        return frozenset(species.name for species in FAKE_CATALOG if species.taxon.group == "Aves")
+
     def run(
         self,
         *,
@@ -101,6 +113,21 @@ class FakeRunner:
         progress: AnalysisProgress,
     ) -> AnalysisRunResult:
         return AnalysisRunResult(status=RunStatus.COMPLETED)
+
+
+class FakeCatalog:
+    def species(self, lang: str) -> list[CatalogSpecies]:
+        return list(FAKE_CATALOG)
+
+    def name_sources(self) -> tuple[str, ...]:
+        return ("Fake labels",)
+
+    def read_list_lines(self, lines: Iterable[str]) -> ListReading:
+        """Reads a line the way a run does: 'Scientific_Common' loses its common half."""
+        known = {species.name for species in FAKE_CATALOG}
+        read = {line: line.split("_", 1)[0].strip() for line in lines}
+        names = frozenset(name for name in read.values() if name in known)
+        return ListReading(names, tuple(sorted(line for line, name in read.items() if name not in known)))
 
 
 class FakeScanner:

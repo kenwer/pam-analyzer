@@ -63,6 +63,7 @@ from ..infrastructure import (  # noqa: E402
     AudioImporter,
     Birdnet24Runner,
     Birdnet30Runner,
+    LocalSpeciesCatalog,
     PerchRunner,
     PsutilSdCardScanner,
 )
@@ -97,6 +98,7 @@ def build_main_window(settings: AppSettings, compiled: bool = False) -> tuple[Ma
 
     window = MainWindow(
         analysis_runners,
+        LocalSpeciesCatalog(),
         services.audio_import,
         settings,
         services.tasks,

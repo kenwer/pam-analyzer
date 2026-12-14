@@ -3,7 +3,9 @@
 from PySide6.QtGui import QColor, QImage, QPalette
 
 from pam_analyzer.widgets.glyphs import (
+    COLLAPSE_ALL,
     DETECTION_START,
+    EXPAND_ALL,
     FILE_START,
     PAUSE,
     PLAY,
@@ -20,7 +22,7 @@ def _glyph_pixels(button: GlyphButton, color: QColor) -> int:
 
 
 def test_every_glyph_fits_the_unit_square() -> None:
-    for glyph in (PLAY, PAUSE, FILE_START, DETECTION_START, *SPEAKER_LEVELS):
+    for glyph in (PLAY, PAUSE, FILE_START, DETECTION_START, EXPAND_ALL, COLLAPSE_ALL, *SPEAKER_LEVELS):
         box = glyph.boundingRect()
         assert not box.isEmpty()
         assert 0 <= box.left() and box.right() <= 1 and 0 <= box.top() and box.bottom() <= 1

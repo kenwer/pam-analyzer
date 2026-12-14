@@ -1,4 +1,4 @@
-"""Media glyphs drawn as paths, and a button that shows one.
+"""Glyphs drawn as paths, and a button that shows one.
 
 Font glyphs such as the pause sign or the hooked arrow turn into color emoji
 on some platforms, and the platform's theme icons scale each symbol to its own
@@ -75,11 +75,23 @@ def _detection_start() -> QPainterPath:
     return _union([*bracket, _polygon((0.9, 0.22), (0.44, 0.5), (0.9, 0.78))])
 
 
+def _chevrons(*tips: tuple[float, float]) -> QPainterPath:
+    """Chevrons given by the y of their ends and of their tip."""
+    lines = QPainterPath()
+    for ends, tip in tips:
+        lines.moveTo(0.2, ends)
+        lines.lineTo(0.5, tip)
+        lines.lineTo(0.8, ends)
+    return _stroked(lines)
+
+
 PLAY = _polygon((0.2, 0.1), (0.9, 0.5), (0.2, 0.9))
 PAUSE = _union([_rect(x, 0.1, 0.18, 0.8) for x in (0.24, 0.58)])
 FILE_START = _union([_rect(0.14, 0.1, 0.16, 0.8), _polygon((0.86, 0.1), (0.32, 0.5), (0.86, 0.9))])
 DETECTION_START = _detection_start()
 SPEAKER_LEVELS = (_speaker(0), _speaker(1), _speaker(2))  # muted, low, high
+EXPAND_ALL = _chevrons((0.36, 0.08), (0.64, 0.92))
+COLLAPSE_ALL = _chevrons((0.08, 0.36), (0.92, 0.64))
 
 
 class GlyphButton(QToolButton):

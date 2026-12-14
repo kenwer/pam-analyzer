@@ -7,8 +7,9 @@ from PySide6.QtGui import QCloseEvent
 from pam_analyzer.app.services import Services
 from pam_analyzer.ui import toasts as toasts_module
 from pam_analyzer.ui.main_window import MainWindow
+from pam_analyzer.ui.panels.campaigns_panel import CampaignsPanel
 from pam_analyzer.ui.settings import AppSettings
-from tests.conftest import DEFAULT_MODEL_KEY, FakeRunner
+from tests.conftest import DEFAULT_MODEL_KEY, FakeCatalog, FakeRunner
 
 
 class RecordingWindow(MainWindow):
@@ -24,6 +25,7 @@ class RecordingWindow(MainWindow):
 def make_main_window(services: Services, runner: FakeRunner | None = None) -> RecordingWindow:
     return RecordingWindow(
         {DEFAULT_MODEL_KEY: runner or FakeRunner()},
+        FakeCatalog(),
         services.audio_import,
         AppSettings(),
         services.tasks,
@@ -33,6 +35,16 @@ def make_main_window(services: Services, runner: FakeRunner | None = None) -> Re
         services.app_update,
         services.analysis,
         services.snippet_export,
+    )
+
+
+def make_campaigns_panel(services: Services, runner: FakeRunner | None = None) -> CampaignsPanel:
+    return CampaignsPanel(
+        services.project,
+        services.audio_import,
+        AppSettings(),
+        {DEFAULT_MODEL_KEY: runner or FakeRunner()},
+        FakeCatalog(),
     )
 
 
