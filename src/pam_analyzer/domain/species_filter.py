@@ -32,9 +32,9 @@ RegionSpecies = Callable[[float, float, int], frozenset[str]]
 ResolveNames = Callable[[frozenset[str]], frozenset[str]]
 """Turn a user's species-list lines into names to match model output against.
 
-A callable because reading a line depends on the running engine's list format,
+A callable because reading a line takes the table of every model's classes,
 which lives in infrastructure: 'Turdus merula_Blackbird' is one BirdNET entry
-with a common name attached, while 'Acoustic_guitar' is one whole Perch label.
+with a common name attached, while 'Car_passing_by' is one whole Perch label.
 Once a line is read as a name, it is canonicalised on the same side, so it
 matches model output in the one namespace every engine's labels are mapped
 into, without needing to carry every spelling of a renamed species.

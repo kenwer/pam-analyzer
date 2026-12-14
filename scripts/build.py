@@ -94,8 +94,13 @@ DATA: tuple[tuple[Path, str], ...] = (
     ),
     # species_names.py reads this via importlib.resources.files(__package__).
     (
-        ROOT_DIR / 'src' / 'pam_analyzer' / 'infrastructure' / 'data' / 'species_aliases.tsv',
-        'pam_analyzer/infrastructure/data/species_aliases.tsv',
+        ROOT_DIR / 'src' / 'pam_analyzer' / 'infrastructure' / 'data' / 'species_aliases.csv',
+        'pam_analyzer/infrastructure/data/species_aliases.csv',
+    ),
+    # species_taxa.py reads this the same way.
+    (
+        ROOT_DIR / 'src' / 'pam_analyzer' / 'infrastructure' / 'data' / 'species_taxa.csv',
+        'pam_analyzer/infrastructure/data/species_taxa.csv',
     ),
     # perch_onnx.labels() reads this the same way.
     (

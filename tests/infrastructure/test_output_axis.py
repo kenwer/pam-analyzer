@@ -26,7 +26,7 @@ def test_perch_reports_its_own_axis_not_the_borrowed_v3_one() -> None:
     """
     axis = PerchRunner()._known_output_species()
 
-    assert "Acoustic_guitar" in axis
+    assert "Car_passing_by" in axis
     assert "Macaca mulatta" in axis
     assert "Turdus merula" in axis
     assert axis != PerchRunner().taxonomy.known_species_scientific()
@@ -35,7 +35,7 @@ def test_perch_reports_its_own_axis_not_the_borrowed_v3_one() -> None:
 @pytest.mark.slow
 def test_a_birdnet_runner_reports_its_own_taxonomy() -> None:
     assert Birdnet30Runner()._known_output_species() == Birdnet30Runner().taxonomy.known_species_scientific()
-    assert "Acoustic_guitar" not in Birdnet30Runner()._known_output_species()
+    assert "Car_passing_by" not in Birdnet30Runner()._known_output_species()
 
 
 @pytest.mark.slow
@@ -91,5 +91,6 @@ def test_perch_classes_are_canonicalised_through_the_base_accessor() -> None:
     """
     runner = PerchRunner()
 
-    assert "Acoustic_guitar" in runner._known_output_species()
+    assert "Acoustic guitar" in runner._known_output_species()
+    assert "Acoustic_guitar" not in runner._known_output_species()
     assert runner._known_output_species() == canonical_set(runner._model_classes())

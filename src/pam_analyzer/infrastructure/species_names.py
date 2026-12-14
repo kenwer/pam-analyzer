@@ -25,29 +25,32 @@ from collections.abc import Iterable
 from functools import cache
 from importlib.resources import files
 
-_DATA_FILE = "species_aliases.tsv"
+from .species_csv import read_rows
+
+_DATA_FILE = "species_aliases.csv"
+_COLUMNS = ("superseded_name", "canonical_name")
 
 
-def _parse_tsv(text: str) -> dict[str, str]:
+def _parse_csv(text: str) -> dict[str, str]:
     """Parse the alias table into {superseded_name: canonical_name}.
 
     Blank lines and lines starting with '#' are skipped so the committed file
-    can carry a provenance header.
+    can carry a provenance header above its column header.
 
     Raises ValueError if the two name spaces overlap, i.e. if some name is the
     superseded spelling of one pair and the canonical spelling of another.
     Such a chain would make canonical() depend on how many times it ran, so it
     fails loudly here rather than producing a name in neither space.
     """
+    rows = read_rows(text)
+    _, header = next(rows, (0, ()))
+    if header != _COLUMNS:
+        raise ValueError(f"{_DATA_FILE}: expected the columns {_COLUMNS}, got {header}")
     mapping: dict[str, str] = {}
-    for lineno, raw in enumerate(text.splitlines(), start=1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split("\t")
-        if len(parts) != 2:
-            raise ValueError(f"{_DATA_FILE}:{lineno}: expected 2 tab-separated columns, got {len(parts)}")
-        superseded, current = (p.strip() for p in parts)
+    for lineno, fields in rows:
+        if len(fields) != len(_COLUMNS):
+            raise ValueError(f"{_DATA_FILE}:{lineno}: expected 2 columns, got {len(fields)}")
+        superseded, current = fields
         if superseded in mapping and mapping[superseded] != current:
             raise ValueError(f"{_DATA_FILE}:{lineno}: conflicting alias for {superseded!r}")
         mapping[superseded] = current
@@ -61,7 +64,7 @@ def _parse_tsv(text: str) -> dict[str, str]:
 @cache
 def _load_map() -> dict[str, str]:
     text = files(__package__).joinpath("data", _DATA_FILE).read_text(encoding="utf-8")
-    return _parse_tsv(text)
+    return _parse_csv(text)
 
 
 def canonical(name: str) -> str:
@@ -69,7 +72,7 @@ def canonical(name: str) -> str:
 
     Total: a name with no recorded supersession is returned unchanged, so a
     caller can apply this to any label without knowing which model it came
-    from. Idempotent, because _parse_tsv rejects chained renames.
+    from. Idempotent, because _parse_csv rejects chained renames.
     """
     return _load_map().get(name, name)
 

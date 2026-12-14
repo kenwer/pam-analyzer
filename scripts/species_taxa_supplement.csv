@@ -1,0 +1,482 @@
+# Taxa of the model classes BirdNET+ Taxonomy does not list.
+# scripts/build_species_tables.py merges these rows with the taxonomy's own,
+# so species_taxa.tsv gives every class a record type and a group.
+#
+# Format: comma-separated, with the column header below. The columns are the
+# taxonomy's own. A species has a group and, where known, a family and a
+# genus. A sound class has a group only.
+#
+# The script stops when a model class is in neither the taxonomy nor this
+# file, when a row here names a class the taxonomy now lists, and when a row
+# names a class no model emits.
+#
+# Sources, from the first draft of this file:
+#   species: the family the taxonomy gives the species' genus, else the
+#   GBIF backbone (species match, else genus match)
+#   sounds: the taxonomy group of the AudioSet branch the class sits in,
+#   learned from the taxonomy's own audioset_path column
+# Settled by hand: a sound class under AudioSet's Animal or Source-ambiguous
+# branch goes under Soundscape, as the taxonomy files Livestock. So does
+# v2.4's Environmental, which has no AudioSet name. A species of a class the
+# taxonomy has no species of takes that class as its group.
+scientific_name,record_type,taxon_group,family,genus
+
+# BirdNET v2.4. Dog and Turdus poliocephalus are Perch classes too.
+Pachycephala fulvotincta,species,Aves,Pachycephalidae,Pachycephala
+Phaeomyias murina,species,Aves,Tyrannidae,Phaeomyias
+Trachyphonus purpuratus,species,Aves,Lybiidae,Trachyphonus
+Turdus poliocephalus,species,Aves,Turdidae,Turdus
+Human non-vocal,sound_class,Human,,
+Human vocal,sound_class,Human,,
+Human whistle,sound_class,Human,,
+Dog,sound_class,Soundscape,,
+Environmental,sound_class,Soundscape,,
+
+# Perch 2.0: iNat2024 species
+Gadus morhua,species,Actinopterygii,Gadidae,Gadus
+Bombina maxima,species,Amphibia,Bombinatoridae,Bombina
+Cophyla fortuna,species,Amphibia,Microhylidae,Cophyla
+Cophyla noromalalae,species,Amphibia,Microhylidae,Cophyla
+Dendropsophus rozenmani,species,Amphibia,Hylidae,Dendropsophus
+Gephyromantis angano,species,Amphibia,Mantellidae,Gephyromantis
+Gephyromantis lomorina,species,Amphibia,Mantellidae,Gephyromantis
+Ichthyophis kohtaoensis,species,Amphibia,Ichthyophiidae,Ichthyophis
+Litoria cooloolensis,species,Amphibia,Pelodryadidae,Litoria
+Litoria sibilus,species,Amphibia,Pelodryadidae,Litoria
+Lysapsus bolivianus,species,Amphibia,Hylidae,Lysapsus
+Mantidactylus ambony,species,Amphibia,Mantellidae,Mantidactylus
+Mantidactylus ambreensis,species,Amphibia,Mantellidae,Mantidactylus
+Pelophylax 'esculentus',species,Amphibia,Ranidae,Pelophylax
+Pelophylax 'grafi',species,Amphibia,Ranidae,Pelophylax
+Pipa carvalhoi,species,Amphibia,Pipidae,Pipa
+Rhaebo blombergi,species,Amphibia,Bufonidae,Rhaebo
+Schismaderma branchi,species,Amphibia,Bufonidae,Schismaderma
+Scinax madeirae,species,Amphibia,Hylidae,Scinax
+Sphaenorhynchus platycephalus,species,Amphibia,Hylidae,Sphaenorhynchus
+Stumpffia achillei,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia analamaina,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia angeluci,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia contumelia,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia diutissima,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia garraffoi,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia gimmeli,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia huwei,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia jeannoeli,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia kibomena,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia larinki,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia madagascariensis,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia maledicta,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia mamitika,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia miery,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia nigrorubra,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia pardus,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia psologlossa,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia pygmaea,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia roseifemoralis,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia sorata,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia spandei,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia tetradactyla,species,Amphibia,Microhylidae,Stumpffia
+Stumpffia tridactyla,species,Amphibia,Microhylidae,Stumpffia
+Trachycephalus vermiculatus-complex,species,Amphibia,Hylidae,Trachycephalus
+Ixodes pacificus,species,Arachnida,Ixodidae,Ixodes
+Phidippus borealis,species,Arachnida,Salticidae,Phidippus
+Cichlocolaptes mazarbarnetti,species,Aves,Furnariidae,Cichlocolaptes
+Numenius tenuirostris,species,Aves,Scolopacidae,Numenius
+Philydor novaesi,species,Aves,Furnariidae,Philydor
+Xenostrobus neozelanicus,species,Bivalvia,Mytilidae,Xenostrobus
+Macroctopus maorum,species,Cephalopoda,Octopodidae,Macroctopus
+Arion ater,species,Gastropoda,Arionidae,Arion
+Cantareus apertus,species,Gastropoda,Helicidae,Cantareus
+Cepaea hortensis,species,Gastropoda,Helicidae,Cepaea
+Cornu aspersum,species,Gastropoda,Helicidae,Cornu
+Littoraria irrorata,species,Gastropoda,Littorinidae,Littoraria
+Stylocheilus striatus,species,Gastropoda,Aplysiidae,Stylocheilus
+Tanychlamys indica,species,Gastropoda,Ariophantidae,Tanychlamys
+Craspedacusta sowerbii,species,Hydrozoa,Olindiidae,Craspedacusta
+Acrida ungarica,species,Insecta,Acrididae,Acrida
+Ajorama balatukanis,species,Insecta,Gryllidae,Ajorama
+Alloteratura lamella,species,Insecta,Tettigoniidae,Alloteratura
+Aloha campylothecae,species,Insecta,Delphacidae,Aloha
+Aloha swezeyi,species,Insecta,Delphacidae,Aloha
+Amphiestris baetica,species,Insecta,Tettigoniidae,Amphiestris
+Ampulex compressa,species,Insecta,Ampulicidae,Ampulex
+Anadolua burri,species,Insecta,Tettigoniidae,Anadolua
+Anadolua schwarzi,species,Insecta,Tettigoniidae,Anadolua
+Anadrymadusa spinicercis,species,Insecta,Tettigoniidae,Anadrymadusa
+Andreiniimon nuptialis,species,Insecta,Tettigoniidae,Andreiniimon
+Anelytra cornuta,species,Insecta,Tettigoniidae,Anelytra
+Anelytra curvata,species,Insecta,Tettigoniidae,Anelytra
+Anelytra elongata,species,Insecta,Tettigoniidae,Anelytra
+Anelytra fastigata,species,Insecta,Tettigoniidae,Anelytra
+Anelytra furcata,species,Insecta,Tettigoniidae,Anelytra
+Anelytra petria,species,Insecta,Tettigoniidae,Anelytra
+Anelytra robusta,species,Insecta,Tettigoniidae,Anelytra
+Anelytra rufa,species,Insecta,Tettigoniidae,Anelytra
+Anelytra symfioma,species,Insecta,Tettigoniidae,Anelytra
+Antaxius florezi,species,Insecta,Tettigoniidae,Antaxius
+Anterastes antecessor,species,Insecta,Tettigoniidae,Anterastes
+Anterastes serbicus,species,Insecta,Tettigoniidae,Anterastes
+Ariagona margaritae,species,Insecta,Tettigoniidae,Ariagona
+Arnobia ocellata,species,Insecta,Tettigoniidae,Arnobia
+Asiophlugis longiuncus,species,Insecta,Tettigoniidae,Asiophlugis
+Asiophlugis philippina,species,Insecta,Tettigoniidae,Asiophlugis
+Asiophlugis rete,species,Insecta,Tettigoniidae,Asiophlugis
+Asiophlugis temasek,species,Insecta,Tettigoniidae,Asiophlugis
+Asiophlugis thaumasia,species,Insecta,Tettigoniidae,Asiophlugis
+Asiophlugis trusmadi,species,Insecta,Tettigoniidae,Asiophlugis
+Atlanticus interval,species,Insecta,Tettigoniidae,Atlanticus
+Aulacobothrus taeniatus,species,Insecta,Acrididae,Aulacobothrus
+Axylus philippinus,species,Insecta,Tettigoniidae,Axylus
+Borneopsis cryptosticta,species,Insecta,Tettigoniidae,Borneopsis
+Bradyporus avanos,species,Insecta,Tettigoniidae,Bradyporus
+Bradyporus conophallus,species,Insecta,Tettigoniidae,Bradyporus
+Bradyporus latipes,species,Insecta,Tettigoniidae,Bradyporus
+Bradyporus macrogaster,species,Insecta,Tettigoniidae,Bradyporus
+Bradyporus skopjensis,species,Insecta,Tettigoniidae,Bradyporus
+Bradyporus sureyai,species,Insecta,Tettigoniidae,Bradyporus
+Bradyporus toros,species,Insecta,Tettigoniidae,Bradyporus
+Broughtonia arnoldi,species,Insecta,Tettigoniidae,Broughtonia
+Bruneria brunnea,species,Insecta,Acrididae,Bruneria
+Bucephaloptera bucephala,species,Insecta,Tettigoniidae,Bucephaloptera
+Callicrania plaxicauda,species,Insecta,Tettigoniidae,Callicrania
+Ceraeocercus fuscipennis,species,Insecta,Tettigoniidae,Ceraeocercus
+Chilecicada partemporaria,species,Insecta,Cicadidae,Chilecicada
+Chilecicada viridicitata,species,Insecta,Cicadidae,Chilecicada
+Chorthippus dubius,species,Insecta,Acrididae,Chorthippus
+Chorthippus macrocerus,species,Insecta,Acrididae,Chorthippus
+Chorthippus nevadensis,species,Insecta,Acrididae,Chorthippus
+Chorthippus pulloides,species,Insecta,Acrididae,Chorthippus
+Chorthippus rubratibialis,species,Insecta,Acrididae,Chorthippus
+Cicindela hybrida,species,Insecta,Cicindelidae,Cicindela
+Clytus arietis,species,Insecta,Cerambycidae,Clytus
+Conocephalus bambusanus,species,Insecta,Tettigoniidae,Conocephalus
+Conocephalus cognatus,species,Insecta,Tettigoniidae,Conocephalus
+Conocephalus strictoides,species,Insecta,Tettigoniidae,Conocephalus
+Ctenodecticus granatensis,species,Insecta,Tettigoniidae,Ctenodecticus
+Ctenodecticus lusitanicus,species,Insecta,Tettigoniidae,Ctenodecticus
+Ctenodecticus thymi,species,Insecta,Tettigoniidae,Ctenodecticus
+Cychrus caraboides,species,Insecta,Carabidae,Cychrus
+Cycloptiloides timah,species,Insecta,Mogoplistidae,Cycloptiloides
+Derotettix mendosensis,species,Insecta,Cicadidae,Derotettix
+Dictyophorodelphax mirabilis,species,Insecta,Delphacidae,Dictyophorodelphax
+Dociostaurus kraussi,species,Insecta,Acrididae,Dociostaurus
+Ducetia javanica,species,Insecta,Tettigoniidae,Ducetia
+Duolandrevus firmus,species,Insecta,Gryllidae,Duolandrevus
+Duolandrevus lambir,species,Insecta,Gryllidae,Duolandrevus
+Ectadia fulva,species,Insecta,Tettigoniidae,Ectadia
+Ectatoderus angusticollis,species,Insecta,Mogoplistidae,Ectatoderus
+Elimaea chloris,species,Insecta,Tettigoniidae,Elimaea
+Elimaea parumpunctata,species,Insecta,Tettigoniidae,Elimaea
+Elimaea subcarinata,species,Insecta,Tettigoniidae,Elimaea
+Elimaea thaii,species,Insecta,Tettigoniidae,Elimaea
+Emoloana sporobolicola,species,Insecta,Delphacidae,Emoloana
+Epacromius pulverulentus,species,Insecta,Acrididae,Epacromius
+Ephippiger perforatus,species,Insecta,Tettigoniidae,Ephippiger
+Ephippigerida asella,species,Insecta,Tettigoniidae,Ephippigerida
+Ephippigerida carinata,species,Insecta,Tettigoniidae,Ephippigerida
+Ephippigerida diluta,species,Insecta,Tettigoniidae,Ephippigerida
+Ephippigerida laserena,species,Insecta,Tettigoniidae,Ephippigerida
+Ephippigerida saussuriana,species,Insecta,Tettigoniidae,Ephippigerida
+Euanisous teuthroides,species,Insecta,Tettigoniidae,Euanisous
+Eumodicogryllus chivensis,species,Insecta,Gryllidae,Eumodicogryllus
+Eupholidoptera anatolica,species,Insecta,Tettigoniidae,Eupholidoptera
+Eupholidoptera giuliae,species,Insecta,Tettigoniidae,Eupholidoptera
+Eupholidoptera mariannae,species,Insecta,Tettigoniidae,Eupholidoptera
+Eupholidoptera prasina,species,Insecta,Tettigoniidae,Eupholidoptera
+Festella festae,species,Insecta,Tettigoniidae,Festella
+Glyphonotus coniciplicus,species,Insecta,Tettigoniidae,Glyphonotus
+Glyphonotus thoracicus,species,Insecta,Tettigoniidae,Glyphonotus
+Gryllus cohni,species,Insecta,Gryllidae,Gryllus
+Hemielimaea cucullata,species,Insecta,Tettigoniidae,Hemielimaea
+Holochlora bilobata,species,Insecta,Tettigoniidae,Holochlora
+Holochlora nigrotympana,species,Insecta,Tettigoniidae,Holochlora
+Incertana drepanensis,species,Insecta,Tettigoniidae,Incertana
+Iolania perkinsi,species,Insecta,Cixiidae,Iolania
+Isophya brunneri,species,Insecta,Tettigoniidae,Isophya
+Isophya gulae,species,Insecta,Tettigoniidae,Isophya
+Isophya harzi,species,Insecta,Tettigoniidae,Isophya
+Isophya hospodar,species,Insecta,Tettigoniidae,Isophya
+Isophya major,species,Insecta,Tettigoniidae,Isophya
+Isophya miksici,species,Insecta,Tettigoniidae,Isophya
+Isophya rizeensis,species,Insecta,Tettigoniidae,Isophya
+Isophya schneideri,species,Insecta,Tettigoniidae,Isophya
+Isophya stenocauda,species,Insecta,Tettigoniidae,Isophya
+Isophya straubei,species,Insecta,Tettigoniidae,Isophya
+Isophya thracica,species,Insecta,Tettigoniidae,Isophya
+Isophya yaraligozi,species,Insecta,Tettigoniidae,Isophya
+Isophya zernovi,species,Insecta,Tettigoniidae,Isophya
+Itara singularis,species,Insecta,Gryllidae,Itara
+Khaoyaiana ambigua,species,Insecta,Tettigoniidae,Khaoyaiana
+Kuzicus denticulatus,species,Insecta,Tettigoniidae,Kuzicus
+Leptophyes lisae,species,Insecta,Tettigoniidae,Leptophyes
+Leptophyes nigrovittata,species,Insecta,Tettigoniidae,Leptophyes
+Leptophyes sicula,species,Insecta,Tettigoniidae,Leptophyes
+Letana rubescens,species,Insecta,Tettigoniidae,Letana
+Liara intermedius,species,Insecta,Tettigoniidae,Liara
+Liara monkra,species,Insecta,Tettigoniidae,Liara
+Lipotactes alienus,species,Insecta,Tettigoniidae,Lipotactes
+Lipotactes kabili,species,Insecta,Tettigoniidae,Lipotactes
+Lipotactes maculatus,species,Insecta,Tettigoniidae,Lipotactes
+Lipotactes montanus,species,Insecta,Tettigoniidae,Lipotactes
+Lipotactes silvestris,species,Insecta,Tettigoniidae,Lipotactes
+Lipotactes virescens,species,Insecta,Tettigoniidae,Lipotactes
+Lithoxenus heptapotamicus,species,Insecta,Tettigoniidae,Lithoxenus
+Macroxiphus sumatranus,species,Insecta,Tettigoniidae,Macroxiphus
+Medecticus assimilis,species,Insecta,Tettigoniidae,Medecticus
+Mesagraecia bicolor,species,Insecta,Tettigoniidae,Mesagraecia
+Metaplastes oertzeni,species,Insecta,Tettigoniidae,Metaplastes
+Metrioptera hoermanni,species,Insecta,Tettigoniidae,Metrioptera
+Metrioptera maritima,species,Insecta,Tettigoniidae,Metrioptera
+Metrioptera tsirojanni,species,Insecta,Tettigoniidae,Metrioptera
+Microcentrum angustatum,species,Insecta,Tettigoniidae,Microcentrum
+Mioacris javana,species,Insecta,Tettigoniidae,Mioacris
+Mirollia hexapinna,species,Insecta,Tettigoniidae,Mirollia
+Modestana modesta,species,Insecta,Tettigoniidae,Modestana
+Montana armeniaca,species,Insecta,Tettigoniidae,Montana
+Montana barretii,species,Insecta,Tettigoniidae,Montana
+Montana carpetana,species,Insecta,Tettigoniidae,Montana
+Montana decticiformis,species,Insecta,Tettigoniidae,Montana
+Montana eversmanni,species,Insecta,Tettigoniidae,Montana
+Montana macedonica,species,Insecta,Tettigoniidae,Montana
+Montana medvedevi,species,Insecta,Tettigoniidae,Montana
+Montana schereri,species,Insecta,Tettigoniidae,Montana
+Montana striata,species,Insecta,Tettigoniidae,Montana
+Myopsalta wollomombi,species,Insecta,Cicadidae,Myopsalta
+Nahlaksia suphattra,species,Insecta,Tettigoniidae,Nahlaksia
+Neoconocephalus gladiator,species,Insecta,Tettigoniidae,Neoconocephalus
+Neophisis longipennis,species,Insecta,Tettigoniidae,Neophisis
+Neophisis montealegrei,species,Insecta,Tettigoniidae,Neophisis
+Neophisis siamensis,species,Insecta,Tettigoniidae,Neophisis
+Nesosydne argyroxiphium,species,Insecta,Delphacidae,Nesosydne
+Nesosydne chambersi,species,Insecta,Delphacidae,Nesosydne
+Nesosydne ipomoeicola,species,Insecta,Delphacidae,Nesosydne
+Nesosydne koae,species,Insecta,Delphacidae,Nesosydne
+Nesosydne raillardiae,species,Insecta,Delphacidae,Nesosydne
+Nesosydne rubescens,species,Insecta,Delphacidae,Nesosydne
+Nesosydne umbratica,species,Insecta,Delphacidae,Nesosydne
+Nesothoe munroi,species,Insecta,Delphacidae,Nesothoe
+Nisitrus insignis,species,Insecta,Gryllidae,Nisitrus
+Ochrilidia socotrae,species,Insecta,Acrididae,Ochrilidia
+Odontura brevis,species,Insecta,Tettigoniidae,Odontura
+Odontura liouvillii,species,Insecta,Tettigoniidae,Odontura
+Oecanthus brevicauda,species,Insecta,Oecanthidae,Oecanthus
+Oecanthus turanicus,species,Insecta,Oecanthidae,Oecanthus
+Okanagana fratercula,species,Insecta,Cicadidae,Okanagana
+Okanagana schaefferi,species,Insecta,Cicadidae,Okanagana
+Okanagana sugdeni,species,Insecta,Cicadidae,Okanagana
+Oliarus filicicola,species,Insecta,Cixiidae,Oliarus
+Oliarus kaonohi,species,Insecta,Cixiidae,Oliarus
+Oliarus lorettae,species,Insecta,Cixiidae,Oliarus
+Oliarus polyphemus,species,Insecta,Cixiidae,Oliarus
+Omocestus femoralis,species,Insecta,Acrididae,Omocestus
+Omocestus minutissimus,species,Insecta,Acrididae,Omocestus
+Omocestus panteli,species,Insecta,Acrididae,Omocestus
+Omocestus uhagonii,species,Insecta,Acrididae,Omocestus
+Onconotus laxmanni,species,Insecta,Tettigoniidae,Onconotus
+Ornebius bioculatus,species,Insecta,Mogoplistidae,Ornebius
+Ornebius insculptus,species,Insecta,Mogoplistidae,Ornebius
+Ornebius pullus,species,Insecta,Mogoplistidae,Ornebius
+Ornebius rufonigrus,species,Insecta,Mogoplistidae,Ornebius
+Ornebius tampines,species,Insecta,Mogoplistidae,Ornebius
+Orthelimaea volsella,species,Insecta,Tettigoniidae,Orthelimaea
+Pachytrachis tumidus,species,Insecta,Tettigoniidae,Pachytrachis
+Pamphagus sardeus,species,Insecta,Pamphagidae,Pamphagus
+Paraducetia cruciata,species,Insecta,Tettigoniidae,Paraducetia
+Paragonista hyalina,species,Insecta,Acrididae,Paragonista
+Paragraecia temasek,species,Insecta,Tettigoniidae,Paragraecia
+Parapholidoptera grandis,species,Insecta,Tettigoniidae,Parapholidoptera
+Parapholidoptera spinulosa,species,Insecta,Tettigoniidae,Parapholidoptera
+Parnassiana menalon,species,Insecta,Tettigoniidae,Parnassiana
+Parnassiana nigromarginata,species,Insecta,Tettigoniidae,Parnassiana
+Parnassiana panaetolikon,species,Insecta,Tettigoniidae,Parnassiana
+Parnassiana parnon,species,Insecta,Tettigoniidae,Parnassiana
+Peracca conspicuithorax,species,Insecta,Tettigoniidae,Peracca
+Peracca macritchiensis,species,Insecta,Tettigoniidae,Peracca
+Perkinsiella saccharicida,species,Insecta,Delphacidae,Perkinsiella
+Pezodrymadusa konowi,species,Insecta,Tettigoniidae,Pezodrymadusa
+Phaneroptera brevis,species,Insecta,Tettigoniidae,Phaneroptera
+Phaneroptera gracilis,species,Insecta,Tettigoniidae,Phaneroptera
+Phaulula malayica,species,Insecta,Tettigoniidae,Phaulula
+Pholidoptera brevipes,species,Insecta,Tettigoniidae,Pholidoptera
+Pholidoptera ebneri,species,Insecta,Tettigoniidae,Pholidoptera
+Pholidoptera pustulipes,species,Insecta,Tettigoniidae,Pholidoptera
+Phonochorion uvarovi,species,Insecta,Tettigoniidae,Phonochorion
+Phyllomimus truncatus,species,Insecta,Tettigoniidae,Phyllomimus
+Platycleis concii,species,Insecta,Tettigoniidae,Platycleis
+Poecilimon albolineatus,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon celebi,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon doga,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon ege,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon erimanthos,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon flavescens,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon fussii,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon haydari,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon heinrichi,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon helleri,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon isopterus,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon isozonatus,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon karakushi,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon kutahiensis,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon laevissimus,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon ledereri,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon marmaraensis,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon miramae,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon obtusicercus,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon pechevi,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon pliginskii,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon roseoviridis,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon scythicus,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon serratus,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon similis,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon soulion,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon unispinosus,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon werneri,species,Insecta,Tettigoniidae,Poecilimon
+Poecilimon zonatus,species,Insecta,Tettigoniidae,Poecilimon
+Polionemobius taprobanense,species,Insecta,Trigonidiidae,Polionemobius
+Polysarcus zacharovi,species,Insecta,Tettigoniidae,Polysarcus
+Prionacris cantans,species,Insecta,Romaleidae,Prionacris
+Prionotropis appula,species,Insecta,Pamphagidae,Prionotropis
+Prionotropis flexuosa,species,Insecta,Pamphagidae,Prionotropis
+Promeca fuscescens,species,Insecta,Tettigoniidae,Promeca
+Psalmatophanes barretoi,species,Insecta,Tettigoniidae,Psalmatophanes
+Psorodonotus caucasicus,species,Insecta,Tettigoniidae,Psorodonotus
+Psorodonotus ebneri,species,Insecta,Tettigoniidae,Psorodonotus
+Psorodonotus fieberi,species,Insecta,Tettigoniidae,Psorodonotus
+Psorodonotus venosus,species,Insecta,Tettigoniidae,Psorodonotus
+Psyrana tigrina,species,Insecta,Tettigoniidae,Psyrana
+Pterolepis cordubensis,species,Insecta,Tettigoniidae,Pterolepis
+Pterolepis grallata,species,Insecta,Tettigoniidae,Pterolepis
+Pteronemobius occidentalis,species,Insecta,Trigonidiidae,Pteronemobius
+Pycnogaster gaditana,species,Insecta,Tettigoniidae,Pycnogaster
+Pycnogaster valentini,species,Insecta,Tettigoniidae,Pycnogaster
+Ramburiella bolivari,species,Insecta,Acrididae,Ramburiella
+Rhacocleis derrai,species,Insecta,Tettigoniidae,Rhacocleis
+Rhacocleis distinguenda,species,Insecta,Tettigoniidae,Rhacocleis
+Rhacocleis graeca,species,Insecta,Tettigoniidae,Rhacocleis
+Rhacocleis werneri,species,Insecta,Tettigoniidae,Rhacocleis
+Roeseliana oporina,species,Insecta,Tettigoniidae,Roeseliana
+Sacculiphallus punctatus,species,Insecta,Tettigoniidae,Sacculiphallus
+Salomona borneensis,species,Insecta,Tettigoniidae,Salomona
+Salomona maculifrons,species,Insecta,Tettigoniidae,Salomona
+Satizabalus sodalis,species,Insecta,Tettigoniidae,Satizabalus
+Scintharista notabilis,species,Insecta,Acrididae,Scintharista
+Sciobia caliendra,species,Insecta,Gryllidae,Sciobia
+Simulium ornatum,species,Insecta,Simuliidae,Simulium
+Sphingonotus ganglbaueri,species,Insecta,Acrididae,Sphingonotus
+Sphingonotus insularis,species,Insecta,Acrididae,Sphingonotus
+Sporadiana sporadarum,species,Insecta,Tettigoniidae,Sporadiana
+Squamiana kurmana,species,Insecta,Tettigoniidae,Squamiana
+Stenobothrus clavatus,species,Insecta,Acrididae,Stenobothrus
+Stenohippus socotranus,species,Insecta,Acrididae,Stenohippus
+Steropleurus flavovittatus,species,Insecta,Tettigoniidae,Steropleurus
+Steropleurus recticarinatus,species,Insecta,Tettigoniidae,Steropleurus
+Stictophaula armata,species,Insecta,Tettigoniidae,Stictophaula
+Syndelphax disonymus,species,Insecta,Delphacidae,Syndelphax
+Talainga chinensis,species,Insecta,Cicadidae,Talainga
+Tarophagus colocasiae,species,Insecta,Delphacidae,Tarophagus
+Tettigonia armeniaca,species,Insecta,Tettigoniidae,Tettigonia
+Tettigonia balcanica,species,Insecta,Tettigoniidae,Tettigonia
+Toya dryope,species,Insecta,Delphacidae,Toya
+Truxalis siamensis,species,Insecta,Acrididae,Truxalis
+Trypocopris vernalis,species,Insecta,Geotrupidae,Trypocopris
+Uromenus annae,species,Insecta,Tettigoniidae,Uromenus
+Uromenus finoti,species,Insecta,Tettigoniidae,Uromenus
+Uromenus galvagnii,species,Insecta,Tettigoniidae,Uromenus
+Uromenus innocentii,species,Insecta,Tettigoniidae,Uromenus
+Uromenus robustus,species,Insecta,Tettigoniidae,Uromenus
+Uromenus tobboganensis,species,Insecta,Tettigoniidae,Uromenus
+Uvarovistia satunini,species,Insecta,Tettigoniidae,Uvarovistia
+Varitrella bakeri,species,Insecta,Gryllidae,Varitrella
+Viriacca insularis,species,Insecta,Tettigoniidae,Viriacca
+Viriacca modesta,species,Insecta,Tettigoniidae,Viriacca
+Viriacca viridis,species,Insecta,Tettigoniidae,Viriacca
+Xerohippus occidentalis,species,Insecta,Acrididae,Xerohippus
+Xiphidiopsis dicera,species,Insecta,Tettigoniidae,Xiphidiopsis
+Xylotrupes lorquini,species,Insecta,Scarabaeidae,Xylotrupes
+Zeuneriana amplipennis,species,Insecta,Tettigoniidae,Zeuneriana
+Zulpha perlaria,species,Insecta,Tettigoniidae,Zulpha
+Alexandromys oeconomus,species,Mammalia,Cricetidae,Alexandromys
+Bos frontalis,species,Mammalia,Bovidae,Bos
+Bos mutus,species,Mammalia,Bovidae,Bos
+Bubalus quarlesi,species,Mammalia,Bovidae,Bubalus
+Caracal aurata,species,Mammalia,Felidae,Caracal
+Cercopithecus hamlyni,species,Mammalia,Cercopithecidae,Cercopithecus
+Clethrionomys rutilus,species,Mammalia,Cricetidae,Clethrionomys
+Craseomys rufocanus,species,Mammalia,Cricetidae,Craseomys
+Crocidura leucodon,species,Mammalia,Soricidae,Crocidura
+Elaphodus cephalophus,species,Mammalia,Cervidae,Elaphodus
+Galictis vittata,species,Mammalia,Mustelidae,Galictis
+Giraffa camelopardalis,species,Mammalia,Giraffidae,Giraffa
+Microtus subterraneus,species,Mammalia,Cricetidae,Microtus
+Nycticebus coucang,species,Mammalia,Lorisidae,Nycticebus
+Otocolobus manul,species,Mammalia,Felidae,Otocolobus
+Phodopus sungorus,species,Mammalia,Cricetidae,Phodopus
+Saiga tatarica,species,Mammalia,Bovidae,Saiga
+Leucochloridium paradoxum,species,Trematoda,Leucochloridiidae,Leucochloridium
+
+# Perch 2.0: FSD50K sound events
+Accelerating_and_revving_and_vroom,sound_class,Anthropogenic,,
+Car_passing_by,sound_class,Anthropogenic,,
+Chink_and_clink,sound_class,Anthropogenic,,
+Crack,sound_class,Anthropogenic,,
+Domestic_sounds_and_home_sounds,sound_class,Anthropogenic,,
+Door,sound_class,Anthropogenic,,
+Engine_starting,sound_class,Anthropogenic,,
+Fill_(with_liquid),sound_class,Anthropogenic,,
+Fixed-wing_aircraft_and_airplane,sound_class,Anthropogenic,,
+Glass,sound_class,Anthropogenic,,
+Idling,sound_class,Anthropogenic,,
+Liquid,sound_class,Anthropogenic,,
+Mechanisms,sound_class,Anthropogenic,,
+Pour,sound_class,Anthropogenic,,
+Slam,sound_class,Anthropogenic,,
+Splash_and_splatter,sound_class,Anthropogenic,,
+Squeak,sound_class,Anthropogenic,,
+Tap,sound_class,Anthropogenic,,
+Thump_and_thud,sound_class,Anthropogenic,,
+Tick,sound_class,Anthropogenic,,
+Tick-tock,sound_class,Anthropogenic,,
+Tools,sound_class,Anthropogenic,,
+Trickle_and_dribble,sound_class,Anthropogenic,,
+Typing,sound_class,Anthropogenic,,
+Vehicle,sound_class,Anthropogenic,,
+Whoosh_and_swoosh_and_swish,sound_class,Anthropogenic,,
+Wood,sound_class,Anthropogenic,,
+Crackle,sound_class,Geophony,,
+Gurgling,sound_class,Geophony,,
+Ocean,sound_class,Geophony,,
+Raindrop,sound_class,Geophony,,
+Thunderstorm,sound_class,Geophony,,
+Water,sound_class,Geophony,,
+Hands,sound_class,Human,,
+Human_group_actions,sound_class,Human,,
+Human_voice,sound_class,Human,,
+Respiratory_sounds,sound_class,Human,,
+Speech_synthesizer,sound_class,Human,,
+Chime,sound_class,Music,,
+Mallet_percussion,sound_class,Music,,
+Musical_instrument,sound_class,Music,,
+Strum,sound_class,Music,,
+Animal,sound_class,Soundscape,,
+Bark,sound_class,Soundscape,,
+Buzz,sound_class,Soundscape,,
+Cat,sound_class,Soundscape,,
+Chicken_and_rooster,sound_class,Soundscape,,
+Chirp_and_tweet,sound_class,Soundscape,,
+Cricket,sound_class,Soundscape,,
+Crow,sound_class,Soundscape,,
+Crumpling_and_crinkling,sound_class,Soundscape,,
+Crushing,sound_class,Soundscape,,
+Domestic_animals_and_pets,sound_class,Soundscape,,
+Fowl,sound_class,Soundscape,,
+Frog,sound_class,Soundscape,,
+Growling,sound_class,Soundscape,,
+Gull_and_seagull,sound_class,Soundscape,,
+Hiss,sound_class,Soundscape,,
+Insect,sound_class,Soundscape,,
+Meow,sound_class,Soundscape,,
+Purr,sound_class,Soundscape,,
+Rattle,sound_class,Soundscape,,
+Screech,sound_class,Soundscape,,
+Tearing,sound_class,Soundscape,,
+Wild_animals,sound_class,Soundscape,,

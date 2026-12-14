@@ -32,6 +32,7 @@ from ..domain.detection_store import write_detections_csv
 from ._analysis_helpers import list_audio_files, write_species_list_files
 from .birdnet_errors import session_log_path
 from .campaign_detections import CampaignDetections
+from .species_taxa import read_list_names
 
 if TYPE_CHECKING:
     from birdnet import AcousticFilePredictionResult, AcousticPredictionSession, AcousticProgressStats
@@ -113,7 +114,7 @@ class CampaignAnalysis:
         resolved = species_filter.resolve(
             files,
             self._runner.taxonomy.region_species_scientific,
-            resolve_names=self._runner._resolve_list_names,
+            resolve_names=read_list_names,
         )
         write_species_list_files(self._campaign.folder, resolved.per_week_allowed, resolved.must_haves)
         return resolved

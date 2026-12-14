@@ -233,8 +233,7 @@ class BaseAnalysisRunner(ABC):
 
         Canonicalised here rather than in TaxonomyServices because a runner
         may override _model_classes with a label set that never passes
-        through it. It classifies a filter drop and it settles how a
-        species-list line is read, and both compare against canonical names.
+        through it, and a filter drop is classified by its canonical name.
         """
         return canonical_set(self._model_classes())
 
@@ -246,35 +245,6 @@ class BaseAnalysisRunner(ABC):
         labels while emitting its own, wider set of classes.
         """
         return self.taxonomy.known_species_scientific()
-
-    def _resolve_list_names(self, lines: frozenset[str]) -> frozenset[str]:
-        """The domain's ResolveNames port for this runner.
-
-        Reads each line the way this engine spells a list entry, then
-        canonicalises it. Both sides of the comparison are canonical, so a
-        name typed under either BirdNET generation matches whichever model
-        runs without the set having to carry every spelling.
-        """
-        known = self._known_output_species()
-        return canonical_set(self._read_list_entry(line, known) for line in lines)
-
-    @staticmethod
-    def _read_list_entry(line: str, known: AbstractSet[str]) -> str:
-        """Read one line of a user's species list as a name this model emits.
-
-        A line that already names one of the model's classes is that class,
-        which is what keeps Perch's underscored sound events ('Acoustic_guitar')
-        whole. Anything else came from a BirdNET species list, which spells one
-        entry 'Scientific_Common', and loses its common-name half. That is also
-        the right reading for a typo.
-
-        One rule for every engine rather than one per engine: a line without an
-        underscore splits to itself, so the two branches can only disagree
-        about an underscored line, which is exactly what the axis settles.
-
-        known is _known_output_species(), built once per list by the caller.
-        """
-        return line if line in known else line.split("_", 1)[0].strip()
 
     @abstractmethod
     def _load_model(self) -> AcousticModel:

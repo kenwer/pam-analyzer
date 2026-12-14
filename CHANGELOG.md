@@ -1,6 +1,5 @@
 # Changelog
 
-
 ## Unreleased
 ### Changed
 - The BirdNET tab is now called Models, and the Examine tab is now called Detections.
@@ -8,6 +7,7 @@
 - Analysis no longer limits a window to its 50 highest-scoring species.
 - Location mode for BirdNET v3.0 and Perch uses the BirdNET geo model 4.0.
 - Species names follow BirdNET+ Taxonomy v0.6.
+- Perch and BirdNET v2.4 sounds that BirdNET+ Taxonomy lists, such as Acoustic guitar, use its names.
 - [Dev] To save RAM, analysis collects results one file at a time.
 - [Dev] Upgrade dependencies.
 - [Dev] birdnet's log records go to the app log.

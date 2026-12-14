@@ -6,14 +6,16 @@ import pytest
 
 from pam_analyzer.infrastructure.species_names import (
     _load_map,
-    _parse_tsv,
+    _parse_csv,
     canonical,
     canonical_set,
 )
 
+_HEADER = "superseded_name,canonical_name\n"
+
 
 def test_parse_skips_comments_and_blank_lines():
-    assert _parse_tsv("# header\n\nAccipiter gentilis\tAstur gentilis\n") == {
+    assert _parse_csv("# header\n\n" + _HEADER + "Accipiter gentilis,Astur gentilis\n") == {
         "Accipiter gentilis": "Astur gentilis"
     }
 
@@ -21,15 +23,16 @@ def test_parse_skips_comments_and_blank_lines():
 @pytest.mark.parametrize(
     "text, match",
     [
-        ("one-column\n", "2 tab-separated columns"),
-        ("a\tb\tc\n", "2 tab-separated columns"),
-        ("Accipiter gentilis\tAstur gentilis\nAccipiter gentilis\tOther\n", "conflicting alias"),
-        ("A one\tB two\nB two\tC three\n", "both a superseded and a canonical spelling"),
+        ("Accipiter gentilis,Astur gentilis\n", "expected the columns"),
+        (_HEADER + "one-column\n", "expected 2 columns"),
+        (_HEADER + "a,b,c\n", "expected 2 columns"),
+        (_HEADER + "Accipiter gentilis,Astur gentilis\nAccipiter gentilis,Other\n", "conflicting alias"),
+        (_HEADER + "A one,B two\nB two,C three\n", "both a superseded and a canonical spelling"),
     ],
 )
 def test_parse_rejects_malformed_rows(text, match):
     with pytest.raises(ValueError, match=match):
-        _parse_tsv(text)
+        _parse_csv(text)
 
 
 @pytest.mark.parametrize(
@@ -37,9 +40,10 @@ def test_parse_rejects_malformed_rows(text, match):
     [
         ("Accipiter gentilis", "Astur gentilis"),
         ("Astur gentilis", "Astur gentilis"),
-        ("Acoustic_guitar", "Acoustic_guitar"),
+        ("Acoustic_guitar", "Acoustic guitar"),
+        ("Car_passing_by", "Car_passing_by"),
     ],
-    ids=["superseded", "current", "unknown"],
+    ids=["superseded", "current", "bridged-sound", "unknown"],
 )
 def test_canonical_rewrites_only_superseded_spellings(name, expected):
     assert canonical(name) == expected
