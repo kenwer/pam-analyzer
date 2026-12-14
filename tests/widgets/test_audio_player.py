@@ -7,6 +7,7 @@ that window is where the panel went wrong.
 """
 
 from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QFont
 from PySide6.QtMultimedia import QMediaPlayer
 
 from pam_analyzer.widgets.audio_player import AudioPlayerPanel
@@ -183,3 +184,11 @@ def test_changing_the_padding_after_a_seek_plays_on(qtbot, monkeypatch):
     panel.setPadding(1.0, 1.0)
 
     assert not panel._stop_timer.isActive()
+
+
+def test_the_time_label_uses_tabular_digits(qtbot):
+    panel = AudioPlayerPanel()
+    qtbot.addWidget(panel)
+    font = panel._time_label.font()
+    assert font.featureValue(QFont.Tag("tnum")) == 1
+    assert font.pixelSize() == 10

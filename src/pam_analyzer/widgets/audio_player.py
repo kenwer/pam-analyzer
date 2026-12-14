@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QTimer, QUrl, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QGridLayout,
@@ -372,7 +373,11 @@ class AudioPlayerPanel(QWidget):
         self.output_menu.outputDisconnected.connect(self._on_output_disconnected)
 
         self._time_label = QLabel("0:00 / 0:00")
-        self._time_label.setStyleSheet("font-size: 10px;")
+        # Tabular digits keep the label from jittering while the position counts up.
+        time_font = QFont(self._time_label.font())
+        time_font.setPixelSize(10)
+        time_font.setFeature(QFont.Tag("tnum"), 1)
+        self._time_label.setFont(time_font)
 
         # Each layout joins its parent before anything is added to it. A
         # parentless layout keeps its contents as Python-owned references,
