@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QNativeGestureEvent, QPainter, QPalette, QPen
+from PySide6.QtGui import QColor, QNativeGestureEvent, QPainter, QPaintEvent, QPalette, QPen
 from PySide6.QtWidgets import QScrollBar, QToolTip, QWidget
 
 from .mark import Mark
@@ -98,6 +98,7 @@ class SpectrogramWidget(QWidget):
         self._dragging = False
         self._detection = DetectionRegion(0.0, 0.0)
         self._context_detections: list[DetectionRegion] = []
+        self._marks = self._sorted_marks()
 
         self._source = SpectrogramSource(self)
         self._source.opened.connect(self._on_opened)
@@ -139,6 +140,7 @@ class SpectrogramWidget(QWidget):
 
     def update_context_detections(self, context_detections: list[DetectionRegion]) -> None:
         self._context_detections = list(context_detections)
+        self._marks = self._sorted_marks()
         self.update()
 
     def set_position(self, seconds: float) -> None:
@@ -173,9 +175,10 @@ class SpectrogramWidget(QWidget):
     def _store_detections(self, detection: DetectionRegion, context_detections: list[DetectionRegion] | None) -> None:
         self._detection = detection
         self._context_detections = list(context_detections or [])
+        self._marks = self._sorted_marks()
         self._position_s = 0.0
 
-    def _marks(self) -> list[Mark]:
+    def _sorted_marks(self) -> list[Mark]:
         """Every detection in paint order: other species, then this species, each by rising confidence."""
         species = self._detection.species
 
@@ -328,7 +331,7 @@ class SpectrogramWidget(QWidget):
         if self._dragging:
             self.seeking.emit(self._position_s)
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         source = self._source
         tiles = source.tiles
@@ -346,7 +349,11 @@ class SpectrogramWidget(QWidget):
         if tile is not None:
             self._draw_tile(painter, plot, tile)
 
-        marks = self._marks()
+        # Only what reaches into the repainted area, so a moving marker repaints its strip without the rest
+        dirty = QRectF(event.rect())
+        # A pixel either side catches the marks too short to show, which are drawn a pixel wide
+        start_s, end_s = self._time_at(dirty.left() - 1), self._time_at(dirty.right() + 1)
+        marks = [mark for mark in self._marks if mark.end_s >= start_s and mark.start_s <= end_s]
         painter.setClipRect(plot)
         for mark in marks:
             self._fill_span(painter, plot, mark, mark.faint())
@@ -355,8 +362,9 @@ class SpectrogramWidget(QWidget):
         painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
         painter.setClipping(False)
 
-        self._draw_lane(painter, plot, marks)
-        self._draw_axes(painter, plot, tiles.info.max_hz / 1000)
+        if not plot.contains(dirty):
+            self._draw_lane(painter, plot, marks)
+            self._draw_axes(painter, plot, tiles.info.max_hz / 1000)
         painter.end()
 
     def _draw_tile(self, painter: QPainter, plot: QRectF, tile: Tile) -> None:

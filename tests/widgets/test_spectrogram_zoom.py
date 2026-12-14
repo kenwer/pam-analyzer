@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QImage, QWheelEvent
+from PySide6.QtGui import QColor, QImage, QRegion, QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 from pam_analyzer.infrastructure import audio_io
@@ -92,6 +92,35 @@ def test_moving_the_marker_repaints_only_its_old_and_new_place(widget, monkeypat
 
     assert len(repainted) == 2
     assert all(rect.width() <= 6 for rect in repainted)
+
+
+def _painted(widget: SpectrogramWidget, image: QImage | None = None, region: QRegion | None = None) -> QImage:
+    if image is None:
+        image = QImage(widget.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+    # render() puts the region's top left at the target offset, so a strip keeps its place
+    region = QRegion() if region is None else region
+    widget.render(image, region.boundingRect().topLeft(), region)
+    return image
+
+
+def _pixels(image: QImage) -> np.ndarray:
+    return np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine())
+
+
+def test_moving_the_marker_by_strips_paints_what_a_full_repaint_does(widget, monkeypatch):
+    widget.set_position(30.0)
+    image = _painted(widget)
+    strips = []
+    monkeypatch.setattr(widget, "update", strips.append)
+
+    widget.set_position(30.5)
+    for strip in strips:
+        _painted(widget, image, QRegion(strip))
+
+    # Smooth scaling rounds a level apart at the edge of a clip, which no eye sees
+    difference = np.abs(_pixels(image).astype(int) - _pixels(_painted(widget)).astype(int))
+    assert difference.max() <= 1
 
 
 def test_a_click_seeks_to_the_time_under_it(widget, qtbot):

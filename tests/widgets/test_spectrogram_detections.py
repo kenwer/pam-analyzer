@@ -37,7 +37,7 @@ def widget(qtbot, tmp_path):
 
 
 def test_marks_put_this_species_over_others_and_the_selection_last(widget):
-    marks = widget._marks()
+    marks = widget._marks
 
     assert [(mark.start_s, mark.color) for mark in marks] == [
         (40.0, _CONTEXT_COLOR),
@@ -48,7 +48,7 @@ def test_marks_put_this_species_over_others_and_the_selection_last(widget):
 
 
 def test_mark_strength_rises_with_confidence(widget):
-    strengths = {mark.start_s: mark.strength for mark in widget._marks()}
+    strengths = {mark.start_s: mark.strength for mark in widget._marks}
 
     assert strengths[50.0] == pytest.approx(_MIN_MARK_STRENGTH)
     assert strengths[40.0] < strengths[10.0] < strengths[30.0] == 1.0
@@ -57,7 +57,7 @@ def test_mark_strength_rises_with_confidence(widget):
 def test_without_a_species_context_detections_paint_by_confidence_alone(widget):
     widget.set_detection(DetectionRegion(30.0, 33.0), context_detections=_CONTEXT)
 
-    assert [mark.start_s for mark in widget._marks()] == [50.0, 40.0, 10.0, 30.0]
+    assert [mark.start_s for mark in widget._marks] == [50.0, 40.0, 10.0, 30.0]
 
 
 def test_blended_mark_ends_at_the_background_and_the_color():
