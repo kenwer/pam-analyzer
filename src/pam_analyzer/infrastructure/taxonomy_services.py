@@ -109,10 +109,6 @@ class TaxonomyServices(ABC):
         is consumed, never its common names.
         """
 
-    def _sound_classes(self) -> frozenset[str]:
-        """Canonical names of classes that are a sound rather than an animal."""
-        return frozenset()
-
     def _label_map(self, lang: str) -> dict[str, str]:
         mapping: dict[str, str] = {}
         for entry in self._label_entries(lang):
@@ -141,9 +137,6 @@ class TaxonomyServices(ABC):
         acoustic model each carry some superseded spellings, and they need not
         be the same ones, so only canonical names on both sides are certain to
         match.
-
-        Sound classes are allowed everywhere. They do not depend on location,
-        and the geo model 4.0 has no entry for them.
         """
         result = self._geo_model.predict(
             float(lat),
@@ -151,7 +144,7 @@ class TaxonomyServices(ABC):
             week=(None if week == -1 else week),
             min_confidence=self.geo_min_confidence,
         )
-        return canonical_set(split_sci_common(name)[0] for name in result.to_set()) | self._sound_classes()
+        return canonical_set(split_sci_common(name)[0] for name in result.to_set())
 
     def known_species_scientific(self) -> frozenset[str]:
         """Every scientific name on this model's label axis, ignoring region.

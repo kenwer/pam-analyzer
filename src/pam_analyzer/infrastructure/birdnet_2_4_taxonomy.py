@@ -15,11 +15,7 @@ from .taxonomy_services import TaxonomyServices
 
 
 class _Taxonomy(TaxonomyServices):
-    """BirdNET v2.4, whose common names come from a reference taxonomy.
-
-    Its geo model lists its own sound classes, so they already reach the
-    allow-list and _sound_classes stays empty.
-    """
+    """BirdNET v2.4, whose common names come from a reference taxonomy."""
 
     def __init__(self, names_from: TaxonomyServices) -> None:
         super().__init__()

@@ -24,7 +24,7 @@ def test_perch_reports_its_own_axis_not_the_borrowed_v3_one() -> None:
     model emits thousands of classes v3.0 has no name for. Reporting v3.0's
     axis here would file every one of them as a name the model cannot emit.
     """
-    axis = PerchRunner()._known_output_species()
+    axis = PerchRunner().known_output_species
 
     assert "Car_passing_by" in axis
     assert "Macaca mulatta" in axis
@@ -34,8 +34,8 @@ def test_perch_reports_its_own_axis_not_the_borrowed_v3_one() -> None:
 
 @pytest.mark.slow
 def test_a_birdnet_runner_reports_its_own_taxonomy() -> None:
-    assert Birdnet30Runner()._known_output_species() == Birdnet30Runner().taxonomy.known_species_scientific()
-    assert "Car_passing_by" not in Birdnet30Runner()._known_output_species()
+    assert Birdnet30Runner().known_output_species == Birdnet30Runner().taxonomy.known_species_scientific()
+    assert "Car_passing_by" not in Birdnet30Runner().known_output_species
 
 
 @pytest.mark.slow
@@ -47,8 +47,8 @@ def test_the_two_birdnet_generations_report_different_axes() -> None:
     Abeillia abeillei is a species v3.0 added outright, so it still tells
     the axes apart.
     """
-    v3 = Birdnet30Runner()._known_output_species()
-    v2 = Birdnet24Runner()._known_output_species()
+    v3 = Birdnet30Runner().known_output_species
+    v2 = Birdnet24Runner().known_output_species
 
     assert v3 != v2
     assert "Astur gentilis" in v3
@@ -77,7 +77,7 @@ def test_perch_does_not_hand_out_the_label_set_the_model_holds() -> None:
     """
     from pam_analyzer.infrastructure import perch_onnx
 
-    axis = PerchRunner()._known_output_species()
+    axis = PerchRunner().known_output_species
 
     assert axis is not perch_onnx.labels()
     assert not hasattr(axis, "add"), "a mutable axis invites exactly that mistake"
@@ -91,6 +91,6 @@ def test_perch_classes_are_canonicalised_through_the_base_accessor() -> None:
     """
     runner = PerchRunner()
 
-    assert "Acoustic guitar" in runner._known_output_species()
-    assert "Acoustic_guitar" not in runner._known_output_species()
-    assert runner._known_output_species() == canonical_set(runner._model_classes())
+    assert "Acoustic guitar" in runner.known_output_species
+    assert "Acoustic_guitar" not in runner.known_output_species
+    assert runner.known_output_species == canonical_set(runner._model_classes())

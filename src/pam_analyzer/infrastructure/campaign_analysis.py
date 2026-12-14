@@ -75,7 +75,7 @@ class CampaignAnalysis:
         detections = CampaignDetections(
             self._campaign,
             resolved,
-            known_species=self._runner._known_output_species(),
+            known_species=self._runner.known_output_species,
             preferred_lang_map=self._runner.taxonomy.locale_label_map(self._preferred_lang),
             min_conf=self._settings.min_conf,
             model_key=self._runner.model_key,
@@ -113,7 +113,7 @@ class CampaignAnalysis:
         )
         resolved = species_filter.resolve(
             files,
-            self._runner.taxonomy.region_species_scientific,
+            self._runner.region_species,
             resolve_names=read_list_names,
         )
         write_species_list_files(self._campaign.folder, resolved.per_week_allowed, resolved.must_haves)

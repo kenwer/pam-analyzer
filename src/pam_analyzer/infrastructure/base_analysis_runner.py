@@ -18,6 +18,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -37,6 +38,7 @@ from .campaign_detections import ParsedRow
 from .http_download import DownloadError
 from .model_store import ModelPackage
 from .species_names import canonical_set
+from .species_taxa import sound_classes
 from .taxonomy_services import TaxonomyServices, normalize_lang_code, split_sci_common
 
 if TYPE_CHECKING:
@@ -94,6 +96,22 @@ class BaseAnalysisRunner(ABC):
 
     def available_locales(self) -> list[str]:
         return list(self.taxonomy.available_locales())
+
+    def region_species(self, lat: float, lon: float, week: int) -> frozenset[str]:
+        """The domain's RegionSpecies port for this runner.
+
+        Sound classes are allowed everywhere. They do not depend on location,
+        and the geo models have no usable score for them.
+        """
+        return self.taxonomy.region_species_scientific(lat, lon, week) | self._sound_classes()
+
+    def _sound_classes(self) -> frozenset[str]:
+        """The classes this model emits that are a sound rather than an animal.
+
+        Read from the model's own classes, as Perch emits dozens of sounds
+        that the taxonomy it borrows does not have.
+        """
+        return sound_classes().intersection(self.known_output_species)
 
     def run(
         self,
@@ -228,12 +246,15 @@ class BaseAnalysisRunner(ABC):
             **self._scoring_options(settings),
         )
 
-    def _known_output_species(self) -> AbstractSet[str]:
+    @cached_property
+    def known_output_species(self) -> frozenset[str]:
         """Every canonical species name this runner's model can emit.
 
         Canonicalised here rather than in TaxonomyServices because a runner
         may override _model_classes with a label set that never passes
         through it, and a filter drop is classified by its canonical name.
+        Cached, as a run asks once per week and per campaign, and each build
+        is a pass over every model class.
         """
         return canonical_set(self._model_classes())
 

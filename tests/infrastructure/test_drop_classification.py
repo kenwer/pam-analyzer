@@ -72,7 +72,7 @@ class _AxisStubRunner(BaseAnalysisRunner):
     def __init__(self, folder: Path, names: list[str]) -> None:
         self._rows = [{"input": str(folder / "a.wav"), "species_name": name} for name in names]
 
-    def _known_output_species(self) -> frozenset[str]:
+    def _model_classes(self) -> frozenset[str]:
         return _OWN_AXIS
 
     def _load_model(self) -> Any:

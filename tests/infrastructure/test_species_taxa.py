@@ -39,11 +39,11 @@ def test_the_table_lists_exactly_the_classes_perch_emits():
     """When it fails, regenerate the table with scripts/build_species_tables.py."""
     runner = PerchRunner()
 
-    assert _model_names(runner.model_info.name) == runner._known_output_species()
+    assert _model_names(runner.model_info.name) == runner.known_output_species
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("runner", [Birdnet30Runner(), Birdnet24Runner()], ids=["v3.0", "v2.4"])
 def test_the_table_lists_exactly_the_classes_birdnet_emits(runner):
     """When it fails, regenerate the table with scripts/build_species_tables.py."""
-    assert _model_names(runner.model_info.name) == runner._known_output_species()
+    assert _model_names(runner.model_info.name) == runner.known_output_species

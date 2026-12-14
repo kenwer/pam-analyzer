@@ -10,6 +10,7 @@ outcome, instead of discarding them.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Any
 
@@ -236,9 +237,9 @@ class _RowLoopRunner(BaseAnalysisRunner):
     def _load_model(self) -> Any:
         return self.model
 
-    def _known_output_species(self):
+    def _model_classes(self) -> AbstractSet[str]:
         self.known_species_builds += 1
-        return super()._known_output_species()
+        return super()._model_classes()
 
 
 def _known_species_builds(tmp_path: Path, dropped_rows: int, list_lines: int = 1) -> int:

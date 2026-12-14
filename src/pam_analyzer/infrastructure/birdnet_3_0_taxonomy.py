@@ -10,22 +10,15 @@ packages download label_artifacts() too.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from functools import cached_property
 from typing import Any, Final
 
 from . import birdnet_geo_4_0
 from .birdnet_lib_files import labels_artifact
 from .model_store import Artifact
-from .species_names import canonical_set
 from .taxonomy_services import TaxonomyServices
 
 # The version the lib loads and lays out its app-data directory under.
 VERSION: Final = "3.0"
-
-# The taxon_group values BirdNET+ Taxonomy gives classes that are a sound
-# rather than an animal (engine, siren, rain, speech). Read from the raw v3.0
-# label file here and from the taxonomy CSV by scripts/build_species_tables.py.
-SOUND_CLASS_GROUPS = frozenset({"Anthropogenic", "Geophony", "Human", "Music", "Soundscape"})
 
 
 def _downloader():
@@ -63,22 +56,6 @@ class _Taxonomy(TaxonomyServices):
 
     def _load_geo_model(self) -> Any:
         return birdnet_geo_4_0.load()
-
-    @cached_property
-    def _sound_class_names(self) -> frozenset[str]:
-        """Read from the raw label file, the only one that carries taxon_group."""
-        import csv
-
-        downloader = _downloader()
-        downloader.ensure_labels_available()
-        path = downloader._labels_input().path
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            return canonical_set(
-                row["scientific_name"].strip() for row in csv.DictReader(f) if row["taxon_group"] in SOUND_CLASS_GROUPS
-            )
-
-    def _sound_classes(self) -> frozenset[str]:
-        return self._sound_class_names
 
 
 TAXONOMY: TaxonomyServices = _Taxonomy()

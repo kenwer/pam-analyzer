@@ -23,9 +23,12 @@ from typing import Literal
 import pytest
 
 from pam_analyzer.infrastructure import birdnet_2_4_onnx, birdnet_3_0_taxonomy, birdnet_geo_4_0
+from pam_analyzer.infrastructure.birdnet_2_4_runner import Birdnet24Runner
 from pam_analyzer.infrastructure.birdnet_2_4_taxonomy import TAXONOMY as TAXONOMY_V2_4
+from pam_analyzer.infrastructure.birdnet_3_0_runner import Birdnet30Runner
 from pam_analyzer.infrastructure.birdnet_3_0_taxonomy import TAXONOMY as TAXONOMY_V3_0
 from pam_analyzer.infrastructure.perch_onnx import label_set
+from pam_analyzer.infrastructure.perch_runner import PerchRunner
 from pam_analyzer.infrastructure.species_names import canonical
 from pam_analyzer.infrastructure.taxonomy_services import split_sci_common
 
@@ -69,7 +72,7 @@ def test_species_carried_under_two_class_names(labels, expected) -> None:
 
 @pytest.mark.slow
 def test_v3_has_16_sound_classes() -> None:
-    assert len(TAXONOMY_V3_0._sound_classes()) == 16
+    assert len(Birdnet30Runner()._sound_classes()) == 16
 
 
 @pytest.mark.slow
@@ -77,10 +80,62 @@ def test_v3_sound_classes_pass_the_location_filter() -> None:
     """The geo model has no entry for them, so without the union every one
     would be dropped as out-of-region.
     """
-    allowed = TAXONOMY_V3_0.region_species_scientific(48.52, 9.06, 20)
+    runner = Birdnet30Runner()
+    allowed = runner.region_species(48.52, 9.06, 20)
 
     assert {"Siren", "Engine", "Gun", "Music", "Fire"} <= allowed
-    assert TAXONOMY_V3_0._sound_classes() <= allowed
+    assert runner._sound_classes() <= allowed
+
+
+V2_4_SPECIES_THE_TAXONOMY_DOES_NOT_LIST = {
+    "Pachycephala fulvotincta",
+    "Phaeomyias murina",
+    "Trachyphonus purpuratus",
+    "Turdus poliocephalus",
+}
+
+
+@pytest.mark.slow
+def test_v2_4_has_11_sound_classes() -> None:
+    """Five of them are not in the taxonomy and get their group from scripts/species_taxa_supplement.csv."""
+    sound_classes = Birdnet24Runner()._sound_classes()
+
+    assert len(sound_classes) == 11
+    assert {"Dog", "Human vocal", "Noise"} <= sound_classes
+    assert not sound_classes & V2_4_SPECIES_THE_TAXONOMY_DOES_NOT_LIST
+    assert "Gryllus assimilis" not in sound_classes
+
+
+@pytest.mark.slow
+def test_v2_4_sound_classes_pass_the_location_filter() -> None:
+    """Its geo model scores them below 1e-5 here, far under the cut-off."""
+    runner = Birdnet24Runner()
+    allowed = runner.region_species(48.52, 9.06, -1)
+
+    assert {"Human vocal", "Engine", "Dog"} <= allowed
+    assert runner._sound_classes() <= allowed
+    assert not allowed & V2_4_SPECIES_THE_TAXONOMY_DOES_NOT_LIST
+
+
+def test_perch_has_198_sound_classes() -> None:
+    """66 of them are not in the taxonomy and get their group from scripts/species_taxa_supplement.csv."""
+    assert len(PerchRunner()._sound_classes()) == 198
+
+
+@pytest.mark.slow
+def test_perch_sound_classes_pass_the_location_filter() -> None:
+    """Most of them are not in the v3.0 taxonomy Perch borrows for its location filter."""
+    runner = PerchRunner()
+    allowed = runner.region_species(48.52, 9.06, -1)
+
+    assert {"Dog", "Speech", "Rain", "Acoustic guitar", "Car_passing_by"} <= allowed
+    assert runner._sound_classes() <= allowed
+
+
+@pytest.mark.slow
+def test_v2_4_species_the_taxonomy_does_not_list_stay_subject_to_the_location_filter() -> None:
+    """Turdus poliocephalus lives on Pacific islands, New Guinea among them."""
+    assert "Turdus poliocephalus" in TAXONOMY_V2_4.region_species_scientific(-6.0, 147.0, -1)
 
 
 @pytest.mark.slow
