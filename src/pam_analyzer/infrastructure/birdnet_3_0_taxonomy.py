@@ -24,7 +24,7 @@ VERSION: Final = "3.0"
 
 # The taxon_group values BirdNET+ Taxonomy gives classes that are a sound
 # rather than an animal (engine, siren, rain, speech). Read from the raw v3.0
-# label file here and from the taxonomy CSV by scripts/build_species_aliases.py.
+# label file here and from the taxonomy CSV by scripts/build_species_tables.py.
 SOUND_CLASS_GROUPS = frozenset({"Anthropogenic", "Geophony", "Human", "Music", "Soundscape"})
 
 

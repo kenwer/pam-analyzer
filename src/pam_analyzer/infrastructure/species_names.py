@@ -8,7 +8,7 @@ raw labels across those sources is therefore unsound.
 This module defines the one namespace the rest of the app works in: the
 accepted scientific names of a pinned BirdNET+ Taxonomy release. The shipped
 table maps every model label the taxonomy lists as an alias onto its accepted
-name, lumps included, and scripts/build_species_aliases.py regenerates it.
+name, lumps included, and scripts/build_species_tables.py regenerates it.
 Names the taxonomy does not know, such as most of Perch's insects and sound
 events, pass through untouched.
 

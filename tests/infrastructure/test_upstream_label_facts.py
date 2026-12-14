@@ -9,7 +9,7 @@ exactly the event that produced the bug docs/one-species-namespace.md
 describes.
 
 When one of these fails, regenerate the alias table with
-scripts/build_species_aliases.py and update the number here in the same
+scripts/build_species_tables.py and update the number here in the same
 change.
 
 Marked slow like the other tests that reach the model's label files.

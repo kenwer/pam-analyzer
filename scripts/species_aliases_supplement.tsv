@@ -1,5 +1,5 @@
 # Corrections to BirdNET+ Taxonomy's aliases for the labels of the shipped
-# models. scripts/build_species_aliases.py merges these into the alias table,
+# models. scripts/build_species_tables.py merges these into the alias table,
 # and an entry here wins over the taxonomy's own alias for the same label.
 #
 # Format: one entry per line, fields separated by a single tab. Lines starting

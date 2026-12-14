@@ -1,8 +1,8 @@
-"""scripts/build_species_aliases.py derives the alias table from a taxonomy CSV."""
+"""scripts/build_species_tables.py derives the alias table from a taxonomy CSV."""
 
 import pytest
 
-from scripts.build_species_aliases import Bridge, derive_pairs, parse_supplement, parse_taxonomy
+from scripts.build_species_tables import Bridge, derive_pairs, parse_supplement, parse_taxonomy
 
 _HEADER = "scientific_name,taxon_group,scientific_name_aliases,ebird_code\n"
 
