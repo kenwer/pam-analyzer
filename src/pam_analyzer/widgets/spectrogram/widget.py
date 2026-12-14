@@ -1,25 +1,16 @@
 from __future__ import annotations
 
-import dataclasses
-import functools
-import logging
 import math
-import time
-from collections.abc import Iterator
-from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import NamedTuple
 
 import numpy as np
-from PySide6.QtCore import QObject, QRect, Qt, QThread, Signal, Slot
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QToolTip, QWidget
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, Signal, Slot
+from PySide6.QtGui import QColor, QNativeGestureEvent, QPainter, QPalette, QPen
+from PySide6.QtWidgets import QScrollBar, QToolTip, QWidget
 
-from ...infrastructure import audio_io
-
-if TYPE_CHECKING:
-    from scipy.signal import ShortTimeFFT
-
-log = logging.getLogger(__name__)
+from .render import RecordingInfo, Tile
+from .source import SpectrogramSource
+from .time_view import TimeView
 
 # Yellow overlay drawn over the primary detection window.
 _CURRENT_REGION_COLOR = QColor(200, 200, 0, 50)
@@ -30,146 +21,82 @@ _CURSOR_COLOR = QColor(255, 255, 255, 220)
 # Greyed-out text shown when audio loading fails.
 _ERROR_TEXT_COLOR = QColor("#888")
 
-# The colormap spans these levels relative to a full-scale sine, which suit field recorders' noise floors and calls.
-# A fixed scale colors every recording alike.
-_TOP_DBFS = -20.0
-_DYNAMIC_RANGE_DB = 70.0
-
-# Inferno colormap as a 256-entry RGBA lookup table.
-# Generated via `matplotlib.cm.inferno(np.linspace(0, 1, 256))` so we don't pull a ~30MB matplotlib dependency for one constant.
-_INFERNO_RGBA = np.frombuffer(
-    bytes.fromhex(
-        "000003ff000004ff000006ff010007ff010109ff01010bff02010eff020210ff030212ff040314ff040316ff050418ff06041bff07051dff08061fff090621ff0a0723ff0b0726ff0d0828ff0e082aff0f092dff10092fff120a32ff130a34ff140b36ff160b39ff170b3bff190b3eff1a0b40ff1c0c43ff1d0c45ff1f0c47ff200c4aff220b4cff240b4eff260b50ff270b52ff290b54ff2b0a56ff2d0a58ff2e0a5aff300a5cff32095dff34095fff350960ff370961ff390962ff3b0964ff3c0965ff3e0966ff400966ff410967ff430a68ff450a69ff460a69ff480b6aff4a0b6aff4b0c6bff4d0c6bff4f0d6cff500d6cff520e6cff530e6dff550f6dff570f6dff58106dff5a116dff5b116eff5d126eff5f126eff60136eff62146eff63146eff65156eff66156eff68166eff6a176eff6b176eff6d186eff6e186eff70196eff72196dff731a6dff751b6dff761b6dff781c6dff7a1c6dff7b1d6cff7d1d6cff7e1e6cff801f6bff811f6bff83206bff85206aff86216aff88216aff892269ff8b2269ff8d2369ff8e2468ff902468ff912567ff932567ff952666ff962666ff982765ff992864ff9b2864ff9c2963ff9e2963ffa02a62ffa12b61ffa32b61ffa42c60ffa62c5fffa72d5fffa92e5effab2e5dffac2f5cffae305bffaf315bffb1315affb23259ffb43358ffb53357ffb73456ffb83556ffba3655ffbb3754ffbd3753ffbe3852ffbf3951ffc13a50ffc23b4fffc43c4effc53d4dffc73e4cffc83e4bffc93f4affcb4049ffcc4148ffcd4247ffcf4446ffd04544ffd14643ffd24742ffd44841ffd54940ffd64a3fffd74b3effd94d3dffda4e3bffdb4f3affdc5039ffdd5238ffde5337ffdf5436ffe05634ffe25733ffe35832ffe45a31ffe55b30ffe65c2effe65e2dffe75f2cffe8612bffe9622affea6428ffeb6527ffec6726ffed6825ffed6a23ffee6c22ffef6d21fff06f1ffff0701efff1721dfff2741cfff2751afff37719fff37918fff47a16fff57c15fff57e14fff68012fff68111fff78310fff7850efff8870dfff8880cfff88a0bfff98c09fff98e08fff99008fffa9107fffa9306fffa9506fffa9706fffb9906fffb9b06fffb9d06fffb9e07fffba007fffba208fffba40afffba60bfffba80dfffbaa0efffbac10fffbae12fffbb014fffbb116fffbb318fffbb51afffbb71cfffbb91efffabb21fffabd23fffabf25fffac128fff9c32afff9c52cfff9c72ffff8c931fff8cb34fff8cd37fff7cf3afff7d13cfff6d33ffff6d542fff5d745fff5d948fff4db4bfff4dc4ffff3de52fff3e056fff3e259fff2e45dfff2e660fff1e864fff1e968fff1eb6cfff1ed70fff1ee74fff1f079fff1f27dfff2f381fff2f485fff3f689fff4f78dfff5f891fff6fa95fff7fb99fff9fc9dfffafda0fffcfea4ff"
-    ),
-    dtype=np.uint8,
-).reshape(256, 4)
+# Seconds shown either side of a detection when it is selected
+_DETECTION_CONTEXT_S = 5.0
+# How much one wheel notch (120 eighths of a degree) zooms in, as in detectorist
+_WHEEL_ZOOM_STEP = 1.25
+# How far one wheel notch pans, in pixels, for a mouse wheel that reports no pixel delta
+_WHEEL_PAN_STEP = 40.0
+# Tick spacings, so labels fall on round times and frequencies
+_TIME_STEPS_S = (0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800)
+_FREQ_STEPS_KHZ = (0.5, 1, 2, 5, 10, 20, 50)
+_TICK_LENGTH = 3
 
 
-@dataclasses.dataclass
-class _RenderSpectroRequest:
-    path: str
-    seq: int  # monotonic counter; stale results are dropped by the widget
+class Region(NamedTuple):
+    """The time of a detection, with the label its tooltip shows."""
+
+    start_s: float
+    end_s: float
+    label: str
 
 
-class _RenderSpectroWorker(QObject):
-    """Runs spectrogram computation on a background QThread.
-
-    Emits ready() with the raw RGBA numpy array (not a QPixmap — Qt forbids
-    creating QPixmap outside the GUI thread). The widget converts to QPixmap
-    on receipt in the main thread.
-    """
-
-    ready = Signal(object, float, int)   # (rgba: np.ndarray, total_s, seq)
-    failed = Signal(str, int)            # (error_msg, seq)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._sft: ShortTimeFFT | None = None
-        self._sft_sr: int = 0
-
-    @Slot(object)
-    def process(self, req: _RenderSpectroRequest) -> None:
-        try:
-            t0 = time.perf_counter()
-            data, sr = audio_io.read(Path(req.path), dtype="float32")
-            if data.ndim > 1:
-                data = data.mean(axis=1)
-            total_s = len(data) / sr
-            t1 = time.perf_counter()
-
-            if self._sft is None or self._sft_sr != sr:
-                # Imported on the first render, as scipy.signal is most of the
-                # app's import time and its many extension files slow a cold start
-                from scipy.signal import ShortTimeFFT
-                from scipy.signal.windows import hann
-
-                self._sft = ShortTimeFFT(hann(1024), hop=512, fs=sr)
-                self._sft_sr = sr
-            Sx_db = 10.0 * np.log10(self._sft.spectrogram(data) + 1e-10)
-            t2 = time.perf_counter()
-
-            # A sine of amplitude 1 puts half the window's sum into the magnitude of its bin
-            top_db = 10.0 * math.log10((self._sft.win.sum() / 2) ** 2) + _TOP_DBFS
-            normalized = np.clip((Sx_db - top_db) / _DYNAMIC_RANGE_DB + 1.0, 0.0, 1.0)
-            # Flip frequency rows in indices before LUT lookup so low
-            # frequencies sit at the bottom (QImage row 0 is at the top).
-            # Fancy indexing always returns a fresh contiguous array, so no
-            # ascontiguousarray copy is needed.
-            indices = (normalized * 255).astype(np.uint8)
-            rgba = _INFERNO_RGBA[indices[::-1]]
-            t3 = time.perf_counter()
-
-            log.debug(
-                "spectrogram stages ms — read: %.1f  fft: %.1f  lut: %.1f  total: %.1f",
-                (t1 - t0) * 1e3,
-                (t2 - t1) * 1e3,
-                (t3 - t2) * 1e3,
-                (t3 - t0) * 1e3,
-            )
-            self.ready.emit(rgba, total_s, req.seq)
-        except Exception as e:
-            log.exception("Failed to render spectrogram for %s", req.path)
-            self.failed.emit(str(e), req.seq)
+def _ticks(lo: float, hi: float, max_count: int, steps: tuple[float, ...]) -> tuple[np.ndarray, float]:
+    """The multiples of the smallest step that puts at most max_count of them in lo to hi, and that step."""
+    step = next((s for s in steps if s * max(1, max_count) >= hi - lo), steps[-1])
+    return np.arange(math.ceil(lo / step), math.floor(hi / step) + 1) * step, step
 
 
-def _stop_render_thread(thread: QThread) -> None:
-    """Stop a render thread without holding a reference to its widget.
-
-    Runs from the widget's destroyed signal, so it takes the thread as an
-    argument. A bound method would keep the widget alive past its own
-    destruction.
-    """
-    thread.quit()
-    thread.wait()
+def _format_time(seconds: float, step: float) -> str:
+    if step < 1:
+        minutes, tenths = divmod(round(seconds * 10), 600)
+        return f"{minutes}:{tenths / 10:04.1f}"
+    minutes, secs = divmod(round(seconds), 60)
+    return f"{minutes}:{secs:02d}"
 
 
 class SpectrogramWidget(QWidget):
-    """Static spectrogram image with a draggable playback position marker.
+    """Spectrogram of an audio file, zoomable on its time axis, with a playback marker.
 
-    Renders the full audio file as a spectrogram (scipy ShortTimeFFT to inferno
-    colormap to QPixmap). Overlays:
+    Shows the selected detection with some context around it. Ctrl (Cmd on
+    macOS) with the wheel and the trackpad pinch zoom about the pointer, the
+    wheel and the scrollbar pan, and the trackpad's two finger double tap
+    toggles between the whole file and the detection. While playback runs
+    out of view, the view pages along with it.
+
+    Overlays:
       - yellow region: the primary detection window
       - magenta regions: other detections from the same filtered dataset
       - white vertical line: current playback position (updated via set_position)
 
-    Clicking or dragging moves the marker visually; seekTo is emitted on release
+    Clicking or dragging moves the marker visually, seekTo is emitted on release
     so the caller can seek the media player.
     """
 
-    seekTo = Signal(float)   # ratio 0..1, emitted on mouse release or click
-    seeking = Signal(float)  # ratio 0..1, emitted continuously while dragging
-
-    # Routed to _RenderSpectroWorker.process via a QueuedConnection (cross-thread).
-    _request_render = Signal(object)
+    seekTo = Signal(float)  # seconds, emitted on mouse release or click
+    seeking = Signal(float)  # seconds, emitted continuously while dragging
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._pixmap: QPixmap | None = None
-        self._error: str | None = None
-        self._position_ratio: float = 0.0
-        self._detect_start_s: float = 0.0
-        self._detect_end_s: float = 0.0
+        self._view = TimeView()
+        self._position_s = 0.0
         self._dragging = False
-        self._detect_label: str = ""
-        self._total_s: float = 0.0
-        # (start_s, end_s, label) for other detections in the same file
-        self._context_detections: list[tuple[float, float, str]] = []
-        self._audio_path: str = ""
-        self._render_seq: int = 0  # incremented per request; stale responses are discarded
+        self._detection = Region(0.0, 0.0, "")
+        self._context_detections: list[Region] = []
 
-        self._worker = _RenderSpectroWorker()
-        # Parented, so it is never owned by Python. PySide's atexit hook deletes
-        # Python-owned QObjects in no fixed order and could delete it while running.
-        self._thread = QThread(self)
-        self._worker.moveToThread(self._thread)
-        self._request_render.connect(self._worker.process)
-        self._worker.ready.connect(self._on_render_ready)
-        self._worker.failed.connect(self._on_render_failed)
-        self._thread.finished.connect(self._worker.deleteLater)
-        self._thread.start()
-        self.destroyed.connect(functools.partial(_stop_render_thread, self._thread))
+        self._source = SpectrogramSource(self)
+        self._source.opened.connect(self._on_opened)
+        self._source.changed.connect(self._view_changed)
+        self._source.failed.connect(self.update)
 
-        self.setMinimumHeight(30)
+        font = self.font()
+        font.setPixelSize(10)
+        self.setFont(font)
+        self._scrollbar = QScrollBar(Qt.Orientation.Horizontal, self)
+        self._scrollbar.valueChanged.connect(self._on_scrolled)
+        self._sync_scrollbar()
+
+        self.setMinimumHeight(self._axis_height() + 30)
         self.setCursor(Qt.CursorShape.SizeHorCursor)
         self.setMouseTracking(True)
 
@@ -182,42 +109,10 @@ class SpectrogramWidget(QWidget):
         detection_label: str = "",
         context_detections: list[tuple[float, float, str]] | None = None,
     ) -> None:
-        self._audio_path = file_path
-        self._position_ratio = 0.0
-        self._pixmap = None
-        self._error = None
-        self._total_s = 0.0
-        self._detect_label = detection_label
-        self._detect_start_s = detection_start_s
-        self._detect_end_s = detection_end_s
-        self._context_detections = list(context_detections or [])
-        self.update()  # immediately repaint as blank while computing
-        self._submit_render()
-
-    def _submit_render(self) -> None:
-        self._render_seq += 1
-        self._request_render.emit(_RenderSpectroRequest(self._audio_path, self._render_seq))
-
-    @Slot(object, float, int)
-    def _on_render_ready(self, rgba: np.ndarray, total_s: float, seq: int) -> None:
-        if seq != self._render_seq:
-            return  # superseded by a newer request
-        h, w = rgba.shape[:2]
-        self._pixmap = QPixmap.fromImage(QImage(rgba.data, w, h, QImage.Format.Format_RGBA8888).copy())
-        self._total_s = total_s
-        self.update()
-
-    @Slot(str, int)
-    def _on_render_failed(self, error_msg: str, seq: int) -> None:
-        if seq != self._render_seq:
-            return
-        self._error = error_msg
-        self.update()
-
-    def set_position(self, pos_ms: int, total_ms: int) -> None:
-        if total_ms > 0 and not self._dragging:
-            self._position_ratio = max(0.0, min(1.0, pos_ms / total_ms))
-            self.update()
+        self._view.reset(0.0)
+        self._store_detections(Region(detection_start_s, detection_end_s, detection_label), context_detections)
+        self._source.open(file_path, *self._detection_window(), self._plot_pixels())
+        self._view_changed()  # immediately repaint as blank while computing
 
     def set_detection(
         self,
@@ -227,20 +122,138 @@ class SpectrogramWidget(QWidget):
         detection_label: str = "",
         context_detections: list[tuple[float, float, str]] | None = None,
     ) -> None:
-        """Update detection window and context overlays without reloading the spectrogram image."""
-        self._detect_start_s = detection_start_s
-        self._detect_end_s = detection_end_s
-        self._detect_label = detection_label
-        self._context_detections = list(context_detections or [])
-        self._position_ratio = 0.0
-        self.update()
+        """Update detection window and context overlays without reloading the spectrogram."""
+        self._store_detections(Region(detection_start_s, detection_end_s, detection_label), context_detections)
+        self._show_detection()
 
     def update_context_detections(self, context_detections: list[tuple[float, float, str]]) -> None:
-        self._context_detections = list(context_detections)
+        self._context_detections = [Region(*region) for region in context_detections]
         self.update()
 
+    def set_position(self, seconds: float) -> None:
+        if self._dragging:
+            return
+        previous, self._position_s = self._position_s, seconds
+        view = self._view
+        # Page along with playback, unless the user panned the marker out of view
+        if view.start_s <= previous <= view.end_s and not view.start_s <= seconds <= view.end_s:
+            view.pan_to(seconds)
+            self._view_changed()
+        else:
+            self.update()
+
+    def reveal(self, seconds: float) -> None:
+        """Pans seconds into view, a quarter of the way in, unless it is in view already. The zoom stays."""
+        view = self._view
+        if view.span_s and not view.start_s <= seconds <= view.end_s:
+            view.pan_to(seconds - view.span_s / 4)
+            self._view_changed()
+
+    def _store_detections(self, detection: Region, context_detections: list[tuple[float, float, str]] | None) -> None:
+        self._detection = detection
+        self._context_detections = [Region(*region) for region in context_detections or []]
+        self._position_s = 0.0
+
+    @Slot(object)
+    def _on_opened(self, info: RecordingInfo) -> None:
+        self._view.reset(info.total_s)
+        self._show_detection()
+
+    def _detection_window(self) -> tuple[float, float]:
+        return self._detection.start_s - _DETECTION_CONTEXT_S, self._detection.end_s + _DETECTION_CONTEXT_S
+
+    def _show_detection(self) -> None:
+        self._view.show(*self._detection_window())
+        self._view_changed()
+
+    @Slot()
+    def _view_changed(self) -> None:
+        self._sync_scrollbar()
+        self._source.request_detail(self._view, self._pixel_s())
+        self.update()
+
+    def _sync_scrollbar(self) -> None:
+        # Milliseconds, as a scrollbar takes ints
+        view = self._view
+        with QSignalBlocker(self._scrollbar):
+            self._scrollbar.setRange(0, round((view.total_s - view.span_s) * 1000))
+            self._scrollbar.setPageStep(round(view.span_s * 1000))
+            self._scrollbar.setSingleStep(max(1, round(view.span_s * 100)))
+            self._scrollbar.setValue(round(view.start_s * 1000))
+        self._scrollbar.setEnabled(view.zoomed)
+
+    @Slot(int)
+    def _on_scrolled(self, value: int) -> None:
+        self._view.pan_to(value / 1000)
+        self._view_changed()
+
+    def _plot_pixels(self) -> float:
+        """The plot's width in device pixels, at least one."""
+        return max(1.0, self._plot_rect().width() * self.devicePixelRatioF())
+
+    def _pixel_s(self) -> float:
+        """The seconds one device pixel of the plot shows."""
+        return self._view.span_s / self._plot_pixels()
+
+    def _axis_height(self) -> int:
+        return self.fontMetrics().height() + self._scrollbar.sizeHint().height()
+
+    def _plot_rect(self) -> QRectF:
+        left = self.fontMetrics().horizontalAdvance("kHz") + 2 * _TICK_LENGTH
+        return QRectF(self.rect()).adjusted(left, 0, 0, -self._axis_height())
+
+    def _x_of(self, seconds: float, plot: QRectF) -> float:
+        return plot.left() + (seconds - self._view.start_s) / self._view.span_s * plot.width()
+
+    def _time_at(self, x: float) -> float:
+        plot = self._plot_rect()
+        seconds = self._view.start_s + (x - plot.left()) / max(1.0, plot.width()) * self._view.span_s
+        return min(max(seconds, 0.0), self._view.total_s)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        plot = self._plot_rect()
+        height = self._scrollbar.sizeHint().height()
+        self._scrollbar.setGeometry(int(plot.left()), self.height() - height, int(plot.width()), height)
+        self._source.request_detail(self._view, self._pixel_s())
+
+    def event(self, event: QEvent) -> bool:
+        if isinstance(event, QNativeGestureEvent) and self._view.span_s:
+            # The trackpad's pinch, and its two finger double tap macOS calls smart zoom
+            if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                self._view.zoom(1 + event.value(), self._time_at(event.position().x()))
+                self._view_changed()
+                return True
+            if event.gestureType() == Qt.NativeGestureType.SmartZoomNativeGesture:
+                self._toggle_zoom()
+                return True
+        return super().event(event)
+
+    def wheelEvent(self, event) -> None:
+        event.accept()
+        if not self._view.span_s:
+            return
+        # Ctrl is Cmd on macOS
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            notches = event.angleDelta().y() / 120
+            self._view.zoom(_WHEEL_ZOOM_STEP**notches, self._time_at(event.position().x()))
+        else:
+            pixels = event.pixelDelta()
+            delta = QPointF(pixels) if not pixels.isNull() else QPointF(event.angleDelta()) / 120 * _WHEEL_PAN_STEP
+            # A plain wheel scrolls vertically, which pans too, as the view has no other axis
+            dx = delta.x() if abs(delta.x()) > abs(delta.y()) else delta.y()
+            self._view.pan_to(self._view.start_s - dx * self._view.span_s / max(1.0, self._plot_rect().width()))
+        self._view_changed()
+
+    def _toggle_zoom(self) -> None:
+        if self._view.zoomed:
+            self._view.reset(self._view.total_s)
+            self._view_changed()
+        else:
+            self._show_detection()
+
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and self._view.span_s:
             self._dragging = True
             self._move_marker(event.position().x())
 
@@ -248,9 +261,10 @@ class SpectrogramWidget(QWidget):
         if self._dragging:
             self._move_marker(event.position().x())
             return
-        if self._pixmap is not None and self.width() > 0 and self._total_s > 0:
-            seconds = (event.position().x() / self.width()) * self._total_s
-            for start_s, end_s, label in self._regions_at_cursor_priority():
+        if self._view.span_s:
+            seconds = self._time_at(event.position().x())
+            # The primary detection is drawn on top, so it wins where a context detection overlaps it
+            for start_s, end_s, label in (self._detection, *self._context_detections):
                 if label and start_s <= seconds <= end_s:
                     QToolTip.showText(event.globalPosition().toPoint(), label, self)
                     return
@@ -260,53 +274,80 @@ class SpectrogramWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton and self._dragging:
             self._dragging = False
             self._move_marker(event.position().x())
-            self.seekTo.emit(self._position_ratio)
+            self.seekTo.emit(self._position_s)
 
     def _move_marker(self, x: float) -> None:
-        self._position_ratio = max(0.0, min(1.0, x / self.width()))
+        self._position_s = self._time_at(x)
         self.update()
         if self._dragging:
-            self.seeking.emit(self._position_ratio)
-
-    def _regions_at_cursor_priority(self) -> Iterator[tuple[float, float, str]]:
-        """Yield detection regions in front-to-back order for hit-testing.
-
-        The primary detection is drawn on top of context detections, so it
-        wins ties when a context window overlaps it.
-        """
-        yield self._detect_start_s, self._detect_end_s, self._detect_label
-        yield from self._context_detections
+            self.seeking.emit(self._position_s)
 
     def paintEvent(self, _event) -> None:
-        if self._pixmap is None:
-            painter = QPainter(self)
+        painter = QPainter(self)
+        source = self._source
+        tiles = source.tiles
+        if tiles is None or not self._view.span_s:
             painter.setPen(_ERROR_TEXT_COLOR)
-            if self._error:
-                text = f"Cannot load audio: {self._error}"
-            elif self._audio_path:
-                text = "Loading spectrogram…"
-            else:
-                text = ""
-            if text:
-                painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, text)
+            if source.error:
+                painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, f"Cannot load audio: {source.error}")
+            elif source.loading:
+                painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Loading spectrogram…")
             painter.end()
             return
-        painter = QPainter(self)
-        painter.drawPixmap(self.rect(), self._pixmap)
-        w, h = self.width(), self.height()
+        plot = self._plot_rect()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        tile = tiles.best(self._view, self._pixel_s())
+        if tile is not None:
+            self._draw_tile(painter, plot, tile)
 
-        def x_of(seconds: float) -> int:
-            return int(seconds / self._total_s * w) if self._total_s > 0 else 0
-
-        # Other detections in this file
-        for start_s, end_s, _ in self._context_detections:
-            x1, x2 = x_of(start_s), x_of(end_s)
-            painter.fillRect(QRect(x1, 0, max(1, x2 - x1), h), _CONTEXT_REGION_COLOR)
-        # Current detection region
-        x1, x2 = x_of(self._detect_start_s), x_of(self._detect_end_s)
-        painter.fillRect(QRect(x1, 0, max(1, x2 - x1), h), _CURRENT_REGION_COLOR)
-        # Playback marker
-        x = int(self._position_ratio * w)
+        painter.setClipRect(plot)
+        for region in self._context_detections:
+            self._fill_region(painter, plot, region, _CONTEXT_REGION_COLOR)
+        self._fill_region(painter, plot, self._detection, _CURRENT_REGION_COLOR)
+        x = self._x_of(self._position_s, plot)
         painter.setPen(QPen(_CURSOR_COLOR, 2))
-        painter.drawLine(x, 0, x, h)
+        painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
+        painter.setClipping(False)
+
+        self._draw_axes(painter, plot, tiles.info.max_hz / 1000)
         painter.end()
+
+    def _draw_tile(self, painter: QPainter, plot: QRectF, tile: Tile) -> None:
+        """Draws the part of the tile in view, so QPainter never scales the whole image."""
+        start_s, end_s = max(self._view.start_s, tile.start_s), min(self._view.end_s, tile.end_s)
+        if end_s <= start_s:
+            return
+        columns_per_s = tile.image.width() / (tile.end_s - tile.start_s)
+        source = QRectF((start_s - tile.start_s) * columns_per_s, 0, (end_s - start_s) * columns_per_s, tile.image.height())
+        target = QRectF(QPointF(self._x_of(start_s, plot), plot.top()), QPointF(self._x_of(end_s, plot), plot.bottom()))
+        painter.drawImage(target, tile.image, source)
+
+    def _fill_region(self, painter: QPainter, plot: QRectF, region: Region, color: QColor) -> None:
+        x1, x2 = self._x_of(region.start_s, plot), self._x_of(region.end_s, plot)
+        painter.fillRect(QRectF(x1, plot.top(), max(1.0, x2 - x1), plot.height()), color)
+
+    def _draw_axes(self, painter: QPainter, plot: QRectF, max_khz: float) -> None:
+        metrics = self.fontMetrics()
+        text_h = metrics.height()
+        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        center = Qt.AlignmentFlag.AlignCenter
+
+        khz_ticks, _ = _ticks(0, max_khz, int(plot.height() // (2 * text_h)), _FREQ_STEPS_KHZ)
+        for khz in khz_ticks:
+            y = plot.bottom() - khz / max_khz * plot.height()
+            painter.drawLine(QPointF(plot.left() - _TICK_LENGTH, y), QPointF(plot.left(), y))
+            # Kept inside the plot's height, so the top label is not cut off
+            label_y = min(max(y - text_h / 2, plot.top()), plot.bottom() - text_h)
+            label = QRectF(0, label_y, plot.left() - _TICK_LENGTH - 1, text_h)
+            painter.drawText(label, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{khz:g}")
+        painter.drawText(QRectF(0, plot.bottom(), plot.left(), text_h), center, "kHz")
+
+        label_w = metrics.horizontalAdvance("00:00.0") + 2 * text_h
+        view = self._view
+        time_ticks, step = _ticks(view.start_s, view.end_s, int(plot.width() // label_w), _TIME_STEPS_S)
+        for seconds in time_ticks:
+            x = self._x_of(seconds, plot)
+            painter.drawLine(QPointF(x, plot.bottom()), QPointF(x, plot.bottom() + text_h))
+            # Right of its tick, so the tick never runs through it and the first label stays inside
+            label = QRectF(x + _TICK_LENGTH, plot.bottom(), label_w, text_h)
+            painter.drawText(label, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, _format_time(seconds, step))

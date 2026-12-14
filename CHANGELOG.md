@@ -2,6 +2,11 @@
 
 ## Unreleased
 ### Added
+- The spectrogram of a detection's recording:
+  - can be zoomed and panned in time
+  - has time and frequency axes
+  - opens on the detection with a few seconds around it
+  - scrolls back to the detection start on J, and to the file start on B
 - A campaign's species list is edited in a searchable tree of every model's species.
 - A species list can start from the species expected at a location.
 ### Changed

@@ -293,6 +293,7 @@ class AudioPlayerPanel(QWidget):
         if self._load_in_progress or self._current_file is None:
             return
         self._end_auto_stop()
+        self._spectrogram.reveal(0.0)
         self._player.setPosition(0)
 
     def jump_to_detection(self) -> None:
@@ -300,6 +301,8 @@ class AudioPlayerPanel(QWidget):
         if self._load_in_progress or self._current_file is None:
             return
         self._end_auto_stop()
+        # Before the seek, so its position update finds the marker in view and does not page the view
+        self._spectrogram.reveal(self._clip_start_ms() / 1000)
         self._seek_to_start()
 
     def _end_auto_stop(self) -> None:
@@ -320,7 +323,7 @@ class AudioPlayerPanel(QWidget):
     def _on_position_changed(self, pos_ms: int) -> None:
         duration = self._player.duration()
         self._time_label.setText(f"{_ms_to_str(pos_ms)} / {_ms_to_str(duration)}")
-        self._spectrogram.set_position(pos_ms, duration)
+        self._spectrogram.set_position(pos_ms / 1000)
 
     def _on_duration_changed(self, duration: int) -> None:
         self._time_label.setText(f"0:00 / {_ms_to_str(duration)}")
@@ -328,19 +331,18 @@ class AudioPlayerPanel(QWidget):
     def _on_state_changed(self, state: QMediaPlayer.PlaybackState) -> None:
         self._play_btn.glyph = PAUSE if state == QMediaPlayer.PlaybackState.PlayingState else PLAY
 
-    def _on_seeking(self, ratio: float) -> None:
-        duration = self._player.duration()
-        if duration > 0:
-            self._time_label.setText(f"{_ms_to_str(int(ratio * duration))} / {_ms_to_str(duration)}")
+    def _on_seeking(self, seconds: float) -> None:
+        self._time_label.setText(f"{_ms_to_str(int(seconds * 1000))} / {_ms_to_str(self._player.duration())}")
 
-    def _on_seek_to(self, ratio: float) -> None:
+    def _on_seek_to(self, seconds: float) -> None:
         self._end_auto_stop()
-        duration = self._player.duration()
-        if duration > 0:
-            self._player.setPosition(int(ratio * duration))
+        self._player.setPosition(int(seconds * 1000))
+
+    def _clip_start_ms(self) -> int:
+        return max(0, int((self._start_time - self._pad_before_s) * 1000))
 
     def _seek_to_start(self) -> int:
-        start_ms = max(0, int((self._start_time - self._pad_before_s) * 1000))
+        start_ms = self._clip_start_ms()
         self._player.setPosition(start_ms)
         return start_ms
 

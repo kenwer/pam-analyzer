@@ -167,11 +167,32 @@ def test_jumping_to_the_detection_start_plays_on_past_its_end(qtbot, monkeypatch
     assert not panel._stop_timer.isActive()
 
 
+def test_jumping_to_the_detection_start_reveals_it_in_the_spectrogram(qtbot, monkeypatch):
+    panel, _player = _auditioning(qtbot, monkeypatch)
+    panel.setPadding(1.0, 0.0)
+    revealed = []
+    monkeypatch.setattr(panel._spectrogram, "reveal", revealed.append)
+
+    panel.jump_to_detection()
+
+    assert revealed == [9.0]
+
+
+def test_jumping_to_the_file_start_reveals_it_in_the_spectrogram(qtbot, monkeypatch):
+    panel, _player = _auditioning(qtbot, monkeypatch)
+    revealed = []
+    monkeypatch.setattr(panel._spectrogram, "reveal", revealed.append)
+
+    panel.seek_to_file_start()
+
+    assert revealed == [0.0]
+
+
 def test_a_spectrogram_seek_after_the_file_start_jump_plays_on(qtbot, monkeypatch):
     panel, player = _auditioning(qtbot, monkeypatch)
 
     panel.seek_to_file_start()
-    panel._spectrogram.seekTo.emit(0.05)
+    panel._spectrogram.seekTo.emit(6.0)
 
     assert player.position_ms == 6_000
     assert not panel._stop_timer.isActive()
@@ -180,7 +201,7 @@ def test_a_spectrogram_seek_after_the_file_start_jump_plays_on(qtbot, monkeypatc
 def test_changing_the_padding_after_a_seek_plays_on(qtbot, monkeypatch):
     panel, _player = _auditioning(qtbot, monkeypatch)
 
-    panel._spectrogram.seekTo.emit(0.05)
+    panel._spectrogram.seekTo.emit(6.0)
     panel.setPadding(1.0, 1.0)
 
     assert not panel._stop_timer.isActive()

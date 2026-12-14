@@ -519,7 +519,7 @@ def test_deleting_a_closed_window_stops_the_spectrogram_render_thread(qtbot, ser
     w = make_main_window(services)
     spectrogram = w.findChild(SpectrogramWidget)
     assert spectrogram is not None
-    render_thread = spectrogram._thread
+    render_thread = spectrogram._source._thread
     finished = QSignalSpy(render_thread.finished)
     assert w.close()
 
