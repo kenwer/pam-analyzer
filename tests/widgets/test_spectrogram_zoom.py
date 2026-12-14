@@ -83,6 +83,17 @@ def test_the_view_stays_where_the_user_panned_it_during_playback(widget):
     assert widget._view.start_s == 0.0
 
 
+def test_moving_the_marker_repaints_only_its_old_and_new_place(widget, monkeypatch):
+    widget.set_position(30.0)
+    repainted = []
+    monkeypatch.setattr(widget, "update", repainted.append)
+
+    widget.set_position(30.1)
+
+    assert len(repainted) == 2
+    assert all(rect.width() <= 6 for rect in repainted)
+
+
 def test_a_click_seeks_to_the_time_under_it(widget, qtbot):
     seeks = []
     widget.seekTo.connect(seeks.append)

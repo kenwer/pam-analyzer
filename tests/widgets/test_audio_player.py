@@ -40,7 +40,7 @@ class _FfmpegLikePlayer:
     def setSource(self, url: QUrl) -> None:
         # setSource() stops the old media first, and that stop reports LoadedMedia.
         if self._status not in (_Status.NoMedia, _Status.LoadingMedia):
-            self._state = _State.StoppedState
+            self._set_state(_State.StoppedState)
             self._set_status(_Status.LoadedMedia)
         self._set_status(_Status.NoMedia if url.isEmpty() else _Status.LoadingMedia)
 
@@ -53,15 +53,15 @@ class _FfmpegLikePlayer:
         if self._status == _Status.LoadingMedia:
             self._play_requested = True
             return
-        self._state = _State.PlayingState
+        self._set_state(_State.PlayingState)
         self._set_status(_Status.BufferedMedia)
 
     def pause(self) -> None:
-        self._state = _State.PausedState
+        self._set_state(_State.PausedState)
 
     def stop(self) -> None:
-        self._state = _State.StoppedState
         self.position_ms = 0
+        self._set_state(_State.StoppedState)
 
     def finish_loading(self) -> None:
         self.position_ms = 0
@@ -69,6 +69,11 @@ class _FfmpegLikePlayer:
         if self._play_requested:
             self._play_requested = False
             self.play()
+
+    def _set_state(self, state: QMediaPlayer.PlaybackState) -> None:
+        if state != self._state:
+            self._state = state
+            self._panel._on_state_changed(state)
 
     def _set_status(self, status: QMediaPlayer.MediaStatus) -> None:
         if status != self._status:
@@ -206,6 +211,44 @@ def test_changing_the_padding_after_a_seek_plays_on(qtbot, monkeypatch):
     panel.setPadding(1.0, 1.0)
 
     assert not panel._stop_timer.isActive()
+
+
+def test_a_seek_while_playing_moves_the_marker_there(qtbot, monkeypatch):
+    panel, player = _panel_with_player(qtbot, monkeypatch)
+    panel.play_detection("a.flac", DetectionRegion(10.0, 13.0))
+    player.finish_loading()
+
+    panel._spectrogram.seekTo.emit(60.0)
+
+    # The stand-in reports no positions, so only the clock moves the marker
+    qtbot.waitUntil(lambda: panel._spectrogram._position_s >= 60.0)
+    assert panel._spectrogram._position_s < 61.0
+
+
+def test_playing_after_a_seek_starts_the_marker_at_the_seek(qtbot, monkeypatch):
+    panel, player = _panel_with_player(qtbot, monkeypatch)
+    panel.play_detection("a.flac", DetectionRegion(10.0, 13.0))
+    player.finish_loading()
+    panel.toggle()
+
+    panel._spectrogram.seekTo.emit(60.0)
+    # AVFoundation still reports the old position right after setPosition()
+    monkeypatch.setattr(player, "position", lambda: 10_000)
+    panel.toggle()
+
+    qtbot.waitUntil(lambda: panel._spectrogram._position_s > 60.0)
+    assert panel._spectrogram._position_s < 61.0
+
+
+def test_pausing_puts_the_marker_on_the_player_position(qtbot, monkeypatch):
+    panel, player = _panel_with_player(qtbot, monkeypatch)
+    panel.play_detection("a.flac", DetectionRegion(10.0, 13.0))
+    player.finish_loading()
+    qtbot.wait(50)
+
+    panel.toggle()
+
+    assert panel._spectrogram._position_s == 10.0
 
 
 def test_the_time_label_uses_tabular_digits(qtbot):

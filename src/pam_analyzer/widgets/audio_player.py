@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from .audio_output_menu import AudioOutputMenu, SpeakerButton
 from .glyphs import DETECTION_START, FILE_START, PAUSE, PLAY, GlyphButton
+from .playback_clock import PlaybackClock
 from .spectrogram import DetectionRegion, SpectrogramWidget
 
 # Only statuses where seeking is guaranteed to be safe.
@@ -56,6 +57,8 @@ class AudioPlayerPanel(QWidget):
         self._stop_timer = QTimer(self)
         self._stop_timer.setSingleShot(True)
         self._stop_timer.timeout.connect(self._pause_clip)
+
+        self._clock = PlaybackClock(self)
 
         # Pending-load queue: set by prepare()/play_detection() before entering the
         # load chain.  setSource(QUrl()) triggers NoMedia -> _on_media_status_changed
@@ -278,7 +281,7 @@ class AudioPlayerPanel(QWidget):
             return
         self._end_auto_stop()
         self._spectrogram.reveal(0.0)
-        self._player.setPosition(0)
+        self._set_position(0)
 
     def jump_to_detection(self) -> None:
         """Seek to the detection start, minus the padding before it."""
@@ -307,28 +310,37 @@ class AudioPlayerPanel(QWidget):
     def _on_position_changed(self, pos_ms: int) -> None:
         duration = self._player.duration()
         self._time_label.setText(f"{_ms_to_str(pos_ms)} / {_ms_to_str(duration)}")
-        self._spectrogram.set_position(pos_ms / 1000)
+        self._clock.report(pos_ms / 1000)
 
     def _on_duration_changed(self, duration: int) -> None:
         self._time_label.setText(f"0:00 / {_ms_to_str(duration)}")
 
     def _on_state_changed(self, state: QMediaPlayer.PlaybackState) -> None:
-        self._play_btn.glyph = PAUSE if state == QMediaPlayer.PlaybackState.PlayingState else PLAY
+        playing = state == QMediaPlayer.PlaybackState.PlayingState
+        self._play_btn.glyph = PAUSE if playing else PLAY
+        if playing:
+            self._clock.start()
+        else:
+            self._clock.stop(self._player.position() / 1000)
 
     def _on_seeking(self, seconds: float) -> None:
         self._time_label.setText(f"{_ms_to_str(int(seconds * 1000))} / {_ms_to_str(self._player.duration())}")
 
     def _on_seek_to(self, seconds: float) -> None:
         self._end_auto_stop()
-        self._player.setPosition(int(seconds * 1000))
+        self._set_position(int(seconds * 1000))
 
     def _clip_start_ms(self) -> int:
         return max(0, int((self._start_time - self._pad_before_s) * 1000))
 
     def _seek_to_start(self) -> int:
         start_ms = self._clip_start_ms()
-        self._player.setPosition(start_ms)
+        self._set_position(start_ms)
         return start_ms
+
+    def _set_position(self, ms: int) -> None:
+        self._player.setPosition(ms)
+        self._clock.seek(ms / 1000)
 
     def _arm_stop_timer(self, *, from_ms: int | None = None) -> None:
         # Pass from_ms right after a seek -- _player.position() may not yet
@@ -343,6 +355,7 @@ class AudioPlayerPanel(QWidget):
         self._spectrogram = SpectrogramWidget()
         self._spectrogram.seekTo.connect(self._on_seek_to)
         self._spectrogram.seeking.connect(self._on_seeking)
+        self._clock.moved.connect(self._spectrogram.set_position)
 
         self._play_btn = GlyphButton(PLAY, "Play / Pause")
         self._play_btn.clicked.connect(self.toggle)

@@ -25,7 +25,8 @@ _MIN_MARK_STRENGTH = 0.3
 _LANE_HEIGHT = 8
 _LANE_GAP = 2
 # White vertical line marking the current playback position.
-_CURSOR_COLOR = QColor(255, 255, 255, 220)
+_CURSOR_COLOR = QColor(255, 255, 255, 200)
+_CURSOR_WIDTH = 2
 # Greyed-out text shown when audio loading fails.
 _ERROR_TEXT_COLOR = QColor("#888")
 
@@ -150,7 +151,17 @@ class SpectrogramWidget(QWidget):
             view.pan_to(seconds)
             self._view_changed()
         else:
-            self.update()
+            # Moving the marker repaints only the strips under its old and new place, 60 times a second while playing
+            self._update_cursor(previous)
+            self._update_cursor(seconds)
+
+    def _update_cursor(self, seconds: float) -> None:
+        if not self._view.span_s:
+            return
+        plot = self._plot_rect()
+        x = self._x_of(seconds, plot)
+        # One cursor width either side covers the antialiased edges
+        self.update(QRectF(x - _CURSOR_WIDTH, plot.top(), 2 * _CURSOR_WIDTH, plot.height()).toAlignedRect())
 
     def reveal(self, seconds: float) -> None:
         """Pans seconds into view, a quarter of the way in, unless it is in view already. The zoom stays."""
@@ -340,7 +351,7 @@ class SpectrogramWidget(QWidget):
         for mark in marks:
             self._fill_span(painter, plot, mark, mark.faint())
         x = self._x_of(self._position_s, plot)
-        painter.setPen(QPen(_CURSOR_COLOR, 2))
+        painter.setPen(QPen(_CURSOR_COLOR, _CURSOR_WIDTH))
         painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
         painter.setClipping(False)
 

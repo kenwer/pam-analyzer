@@ -8,6 +8,7 @@
   - opens on the detection with a few seconds around it
   - scrolls back to the detection start on J, and to the file start on B
   - marks every detection in a lane under it, stronger the higher its confidence
+  - moves its playback marker more smoothly
 - A campaign's species list is edited in a searchable tree of every model's species.
 - A species list can start from the species expected at a location.
 ### Changed
