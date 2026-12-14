@@ -16,7 +16,7 @@ from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from pam_analyzer.infrastructure import audio_io
-from pam_analyzer.widgets.spectrogram import SpectrogramWidget, render
+from pam_analyzer.widgets.spectrogram import DetectionRegion, SpectrogramWidget, render
 
 
 def test_dropping_the_widget_stops_its_render_thread(qtbot):
@@ -84,7 +84,7 @@ def test_dropping_the_widget_mid_read_stops_the_levels_at_the_next_chunk(qtbot, 
 
     monkeypatch.setattr(render.audio_io, "read", slow_read)
     widget = SpectrogramWidget()
-    widget.set_audio(str(path), 2.0, 3.0)
+    widget.set_audio(str(path), DetectionRegion(2.0, 3.0))
     assert reading.wait(5)
 
     del widget

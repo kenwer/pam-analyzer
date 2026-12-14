@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from .audio_output_menu import AudioOutputMenu, SpeakerButton
 from .glyphs import DETECTION_START, FILE_START, PAUSE, PLAY, GlyphButton
-from .spectrogram import SpectrogramWidget
+from .spectrogram import DetectionRegion, SpectrogramWidget
 
 # Only statuses where seeking is guaranteed to be safe.
 _LOADED_STATUSES = (
@@ -26,7 +26,7 @@ class AudioPlayerPanel(QWidget):
     """Persistent bottom panel for audio playback.
 
     prepare()        — load a detection and seek to its start without playing.
-    play_detection() — play the detection window, auto-stop at end_time + pad_after.
+    play_detection() — play the detection window, auto-stop at its end + pad_after.
     play_file()      — start free playback from the current position, no auto-stop.
     toggle()         — pause if playing, otherwise call play_file().
 
@@ -80,23 +80,19 @@ class AudioPlayerPanel(QWidget):
     def prepare(
         self,
         file_path: str,
-        start_time: float,
-        end_time: float,
-        info: str = "",
+        detection: DetectionRegion,
         *,
-        context_detections: list[tuple[float, float, str]] | None = None,
+        context_detections: list[DetectionRegion] | None = None,
     ) -> None:
         """Load a detection without playing.
 
-        Shows the panel, seeks to start_time - pad_before, and stops any current
+        Shows the panel, seeks to the detection start - pad_before, and stops any current
         playback. Call toggle() or play_file() to start free playback afterward.
         """
         was_playing = self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
         self._load_detection(
             file_path,
-            start_time,
-            end_time,
-            info,
+            detection,
             auto_play=False,
             context_detections=context_detections,
         )
@@ -106,18 +102,14 @@ class AudioPlayerPanel(QWidget):
     def play_detection(
         self,
         file_path: str,
-        start_time: float,
-        end_time: float,
-        info: str = "",
+        detection: DetectionRegion,
         *,
-        context_detections: list[tuple[float, float, str]] | None = None,
+        context_detections: list[DetectionRegion] | None = None,
     ) -> None:
-        """Play the detection window, auto-stopping at end_time + pad_after."""
+        """Play the detection window, auto-stopping at its end + pad_after."""
         self._load_detection(
             file_path,
-            start_time,
-            end_time,
-            info,
+            detection,
             auto_play=True,
             context_detections=context_detections,
         )
@@ -150,7 +142,7 @@ class AudioPlayerPanel(QWidget):
 
     def update_context_detections(
         self,
-        context_detections: list[tuple[float, float, str]],
+        context_detections: list[DetectionRegion],
     ) -> None:
         """Refresh the spectrogram's context-detection markers without reloading audio."""
         self._spectrogram.update_context_detections(context_detections)
@@ -183,12 +175,10 @@ class AudioPlayerPanel(QWidget):
     def _load_detection(
         self,
         file_path: str,
-        start_time: float,
-        end_time: float,
-        info: str,
+        detection: DetectionRegion,
         *,
         auto_play: bool,
-        context_detections: list[tuple[float, float, str]] | None = None,
+        context_detections: list[DetectionRegion] | None = None,
     ) -> None:
         """Shared loader funneled by both prepare() and play_detection()."""
         same_file_loaded = (
@@ -197,8 +187,8 @@ class AudioPlayerPanel(QWidget):
         same_file_loading = file_path == self._current_file and self._load_in_progress
 
         self._current_file = file_path
-        self._start_time = start_time
-        self._end_time = end_time
+        self._start_time = detection.start_s
+        self._end_time = detection.end_s
         self.setVisible(True)
         self._stop_timer.stop()
         self._bounded = auto_play
@@ -206,9 +196,7 @@ class AudioPlayerPanel(QWidget):
         if same_file_loaded:
             # File already decoded: update overlays without re-rendering the spectrogram.
             self._spectrogram.set_detection(
-                start_time,
-                end_time,
-                detection_label=info,
+                detection,
                 context_detections=context_detections,
             )
             self._needs_seek_before_play = not auto_play
@@ -227,9 +215,7 @@ class AudioPlayerPanel(QWidget):
             self._pending_auto_play = auto_play
             self._needs_seek_before_play = not auto_play
             self._spectrogram.set_detection(
-                start_time,
-                end_time,
-                detection_label=info,
+                detection,
                 context_detections=context_detections,
             )
             if auto_play:
@@ -239,9 +225,7 @@ class AudioPlayerPanel(QWidget):
         # Different file or not yet loaded: full reload.
         self._spectrogram.set_audio(
             file_path,
-            start_time,
-            end_time,
-            detection_label=info,
+            detection,
             context_detections=context_detections,
         )
 

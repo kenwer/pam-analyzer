@@ -1638,7 +1638,7 @@ def test_context_detections_are_other_visible_rows_in_the_same_file(panel: Detec
         for r, d in enumerate(_visible(panel))
         if d.file == current.file and model.row_id_at(r) != row_id
     ]
-    assert sorted((start, end) for start, end, _label in ctx) == sorted(expected)
+    assert sorted((region.start_s, region.end_s) for region in ctx) == sorted(expected)
     assert len(ctx) == 2  # the fixture has 3 rows per campaign, all in f.wav
 
 

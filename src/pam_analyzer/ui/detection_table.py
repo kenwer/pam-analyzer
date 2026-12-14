@@ -52,6 +52,7 @@ from ..widgets.app_style import disable_item_hover, is_dark
 from ..widgets.audio_player import AudioPlayerPanel
 from ..widgets.combo_delegate import ComboDelegate, fixed
 from ..widgets.filter_table_view import FilterTableView
+from ..widgets.spectrogram import DetectionRegion
 from .models.detections_table_model import COLUMNS_BY_NAME, PLAY_COLUMN_INDEX
 from .toasts import open_in_file_manager
 
@@ -64,13 +65,12 @@ if TYPE_CHECKING:
     from .models.detections_table_model import DetectionsTableModel
 
 
-def _label(species: str, scientific_name: str, aru: str, confidence: float) -> str:
-    """Short label used for the panel info text and spectrogram tooltips."""
-    return f"{species or scientific_name or ''}  ·  {aru}  ·  conf {confidence:.2f}"
-
-
-def _label_for(d: Detection) -> str:
-    return _label(d.species, d.scientific_name, d.aru, d.confidence)
+def _region(
+    start: float, end: float, species: str, scientific_name: str, aru: str, confidence: float
+) -> DetectionRegion:
+    """A detection as the spectrogram draws it, told apart by scientific name where there is one."""
+    label = f"{species or scientific_name or ''}  ·  {aru}  ·  conf {confidence:.2f}"
+    return DetectionRegion(start, end, label, scientific_name or species, confidence)
 
 
 def _cell_text(index: QModelIndex) -> str:
@@ -377,35 +377,24 @@ class DetectionTable(QWidget):
             if self._audio_root
             else detection.file
         )
-        info = _label_for(detection)
-        ctx = self._context_detections_for(row_id, detection)
-        if autoplay:
-            self._player.play_detection(
-                file_path,
-                detection.start_time,
-                detection.end_time,
-                info,
-                context_detections=ctx,
-            )
-        else:
-            self._player.prepare(
-                file_path,
-                detection.start_time,
-                detection.end_time,
-                info,
-                context_detections=ctx,
-            )
+        region = _region(
+            detection.start_time,
+            detection.end_time,
+            detection.species,
+            detection.scientific_name,
+            detection.aru,
+            detection.confidence,
+        )
+        load = self._player.play_detection if autoplay else self._player.prepare
+        load(file_path, region, context_detections=self._context_detections_for(row_id, detection))
 
-    def _context_detections_for(self, row_id: int, current: Detection) -> list[tuple[float, float, str]]:
-        """Return (start_s, end_s, label) for the other visible detections in the same file."""
+    def _context_detections_for(self, row_id: int, current: Detection) -> list[DetectionRegion]:
+        """The other visible detections in the same file."""
         assert self._model is not None
         rows = self._model.rows_in_file(current.file, row_id).select(
             "Start_Time", "End_Time", "Species", "Scientific_Name", "ARU", "Confidence"
         )
-        return [
-            (start, end, _label(species, scientific, aru, conf))
-            for start, end, species, scientific, aru, conf in rows.iter_rows()
-        ]
+        return [_region(*row) for row in rows.iter_rows()]
 
     def _on_model_reset(self) -> None:
         self._refresh_status()

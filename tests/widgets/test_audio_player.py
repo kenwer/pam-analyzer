@@ -11,6 +11,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtMultimedia import QMediaPlayer
 
 from pam_analyzer.widgets.audio_player import AudioPlayerPanel
+from pam_analyzer.widgets.spectrogram import DetectionRegion
 
 _Status = QMediaPlayer.MediaStatus
 _State = QMediaPlayer.PlaybackState
@@ -86,13 +87,13 @@ def _panel_with_player(qtbot, monkeypatch) -> tuple[AudioPlayerPanel, _FfmpegLik
 
 def test_note_click_on_new_file_plays_from_detection_start(qtbot, monkeypatch):
     panel, player = _panel_with_player(qtbot, monkeypatch)
-    panel.play_detection("a.flac", 10.0, 13.0)
+    panel.play_detection("a.flac", DetectionRegion(10.0, 13.0))
     player.finish_loading()
     assert player.position_ms == 10_000
 
     # Mouse press selects the row, release clicks the Note column, both before the load ends.
-    panel.prepare("b.flac", 60.0, 63.0)
-    panel.play_detection("b.flac", 60.0, 63.0)
+    panel.prepare("b.flac", DetectionRegion(60.0, 63.0))
+    panel.play_detection("b.flac", DetectionRegion(60.0, 63.0))
     player.finish_loading()
 
     assert player.playbackState() == _State.PlayingState
@@ -101,10 +102,10 @@ def test_note_click_on_new_file_plays_from_detection_start(qtbot, monkeypatch):
 
 def test_prepare_on_new_file_seeks_to_detection_start(qtbot, monkeypatch):
     panel, player = _panel_with_player(qtbot, monkeypatch)
-    panel.play_detection("a.flac", 10.0, 13.0)
+    panel.play_detection("a.flac", DetectionRegion(10.0, 13.0))
     player.finish_loading()
 
-    panel.prepare("b.flac", 60.0, 63.0)
+    panel.prepare("b.flac", DetectionRegion(60.0, 63.0))
     player.finish_loading()
 
     assert player.playbackState() == _State.StoppedState
@@ -113,7 +114,7 @@ def test_prepare_on_new_file_seeks_to_detection_start(qtbot, monkeypatch):
 
 def test_losing_the_playing_output_pauses(qtbot, monkeypatch):
     panel, player = _panel_with_player(qtbot, monkeypatch)
-    panel.play_detection("a.flac", 10.0, 13.0)
+    panel.play_detection("a.flac", DetectionRegion(10.0, 13.0))
     player.finish_loading()
 
     with qtbot.waitSignal(panel.playbackStopped):
@@ -124,7 +125,7 @@ def test_losing_the_playing_output_pauses(qtbot, monkeypatch):
 
 def test_losing_the_output_while_a_clip_loads_cancels_its_auto_play(qtbot, monkeypatch):
     panel, player = _panel_with_player(qtbot, monkeypatch)
-    panel.play_detection("a.flac", 10.0, 13.0)
+    panel.play_detection("a.flac", DetectionRegion(10.0, 13.0))
 
     panel.output_menu.outputDisconnected.emit()
     player.finish_loading()
@@ -134,7 +135,7 @@ def test_losing_the_output_while_a_clip_loads_cancels_its_auto_play(qtbot, monke
 
 def test_losing_the_output_while_paused_reports_nothing(qtbot, monkeypatch):
     panel, player = _panel_with_player(qtbot, monkeypatch)
-    panel.prepare("a.flac", 10.0, 13.0)
+    panel.prepare("a.flac", DetectionRegion(10.0, 13.0))
     player.finish_loading()
 
     with qtbot.assertNotEmitted(panel.playbackStopped):
@@ -143,7 +144,7 @@ def test_losing_the_output_while_paused_reports_nothing(qtbot, monkeypatch):
 
 def _auditioning(qtbot, monkeypatch) -> tuple[AudioPlayerPanel, _FfmpegLikePlayer]:
     panel, player = _panel_with_player(qtbot, monkeypatch)
-    panel.play_detection("a.flac", 10.0, 13.0)
+    panel.play_detection("a.flac", DetectionRegion(10.0, 13.0))
     player.finish_loading()
     assert panel._stop_timer.isActive()
     return panel, player

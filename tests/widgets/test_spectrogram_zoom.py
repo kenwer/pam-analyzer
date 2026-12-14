@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QImage, QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 from pam_analyzer.infrastructure import audio_io
-from pam_analyzer.widgets.spectrogram import render
+from pam_analyzer.widgets.spectrogram import DetectionRegion, render
 from pam_analyzer.widgets.spectrogram.render import RecordingInfo, Tile
 from pam_analyzer.widgets.spectrogram.widget import _TIME_STEPS_S, SpectrogramWidget, _format_time, _ticks
 
@@ -23,7 +23,7 @@ def widget(qtbot, tmp_path):
     qtbot.addWidget(widget)
     widget.resize(600, 150)
     widget.show()
-    widget.set_audio(str(path), 30.0, 33.0)
+    widget.set_audio(str(path), DetectionRegion(30.0, 33.0))
     qtbot.waitUntil(lambda: widget._source.tiles is not None and bool(widget._source.tiles.levels))
     return widget
 
@@ -102,7 +102,7 @@ def test_zooming_past_the_overview_renders_a_detail_tile_that_resolves_the_view(
     widget.resize(600, 150)
     widget.show()
 
-    widget.set_audio(str(path), 30.0, 33.0)
+    widget.set_audio(str(path), DetectionRegion(30.0, 33.0))
 
     # The preview is a detail tile too, so wait for the levels and a detail asked for after them
     qtbot.waitUntil(lambda: widget._source.tiles is not None and bool(widget._source.tiles.levels) and not widget._source._detail_pending)
@@ -126,7 +126,7 @@ def test_a_preview_resolves_the_first_view_so_its_levels_ask_for_no_detail(qtbot
     requests = []
     monkeypatch.setattr(widget._source._renderer, "request_detail", requests.append)
 
-    widget.set_audio(str(path), 30.0, 33.0)
+    widget.set_audio(str(path), DetectionRegion(30.0, 33.0))
 
     qtbot.waitUntil(lambda: widget._source.tiles is not None and bool(widget._source.tiles.levels))
     assert requests == []
@@ -160,7 +160,7 @@ def test_a_preview_is_shown_on_the_detection_before_the_overview_levels(qtbot):
     widget = SpectrogramWidget()
     qtbot.addWidget(widget)
     widget.resize(600, 150)
-    widget.set_detection(30.0, 33.0)
+    widget.set_detection(DetectionRegion(30.0, 33.0))
     image = QImage(100, 513, QImage.Format.Format_RGBA8888)
     image.fill(Qt.GlobalColor.blue)
     blue = QColor(Qt.GlobalColor.blue)

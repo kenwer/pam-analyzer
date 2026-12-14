@@ -8,14 +8,22 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, Signal, 
 from PySide6.QtGui import QColor, QNativeGestureEvent, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QScrollBar, QToolTip, QWidget
 
+from .mark import Mark
 from .render import RecordingInfo, Tile
 from .source import SpectrogramSource
 from .time_view import TimeView
 
-# Yellow overlay drawn over the primary detection window.
-_CURRENT_REGION_COLOR = QColor(200, 200, 0, 50)
-# Magenta overlay drawn over other detections from the same file.
-_CONTEXT_REGION_COLOR = QColor(150, 0, 150, 50)
+# The selected detection and every other detection.
+# Colors the inferno colormap never uses, so they stay apart from the plot under them.
+_CURRENT_COLOR = QColor(40, 210, 90)
+_CONTEXT_COLOR = QColor(170, 170, 180)
+# Faint, so the plot under a detection stays readable. The lane shows them at full strength.
+_CURRENT_FILL_ALPHA = 22
+_CONTEXT_FILL_ALPHA = 16
+# The lane shows a detection of confidence 0 at this strength, one of confidence 1 at full strength
+_MIN_MARK_STRENGTH = 0.3
+_LANE_HEIGHT = 8
+_LANE_GAP = 2
 # White vertical line marking the current playback position.
 _CURSOR_COLOR = QColor(255, 255, 255, 220)
 # Greyed-out text shown when audio loading fails.
@@ -33,12 +41,15 @@ _FREQ_STEPS_KHZ = (0.5, 1, 2, 5, 10, 20, 50)
 _TICK_LENGTH = 3
 
 
-class Region(NamedTuple):
-    """The time of a detection, with the label its tooltip shows."""
+class DetectionRegion(NamedTuple):
+    """A detection as the widget draws it: its time, its tooltip, and what orders and shades its mark."""
 
     start_s: float
     end_s: float
-    label: str
+    label: str = ""
+    # Compared with the selected detection's, to draw the detections of its species over the rest
+    species: str = ""
+    confidence: float = 1.0
 
 
 def _ticks(lo: float, hi: float, max_count: int, steps: tuple[float, ...]) -> tuple[np.ndarray, float]:
@@ -65,9 +76,12 @@ class SpectrogramWidget(QWidget):
     out of view, the view pages along with it.
 
     Overlays:
-      - yellow region: the primary detection window
-      - magenta regions: other detections from the same filtered dataset
+      - green region: the primary detection window
+      - grey regions: the other detections, those of its species drawn over the rest
       - white vertical line: current playback position (updated via set_position)
+
+    The regions are faint on the plot. A lane under it shows them at a
+    strength that rises with confidence.
 
     Clicking or dragging moves the marker visually, seekTo is emitted on release
     so the caller can seek the media player.
@@ -81,8 +95,8 @@ class SpectrogramWidget(QWidget):
         self._view = TimeView()
         self._position_s = 0.0
         self._dragging = False
-        self._detection = Region(0.0, 0.0, "")
-        self._context_detections: list[Region] = []
+        self._detection = DetectionRegion(0.0, 0.0)
+        self._context_detections: list[DetectionRegion] = []
 
         self._source = SpectrogramSource(self)
         self._source.opened.connect(self._on_opened)
@@ -103,31 +117,27 @@ class SpectrogramWidget(QWidget):
     def set_audio(
         self,
         file_path: str,
-        detection_start_s: float,
-        detection_end_s: float,
+        detection: DetectionRegion,
         *,
-        detection_label: str = "",
-        context_detections: list[tuple[float, float, str]] | None = None,
+        context_detections: list[DetectionRegion] | None = None,
     ) -> None:
         self._view.reset(0.0)
-        self._store_detections(Region(detection_start_s, detection_end_s, detection_label), context_detections)
+        self._store_detections(detection, context_detections)
         self._source.open(file_path, *self._detection_window(), self._plot_pixels())
         self._view_changed()  # immediately repaint as blank while computing
 
     def set_detection(
         self,
-        detection_start_s: float,
-        detection_end_s: float,
+        detection: DetectionRegion,
         *,
-        detection_label: str = "",
-        context_detections: list[tuple[float, float, str]] | None = None,
+        context_detections: list[DetectionRegion] | None = None,
     ) -> None:
         """Update detection window and context overlays without reloading the spectrogram."""
-        self._store_detections(Region(detection_start_s, detection_end_s, detection_label), context_detections)
+        self._store_detections(detection, context_detections)
         self._show_detection()
 
-    def update_context_detections(self, context_detections: list[tuple[float, float, str]]) -> None:
-        self._context_detections = [Region(*region) for region in context_detections]
+    def update_context_detections(self, context_detections: list[DetectionRegion]) -> None:
+        self._context_detections = list(context_detections)
         self.update()
 
     def set_position(self, seconds: float) -> None:
@@ -149,10 +159,31 @@ class SpectrogramWidget(QWidget):
             view.pan_to(seconds - view.span_s / 4)
             self._view_changed()
 
-    def _store_detections(self, detection: Region, context_detections: list[tuple[float, float, str]] | None) -> None:
+    def _store_detections(self, detection: DetectionRegion, context_detections: list[DetectionRegion] | None) -> None:
         self._detection = detection
-        self._context_detections = [Region(*region) for region in context_detections or []]
+        self._context_detections = list(context_detections or [])
         self._position_s = 0.0
+
+    def _marks(self) -> list[Mark]:
+        """Every detection in paint order: other species, then this species, each by rising confidence."""
+        species = self._detection.species
+
+        def same_species(region: DetectionRegion) -> bool:
+            return bool(species) and region.species == species
+
+        context = sorted(self._context_detections, key=lambda region: (same_species(region), region.confidence))
+        marks = [
+            Mark(
+                region.start_s,
+                region.end_s,
+                _CONTEXT_COLOR,
+                _MIN_MARK_STRENGTH + (1 - _MIN_MARK_STRENGTH) * min(max(region.confidence, 0.0), 1.0),
+                _CONTEXT_FILL_ALPHA,
+            )
+            for region in context
+        ]
+        marks.append(Mark(self._detection.start_s, self._detection.end_s, _CURRENT_COLOR, 1.0, _CURRENT_FILL_ALPHA))
+        return marks
 
     @Slot(object)
     def _on_opened(self, info: RecordingInfo) -> None:
@@ -196,7 +227,11 @@ class SpectrogramWidget(QWidget):
         return self._view.span_s / self._plot_pixels()
 
     def _axis_height(self) -> int:
-        return self.fontMetrics().height() + self._scrollbar.sizeHint().height()
+        """The height under the plot: the detection lane, the time labels and the scrollbar."""
+        return _LANE_GAP + _LANE_HEIGHT + self.fontMetrics().height() + self._scrollbar.sizeHint().height()
+
+    def _lane_rect(self, plot: QRectF) -> QRectF:
+        return QRectF(plot.left(), plot.bottom() + _LANE_GAP, plot.width(), _LANE_HEIGHT)
 
     def _plot_rect(self) -> QRectF:
         left = self.fontMetrics().horizontalAdvance("kHz") + 2 * _TICK_LENGTH
@@ -264,9 +299,9 @@ class SpectrogramWidget(QWidget):
         if self._view.span_s:
             seconds = self._time_at(event.position().x())
             # The primary detection is drawn on top, so it wins where a context detection overlaps it
-            for start_s, end_s, label in (self._detection, *self._context_detections):
-                if label and start_s <= seconds <= end_s:
-                    QToolTip.showText(event.globalPosition().toPoint(), label, self)
+            for region in (self._detection, *self._context_detections):
+                if region.label and region.start_s <= seconds <= region.end_s:
+                    QToolTip.showText(event.globalPosition().toPoint(), region.label, self)
                     return
         QToolTip.hideText()
 
@@ -300,15 +335,16 @@ class SpectrogramWidget(QWidget):
         if tile is not None:
             self._draw_tile(painter, plot, tile)
 
+        marks = self._marks()
         painter.setClipRect(plot)
-        for region in self._context_detections:
-            self._fill_region(painter, plot, region, _CONTEXT_REGION_COLOR)
-        self._fill_region(painter, plot, self._detection, _CURRENT_REGION_COLOR)
+        for mark in marks:
+            self._fill_span(painter, plot, mark, mark.faint())
         x = self._x_of(self._position_s, plot)
         painter.setPen(QPen(_CURSOR_COLOR, 2))
         painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
         painter.setClipping(False)
 
+        self._draw_lane(painter, plot, marks)
         self._draw_axes(painter, plot, tiles.info.max_hz / 1000)
         painter.end()
 
@@ -322,9 +358,20 @@ class SpectrogramWidget(QWidget):
         target = QRectF(QPointF(self._x_of(start_s, plot), plot.top()), QPointF(self._x_of(end_s, plot), plot.bottom()))
         painter.drawImage(target, tile.image, source)
 
-    def _fill_region(self, painter: QPainter, plot: QRectF, region: Region, color: QColor) -> None:
-        x1, x2 = self._x_of(region.start_s, plot), self._x_of(region.end_s, plot)
-        painter.fillRect(QRectF(x1, plot.top(), max(1.0, x2 - x1), plot.height()), color)
+    def _fill_span(self, painter: QPainter, rect: QRectF, mark: Mark, color: QColor) -> None:
+        """Fills the time of mark across the height of rect, at least one pixel wide."""
+        x1, x2 = self._x_of(mark.start_s, rect), self._x_of(mark.end_s, rect)
+        painter.fillRect(QRectF(x1, rect.top(), max(1.0, x2 - x1), rect.height()), color)
+
+    def _draw_lane(self, painter: QPainter, plot: QRectF, marks: list[Mark]) -> None:
+        """Draws each detection as a bar under the plot, later marks over earlier ones."""
+        lane = self._lane_rect(plot)
+        # No background of its own, so only the detections stand out
+        background = self.palette().color(QPalette.ColorRole.Window)
+        painter.setClipRect(lane)
+        for mark in marks:
+            self._fill_span(painter, lane, mark, mark.blended(background))
+        painter.setClipping(False)
 
     def _draw_axes(self, painter: QPainter, plot: QRectF, max_khz: float) -> None:
         metrics = self.fontMetrics()
@@ -340,14 +387,15 @@ class SpectrogramWidget(QWidget):
             label_y = min(max(y - text_h / 2, plot.top()), plot.bottom() - text_h)
             label = QRectF(0, label_y, plot.left() - _TICK_LENGTH - 1, text_h)
             painter.drawText(label, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{khz:g}")
-        painter.drawText(QRectF(0, plot.bottom(), plot.left(), text_h), center, "kHz")
+        axis_y = self._lane_rect(plot).bottom()
+        painter.drawText(QRectF(0, axis_y, plot.left(), text_h), center, "kHz")
 
         label_w = metrics.horizontalAdvance("00:00.0") + 2 * text_h
         view = self._view
         time_ticks, step = _ticks(view.start_s, view.end_s, int(plot.width() // label_w), _TIME_STEPS_S)
         for seconds in time_ticks:
             x = self._x_of(seconds, plot)
-            painter.drawLine(QPointF(x, plot.bottom()), QPointF(x, plot.bottom() + text_h))
+            painter.drawLine(QPointF(x, axis_y), QPointF(x, axis_y + text_h))
             # Right of its tick, so the tick never runs through it and the first label stays inside
-            label = QRectF(x + _TICK_LENGTH, plot.bottom(), label_w, text_h)
+            label = QRectF(x + _TICK_LENGTH, axis_y, label_w, text_h)
             painter.drawText(label, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, _format_time(seconds, step))
