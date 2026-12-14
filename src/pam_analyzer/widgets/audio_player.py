@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from .audio_output_menu import AudioOutputMenu, SpeakerButton
 from .glyphs import DETECTION_START, FILE_START, PAUSE, PLAY, GlyphButton
-from .spectrogram_widget import SpectrogramWidget
+from .spectrogram import SpectrogramWidget
 
 # Only statuses where seeking is guaranteed to be safe.
 _LOADED_STATUSES = (

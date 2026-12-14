@@ -20,7 +20,7 @@ from pam_analyzer.session import inventory_store
 from pam_analyzer.session import project as project_module
 from pam_analyzer.ui import main_window
 from pam_analyzer.ui.main_window import MainWindow
-from pam_analyzer.widgets.spectrogram_widget import SpectrogramWidget
+from pam_analyzer.widgets.spectrogram import SpectrogramWidget
 from tests.conftest import (
     DEFAULT_MODEL_KEY,
     FAKE_MODEL_INFO,

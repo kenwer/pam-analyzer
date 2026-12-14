@@ -12,7 +12,7 @@ import shiboken6
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from pam_analyzer.widgets.spectrogram_widget import SpectrogramWidget
+from pam_analyzer.widgets.spectrogram import SpectrogramWidget
 
 
 def test_dropping_the_widget_stops_its_render_thread(qtbot):

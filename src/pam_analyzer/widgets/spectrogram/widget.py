@@ -14,7 +14,7 @@ from PySide6.QtCore import QObject, QRect, Qt, QThread, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QToolTip, QWidget
 
-from ..infrastructure import audio_io
+from ...infrastructure import audio_io
 
 if TYPE_CHECKING:
     from scipy.signal import ShortTimeFFT
