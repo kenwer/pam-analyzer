@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+### Changed
+- [Dev] Upgrade dependencies.
+
 ## [0.13.0] - 2026-12-15
 ### Added
 - The spectrogram of a detection's recording:
