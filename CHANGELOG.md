@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.13.0] - 2026-12-15
 ### Added
 - The spectrogram of a detection's recording:
   - has time and frequency axes
