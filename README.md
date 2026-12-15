@@ -37,7 +37,7 @@ Automated bird species detection from acoustic recordings.
 ## About
 PAM Analyzer is a cross-platform desktop application designed to help researchers performing Passive Acoustic Monitoring (PAM). It provides a complete workflow for processing Autonomous Recording Unit (ARU) field recordings: from importing SD card contents and running automated species detection (using BirdNET or Perch), to reviewing, annotating, and exporting detections. The application organizes recordings and detections into projects, each containing one or more campaigns.
 
-![Detections panel of the application interface](https://github.com/user-attachments/assets/613c7c67-abaf-4425-b2dc-15d194037eee)
+![Detections panel of the application interface](https://github.com/user-attachments/assets/b947646d-9855-4552-8021-14654ab9aa96)
 
 ## Download
 PAM Analyzer is available for the following platforms:
