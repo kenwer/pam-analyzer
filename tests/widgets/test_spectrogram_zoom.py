@@ -105,7 +105,8 @@ def _painted(widget: SpectrogramWidget, image: QImage | None = None, region: QRe
 
 
 def _pixels(image: QImage) -> np.ndarray:
-    return np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine())
+    # A copy, as the view on constBits() keeps no reference to the image, which may be a temporary
+    return np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine()).copy()
 
 
 def test_moving_the_marker_by_strips_paints_what_a_full_repaint_does(widget, monkeypatch):
