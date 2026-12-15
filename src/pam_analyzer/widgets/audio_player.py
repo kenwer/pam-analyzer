@@ -275,6 +275,10 @@ class AudioPlayerPanel(QWidget):
                 # prepare(): stop any still-playing clip so the player is seeked but idle
                 self._player.stop()
 
+    @property
+    def spectrogram(self) -> SpectrogramWidget:
+        return self._spectrogram
+
     def seek_to_file_start(self) -> None:
         """Seek to the very beginning of the audio file (position 0)."""
         if self._load_in_progress or self._current_file is None:

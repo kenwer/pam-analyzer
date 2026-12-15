@@ -2,9 +2,9 @@
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QImage, QRegion, QWheelEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from pam_analyzer.infrastructure import audio_io
 from pam_analyzer.widgets.spectrogram import DetectionRegion, render
@@ -236,3 +236,79 @@ def test_revealing_a_time_in_view_leaves_the_view_alone(widget):
     widget.reveal(36.0)
 
     assert widget._view.start_s == 25.0
+
+
+def test_the_zoom_buttons_show_which_view_is_shown(widget):
+    assert widget._detection_btn.isChecked()
+    assert not widget._whole_file_btn.isChecked()
+
+    widget._view.pan_to(0.0)
+    widget._view_changed()
+
+    assert not widget._detection_btn.isChecked()
+    assert not widget._whole_file_btn.isChecked()
+
+
+def test_the_whole_file_button_shows_the_whole_file_and_the_detection_button_zooms_back(widget, qtbot):
+    qtbot.mouseClick(widget._whole_file_btn, Qt.MouseButton.LeftButton)
+
+    assert (widget._view.start_s, widget._view.end_s) == (0.0, 60.0)
+    assert widget._whole_file_btn.isChecked() and not widget._detection_btn.isChecked()
+
+    qtbot.mouseClick(widget._detection_btn, Qt.MouseButton.LeftButton)
+
+    assert (widget._view.start_s, widget._view.end_s) == (25.0, 38.0)
+    assert widget._detection_btn.isChecked() and not widget._whole_file_btn.isChecked()
+
+
+def test_clicking_the_button_of_the_view_shown_leaves_it_checked(widget, qtbot):
+    qtbot.mouseClick(widget._detection_btn, Qt.MouseButton.LeftButton)
+
+    assert widget._detection_btn.isChecked()
+
+
+def test_the_zoom_buttons_take_no_focus(widget, qtbot):
+    qtbot.mouseClick(widget._whole_file_btn, Qt.MouseButton.LeftButton)
+
+    assert not widget._whole_file_btn.hasFocus()
+
+
+def test_the_zoom_buttons_wait_for_a_recording(qtbot):
+    widget = SpectrogramWidget()
+    qtbot.addWidget(widget)
+
+    assert not widget._whole_file_btn.isEnabled() and not widget._detection_btn.isEnabled()
+    assert not widget._whole_file_btn.isChecked() and not widget._detection_btn.isChecked()
+
+
+def test_the_zoom_buttons_sit_right_of_the_scrollbar_under_the_plot(widget):
+    def in_widget(child: QWidget) -> QRect:
+        return QRect(child.mapTo(widget, QPoint()), child.size())
+
+    plot = widget._plot_rect()
+    scrollbar, whole_file, detection = map(in_widget, (widget._scrollbar, widget._whole_file_btn, widget._detection_btn))
+
+    assert scrollbar.right() < whole_file.left() and whole_file.right() < detection.left()
+    assert detection.right() <= plot.right()
+    assert whole_file.top() >= widget._lane_rect(plot).bottom()
+    assert detection.bottom() <= widget.height()
+
+
+def test_zooming_in_keeps_the_marker_in_place(widget):
+    widget.set_position(27.0)
+    x = widget._x_of(27.0, widget._plot_rect())
+
+    widget.zoom_in()
+
+    assert widget._view.span_s == pytest.approx(6.5)
+    assert widget._x_of(27.0, widget._plot_rect()) == pytest.approx(x)
+
+
+def test_zooming_with_the_marker_out_of_view_keeps_the_detection_in_place(widget):
+    widget.set_position(0.0)
+    x = widget._x_of(31.5, widget._plot_rect())
+
+    widget.zoom_out()
+
+    assert widget._view.span_s == pytest.approx(26.0)
+    assert widget._x_of(31.5, widget._plot_rect()) == pytest.approx(x)

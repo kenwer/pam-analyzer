@@ -62,3 +62,12 @@ def test_a_pan_stops_at_either_end():
 
     view.pan_to(500.0)
     assert view.end_s == 100.0
+
+
+def test_shows_tells_whether_a_window_is_the_view_after_its_clamping():
+    view = _view()
+    view.show(95.0, 105.0)
+
+    assert view.shows(95.0, 105.0)
+    assert view.shows(90.0, 100.0)
+    assert not view.shows(0.0, 100.0)

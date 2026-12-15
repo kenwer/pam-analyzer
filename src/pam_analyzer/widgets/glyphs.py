@@ -75,6 +75,24 @@ def _detection_start() -> QPainterPath:
     return _union([*bracket, _polygon((0.9, 0.22), (0.44, 0.5), (0.9, 0.78))])
 
 
+def _whole_file() -> QPainterPath:
+    # The fit-to-width sign: a double arrow spanning the space between two bars
+    bars = [_rect(x, 0.1, 0.12, 0.8) for x in (0.04, 0.84)]
+    heads = [_polygon((0.2, 0.5), (0.44, 0.24), (0.44, 0.76)), _polygon((0.8, 0.5), (0.56, 0.24), (0.56, 0.76))]
+    return _union([*bars, *heads, _rect(0.4, 0.42, 0.2, 0.16)])
+
+
+def _magnifier() -> QPainterPath:
+    lens = QPainterPath()
+    lens.addEllipse(QPointF(0.4, 0.4), 0.27, 0.27)
+    handle = QPainterPath(QPointF(0.62, 0.62))
+    handle.lineTo(0.88, 0.88)
+    stroker = QPainterPathStroker()
+    stroker.setWidth(0.16)
+    stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+    return _union([_stroked(lens), stroker.createStroke(handle)])
+
+
 def _chevrons(*tips: tuple[float, float]) -> QPainterPath:
     """Chevrons given by the y of their ends and of their tip."""
     lines = QPainterPath()
@@ -89,6 +107,8 @@ PLAY = _polygon((0.2, 0.1), (0.9, 0.5), (0.2, 0.9))
 PAUSE = _union([_rect(x, 0.1, 0.18, 0.8) for x in (0.24, 0.58)])
 FILE_START = _union([_rect(0.14, 0.1, 0.16, 0.8), _polygon((0.86, 0.1), (0.32, 0.5), (0.86, 0.9))])
 DETECTION_START = _detection_start()
+WHOLE_FILE = _whole_file()
+ZOOM_DETECTION = _magnifier()
 SPEAKER_LEVELS = (_speaker(0), _speaker(1), _speaker(2))  # muted, low, high
 EXPAND_ALL = _chevrons((0.36, 0.08), (0.64, 0.92))
 COLLAPSE_ALL = _chevrons((0.08, 0.36), (0.92, 0.64))
@@ -100,10 +120,20 @@ class GlyphButton(QToolButton):
     The tooltip doubles as the accessible name, since the button has no text.
     """
 
-    def __init__(self, glyph: QPainterPath, tooltip: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        glyph: QPainterPath,
+        tooltip: str,
+        parent: QWidget | None = None,
+        *,
+        size: int = _BUTTON_SIZE,
+        glyph_scale: float = 0.5,
+    ) -> None:
+        """glyph_scale is the glyph's side as a fraction of the button's."""
         super().__init__(parent)
         self._glyph = glyph
-        self.setFixedSize(_BUTTON_SIZE, _BUTTON_SIZE)
+        self._glyph_scale = glyph_scale
+        self.setFixedSize(size, size)
         self.setToolTip(tooltip)
         self.setAccessibleName(tooltip)
 
@@ -121,7 +151,7 @@ class GlyphButton(QToolButton):
         super().paintEvent(event)
         group = QPalette.ColorGroup.Active if self.isEnabled() else QPalette.ColorGroup.Disabled
         color = self.palette().color(group, QPalette.ColorRole.ButtonText)
-        side = min(self.width(), self.height()) / 2
+        side = min(self.width(), self.height()) * self._glyph_scale
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.translate((self.width() - side) / 2, (self.height() - side) / 2)

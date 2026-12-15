@@ -56,6 +56,7 @@ from pam_analyzer.ui.panels.detections_panel import DetectionsPanel
 from pam_analyzer.ui.settings import AppSettings
 from pam_analyzer.widgets.combo_delegate import ComboDelegate
 from pam_analyzer.widgets.filter_popups import SetPopup
+from pam_analyzer.widgets.spectrogram import SpectrogramWidget
 from tests.conftest import DEFAULT_MODEL_KEY, FlakySave
 from tests.ui.conftest import make_main_window
 
@@ -1577,6 +1578,30 @@ def test_space_toggles_the_player_after_navigating_to_the_panel(qtbot, panel: De
 
     qtbot.keyClick(table, Qt.Key.Key_Space)
     assert toggled == [True]
+    QCoreApplication.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("key", "method"),
+    [
+        (Qt.Key.Key_W, "show_whole_file"),
+        (Qt.Key.Key_Z, "show_detection"),
+        (Qt.Key.Key_Plus, "zoom_in"),
+        (Qt.Key.Key_Equal, "zoom_in"),
+        (Qt.Key.Key_Minus, "zoom_out"),
+    ],
+)
+def test_the_zoom_keys_reach_the_spectrogram(qtbot, panel: DetectionsPanel, monkeypatch, key, method) -> None:
+    detection_table = panel.ui.detections_table
+    monkeypatch.setattr(detection_table, "_present", lambda *a, **k: None)
+    monkeypatch.setattr(detection_table._player, "isVisible", lambda: True)
+    called: list[str] = []
+    monkeypatch.setattr(SpectrogramWidget, method, lambda self: called.append(method))
+    _show_with_table_focused(qtbot, panel)
+
+    qtbot.keyClick(detection_table.table(), key)
+
+    assert called == [method]
     QCoreApplication.processEvents()
 
 

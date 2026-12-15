@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QNativeGestureEvent, QPainter, QPaintEvent, QPalette, QPen
-from PySide6.QtWidgets import QScrollBar, QToolTip, QWidget
+from PySide6.QtGui import QColor, QNativeGestureEvent, QPainter, QPainterPath, QPaintEvent, QPalette, QPen
+from PySide6.QtWidgets import QHBoxLayout, QScrollBar, QToolTip, QWidget
 
+from ..glyphs import WHOLE_FILE, ZOOM_DETECTION, GlyphButton
 from .mark import Mark
 from .render import RecordingInfo, Tile
 from .source import SpectrogramSource
@@ -34,12 +36,33 @@ _ERROR_TEXT_COLOR = QColor("#888")
 _DETECTION_CONTEXT_S = 5.0
 # How much one wheel notch (120 eighths of a degree) zooms in, as in detectorist
 _WHEEL_ZOOM_STEP = 1.25
+# How much a zoom key zooms in, coarser than a wheel notch, as a key is pressed a few times and not rolled
+_KEY_ZOOM_STEP = 2.0
+# The zoom buttons right of the scrollbar, in pixels
+_ZOOM_BUTTON_SIZE = 20
+_ZOOM_BUTTON_GAP = 4
+# Flat, unlike the player's buttons, so they read as the view's. macOS draws no checked bezel outside a toolbar.
+_ZOOM_BUTTON_STYLE = (
+    "QToolButton { border: none; border-radius: 3px; background: transparent; }"
+    " QToolButton:hover { background: rgba(128, 128, 128, 50); }"
+    " QToolButton:checked { background: rgba(128, 128, 128, 100); }"
+)
 # How far one wheel notch pans, in pixels, for a mouse wheel that reports no pixel delta
 _WHEEL_PAN_STEP = 40.0
 # Tick spacings, so labels fall on round times and frequencies
 _TIME_STEPS_S = (0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800)
 _FREQ_STEPS_KHZ = (0.5, 1, 2, 5, 10, 20, 50)
 _TICK_LENGTH = 3
+
+
+def _view_button(glyph: QPainterPath, tooltip: str, slot: Callable[[], None]) -> GlyphButton:
+    button = GlyphButton(glyph, tooltip, size=_ZOOM_BUTTON_SIZE, glyph_scale=0.7)
+    button.setStyleSheet(_ZOOM_BUTTON_STYLE)
+    button.setCheckable(True)
+    # A click leaves the keyboard focus where it was, on the detections table, so its keys keep working
+    button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    button.clicked.connect(slot)
+    return button
 
 
 class DetectionRegion(NamedTuple):
@@ -73,8 +96,10 @@ class SpectrogramWidget(QWidget):
     Shows the selected detection with some context around it. Ctrl (Cmd on
     macOS) with the wheel and the trackpad pinch zoom about the pointer, the
     wheel and the scrollbar pan, and the trackpad's two finger double tap
-    toggles between the whole file and the detection. While playback runs
-    out of view, the view pages along with it.
+    toggles between the whole file and the detection. Two buttons right of
+    the scrollbar show either view, and stay checked while it is shown.
+    zoom_in and zoom_out, which have no pointer, zoom about the playback
+    marker. While playback runs out of view, the view pages along with it.
 
     Overlays:
       - green region: the primary detection window
@@ -108,9 +133,18 @@ class SpectrogramWidget(QWidget):
         font = self.font()
         font.setPixelSize(10)
         self.setFont(font)
-        self._scrollbar = QScrollBar(Qt.Orientation.Horizontal, self)
+        self._scrollbar = QScrollBar(Qt.Orientation.Horizontal)
         self._scrollbar.valueChanged.connect(self._on_scrolled)
-        self._sync_scrollbar()
+        self._whole_file_btn = _view_button(WHOLE_FILE, "Show the whole file (W)", self.show_whole_file)
+        self._detection_btn = _view_button(ZOOM_DETECTION, "Zoom to the detection (Z)", self.show_detection)
+        # The one child widget under the plot. The plot, lane and labels around it are painted.
+        self._bottom_bar = QWidget(self)
+        bar_layout = QHBoxLayout(self._bottom_bar)
+        bar_layout.setContentsMargins(0, 0, 0, 0)
+        bar_layout.setSpacing(_ZOOM_BUTTON_GAP)
+        for control in (self._scrollbar, self._whole_file_btn, self._detection_btn):
+            bar_layout.addWidget(control)
+        self._sync_controls()
 
         self.setMinimumHeight(self._axis_height() + 30)
         self.setCursor(Qt.CursorShape.SizeHorCursor)
@@ -136,7 +170,7 @@ class SpectrogramWidget(QWidget):
     ) -> None:
         """Update detection window and context overlays without reloading the spectrogram."""
         self._store_detections(detection, context_detections)
-        self._show_detection()
+        self.show_detection()
 
     def update_context_detections(self, context_detections: list[DetectionRegion]) -> None:
         self._context_detections = list(context_detections)
@@ -172,6 +206,36 @@ class SpectrogramWidget(QWidget):
             view.pan_to(seconds - view.span_s / 4)
             self._view_changed()
 
+    def show_whole_file(self) -> None:
+        self._view.show(0.0, self._view.total_s)
+        self._view_changed()
+
+    def show_detection(self) -> None:
+        """Shows the detection with some context around it."""
+        self._view.show(*self._detection_window())
+        self._view_changed()
+
+    def zoom_in(self) -> None:
+        self._zoom_by_key(_KEY_ZOOM_STEP)
+
+    def zoom_out(self) -> None:
+        self._zoom_by_key(1 / _KEY_ZOOM_STEP)
+
+    def _zoom_by_key(self, factor: float) -> None:
+        """Zooms about the marker if it is in view, else the detection's middle if that is, else the view's."""
+        view = self._view
+        if not view.span_s:
+            return
+        detection_mid_s = (self._detection.start_s + self._detection.end_s) / 2
+        if view.start_s <= self._position_s <= view.end_s:
+            anchor_s = self._position_s
+        elif view.start_s <= detection_mid_s <= view.end_s:
+            anchor_s = detection_mid_s
+        else:
+            anchor_s = view.start_s + view.span_s / 2
+        view.zoom(factor, anchor_s)
+        self._view_changed()
+
     def _store_detections(self, detection: DetectionRegion, context_detections: list[DetectionRegion] | None) -> None:
         self._detection = detection
         self._context_detections = list(context_detections or [])
@@ -202,24 +266,25 @@ class SpectrogramWidget(QWidget):
     @Slot(object)
     def _on_opened(self, info: RecordingInfo) -> None:
         self._view.reset(info.total_s)
-        self._show_detection()
+        self.show_detection()
 
     def _detection_window(self) -> tuple[float, float]:
         return self._detection.start_s - _DETECTION_CONTEXT_S, self._detection.end_s + _DETECTION_CONTEXT_S
 
-    def _show_detection(self) -> None:
-        self._view.show(*self._detection_window())
-        self._view_changed()
-
     @Slot()
     def _view_changed(self) -> None:
-        self._sync_scrollbar()
+        self._sync_controls()
         self._source.request_detail(self._view, self._pixel_s())
         self.update()
 
-    def _sync_scrollbar(self) -> None:
-        # Milliseconds, as a scrollbar takes ints
+    def _sync_controls(self) -> None:
         view = self._view
+        loaded = bool(view.span_s)
+        self._bottom_bar.setEnabled(loaded)
+        # Synced even when its view is shown already, as the click unchecked it
+        self._whole_file_btn.setChecked(loaded and view.shows(0.0, view.total_s))
+        self._detection_btn.setChecked(loaded and view.shows(*self._detection_window()))
+        # Milliseconds, as a scrollbar takes ints
         with QSignalBlocker(self._scrollbar):
             self._scrollbar.setRange(0, round((view.total_s - view.span_s) * 1000))
             self._scrollbar.setPageStep(round(view.span_s * 1000))
@@ -241,8 +306,8 @@ class SpectrogramWidget(QWidget):
         return self._view.span_s / self._plot_pixels()
 
     def _axis_height(self) -> int:
-        """The height under the plot: the detection lane, the time labels and the scrollbar."""
-        return _LANE_GAP + _LANE_HEIGHT + self.fontMetrics().height() + self._scrollbar.sizeHint().height()
+        """The height under the plot: the detection lane, the time labels, and the scrollbar with the zoom buttons."""
+        return _LANE_GAP + _LANE_HEIGHT + self.fontMetrics().height() + self._bottom_bar.sizeHint().height()
 
     def _lane_rect(self, plot: QRectF) -> QRectF:
         return QRectF(plot.left(), plot.bottom() + _LANE_GAP, plot.width(), _LANE_HEIGHT)
@@ -262,8 +327,8 @@ class SpectrogramWidget(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         plot = self._plot_rect()
-        height = self._scrollbar.sizeHint().height()
-        self._scrollbar.setGeometry(int(plot.left()), self.height() - height, int(plot.width()), height)
+        height = self._bottom_bar.sizeHint().height()
+        self._bottom_bar.setGeometry(int(plot.left()), self.height() - height, int(plot.width()), height)
         self._source.request_detail(self._view, self._pixel_s())
 
     def event(self, event: QEvent) -> bool:
@@ -296,10 +361,9 @@ class SpectrogramWidget(QWidget):
 
     def _toggle_zoom(self) -> None:
         if self._view.zoomed:
-            self._view.reset(self._view.total_s)
-            self._view_changed()
+            self.show_whole_file()
         else:
-            self._show_detection()
+            self.show_detection()
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._view.span_s:

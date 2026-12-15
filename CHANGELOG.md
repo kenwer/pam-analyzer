@@ -3,12 +3,17 @@
 ## Unreleased
 ### Added
 - The spectrogram of a detection's recording:
-  - can be zoomed and panned in time
   - has time and frequency axes
-  - opens on the detection with a few seconds around it
-  - scrolls back to the detection start on J, and to the file start on B
+  - can be zoomed and panned in time:
+    - using the wheel (Cmd/Ctrl+scroll) or a trackpad pinch
+    - with buttons to show the whole file or the detection
+  - responds to keys:
+    - J scrolls back to the detection start, and B to the file start
+    - W shows the whole file, and Z the detection
+    - + and - zoom in and out
   - marks every detection in a lane under it, stronger the higher its confidence
   - moves its playback marker more smoothly
+  - opens faster on the detection with just a few seconds around it
 - A campaign's species list is edited in a searchable tree of every model's species.
 - A species list can start from the species expected at a location.
 ### Changed

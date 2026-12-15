@@ -17,6 +17,7 @@ Automated bird species detection from acoustic recordings.
   - [Global shortcuts](#global-shortcuts)
   - [Campaigns panel shortcuts](#campaigns-panel-shortcuts)
   - [Detections panel shortcuts](#detections-panel-shortcuts)
+  - [Spectrogram mouse and trackpad](#spectrogram-mouse-and-trackpad)
 - [Core Concepts](#core-concepts)
   - [Project](#project)
   - [Campaign](#campaign)
@@ -200,6 +201,10 @@ These shortcuts work whenever a row is selected in the Detections panel and no c
 | Space | Space | Space | **Play / Pause** | Play or pause the current detection's audio |
 | J | J | J | **Jump to Detection** | Jump to the detection start marker in the audio player |
 | B | B | B | **Seek to File Start** | Seek to the beginning of the audio file |
+| W | W | W | **Show Whole File** | Show the whole audio file in the spectrogram |
+| Z | Z | Z | **Zoom to Detection** | Zoom the spectrogram to the detection with a few seconds around it |
+| +, = | +, = | +, = | **Zoom In** | Zoom the spectrogram in about the playback marker |
+| - | - | - | **Zoom Out** | Zoom the spectrogram out about the playback marker |
 | T | T | T | **Verified: true** | Set **Verified** to `true` on the selected rows |
 | F | F | F | **Verified: false** | Set **Verified** to `false` on the selected rows |
 | U | U | U | **Verified: uncertain** | Set **Verified** to `uncertain` on the selected rows |
@@ -209,6 +214,16 @@ These shortcuts work whenever a row is selected in the Detections panel and no c
 | Ctrl+C | Ctrl+C | ⌘C | **Copy Rows** | Copy the selected rows to the clipboard as tab-separated text |
 
 > **Note:** While the Comment field or the Corrected Species dropdown is open at the Detections panel, all single-key shortcuts are suspended so you can type freely. Press `Escape` or `Enter` / `Return` to return to normal navigation.
+
+### Spectrogram mouse and trackpad
+The two buttons right of the spectrogram's scrollbar show the whole file or zoom to the detection, like `W` and `Z`. The button of the view on screen is highlighted.
+
+| Windows | Linux | macOS | Action | Description |
+| --- | --- | --- | --- | --- |
+| Ctrl+Wheel, pinch | Ctrl+Wheel, pinch | ⌘+Scroll, pinch | **Zoom** | Zoom the spectrogram in or out about the pointer |
+| Wheel | Wheel | Scroll | **Pan** | Move the spectrogram through time |
+| n/a | n/a | Two-finger double tap | **Toggle Zoom** | Switch between the whole file and the detection |
+| Click, drag | Click, drag | Click, drag | **Seek** | Move the playback marker to the time under the pointer |
 
 
 ## Core Concepts

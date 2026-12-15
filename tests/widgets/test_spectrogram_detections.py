@@ -88,5 +88,5 @@ def test_the_lane_shows_detections_under_the_plot(widget):
     assert _close(lane_color(31.5), _CURRENT_COLOR)
     assert _close(lane_color(41.5), Mark(0, 1, _CONTEXT_COLOR, _MIN_MARK_STRENGTH + (1 - _MIN_MARK_STRENGTH) * 0.5, 0).blended(background))
     assert _close(lane_color(20.0), background)
-    assert lane.bottom() < widget._scrollbar.geometry().top()
+    assert lane.bottom() < widget._bottom_bar.geometry().top()
 

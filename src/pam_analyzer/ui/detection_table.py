@@ -8,6 +8,7 @@ rows with File/Start_Time/End_Time/Species/ARU/Confidence headers.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -285,15 +286,21 @@ class DetectionTable(QWidget):
         to the table, so an open editor delegate still receives raw keys.
         """
         bindings = (
-            ("Space", self._toggle_player),
+            ("Space", self._when_player_shown(lambda player: player.toggle())),
             ("T", lambda: self._set_verified("true")),
             ("F", lambda: self._set_verified("false")),
             ("U", lambda: self._set_verified("uncertain")),
             ("R", lambda: self._set_verified("recheck")),
             ("C", lambda: self._start_editing_column("Comment")),
             ("S", lambda: self._start_editing_column("Corrected_Species")),
-            ("J", self._player_jump_to_detection),
-            ("B", self._player_seek_to_file_start),
+            ("J", self._when_player_shown(lambda player: player.jump_to_detection())),
+            ("B", self._when_player_shown(lambda player: player.seek_to_file_start())),
+            ("W", self._when_player_shown(lambda player: player.spectrogram.show_whole_file())),
+            ("Z", self._when_player_shown(lambda player: player.spectrogram.show_detection())),
+            # "=" is "+" without Shift on US layouts, "+" has a key of its own on German ones
+            ("+", self._when_player_shown(lambda player: player.spectrogram.zoom_in())),
+            ("=", self._when_player_shown(lambda player: player.spectrogram.zoom_in())),
+            ("-", self._when_player_shown(lambda player: player.spectrogram.zoom_out())),
             (QKeySequence.StandardKey.Copy, self._copy_rows),
         )
         for sequence, handler in bindings:
@@ -301,17 +308,14 @@ class DetectionTable(QWidget):
             shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
             shortcut.activated.connect(handler)
 
-    def _toggle_player(self) -> None:
-        if self._player.isVisible():
-            self._player.toggle()
+    def _when_player_shown(self, action: Callable[[AudioPlayerPanel], None]) -> Callable[[], None]:
+        """A shortcut handler that runs action on the player, and does nothing while the player is hidden."""
 
-    def _player_jump_to_detection(self) -> None:
-        if self._player.isVisible():
-            self._player.jump_to_detection()
+        def handler() -> None:
+            if self._player.isVisible():
+                action(self._player)
 
-    def _player_seek_to_file_start(self) -> None:
-        if self._player.isVisible():
-            self._player.seek_to_file_start()
+        return handler
 
     def _set_verified(self, value: str) -> None:
         if self._model is None:
